@@ -7,13 +7,14 @@ import androidx.work.CoroutineWorker
 import androidx.work.ForegroundInfo
 import androidx.work.WorkerParameters
 import androidx.work.workDataOf
-import com.aegisvault.app.core.download.VaultDownloader
 import com.aegisvault.app.AegisVaultApplication
-import com.aegisvault.app.core.security.VaultSession
 import com.aegisvault.app.data.local.AegisDatabase
 import com.aegisvault.app.data.prefs.SecureSettings
 import com.aegisvault.app.data.remote.VaultApi
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.channels.Channel.Factory.CONFLATED
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.IOException
 
@@ -70,7 +71,22 @@ class TransferWorker(
 
         setForeground(createForegroundInfo(progress = 0f))
 
-        val downloader = VaultDownloader(applicationContext)
+        val downloader = container.downloader
+
+        // Conflated: the newest percentage supersedes any pending one, which is
+        // what a progress bar wants and what keeps a 64 KB cadence from
+        // flooding WorkManager's own bookkeeping.
+        val progressChannel = Channel<Float>(CONFLATED)
+        val scopeForProgress = this
+
+        // Drain the channel for the duration of the download. Progress only
+        // needs to be reported while the transfer runs, so this coroutine is
+        // scoped to the download rather than to the whole worker.
+        val progressPump = scopeForProgress.launch {
+            for (fraction in progressChannel) {
+                setProgress(workDataOf(KEY_PROGRESS to fraction))
+            }
+        }
 
         try {
             val result = downloader.download(
@@ -82,12 +98,15 @@ class TransferWorker(
                 mimeType = entity.mimeType,
                 bearerProvider = { VaultApi.bearer(settings.apiSecret) },
                 baseUrlProvider = { settings.normalizedBaseUrl() },
-                // `onProgress` is a plain lambda, not a coroutine body, so
-                // setForeground (suspend) cannot be called here. setProgress is
-                // the supported update; the foreground notification shows a
-                // spinner rather than a frozen percentage.
+                // Both setProgress and setForeground are suspending, and
+                // onProgress is a plain lambda invoked from the downloader's own
+                // coroutine. Queue the update onto this worker's scope rather
+                // than blocking the IO thread that is busy decrypting.
+                //
+                // The channel is conflated: only the newest percentage matters,
+                // and an unbounded producer would otherwise outpace the UI.
                 onProgress = { progress ->
-                    setProgress(workDataOf(KEY_PROGRESS to progress.fraction))
+                    progressChannel.trySend(progress.fraction)
                 },
             )
             Result.success(workDataOf(KEY_URI to result.uri.toString()))
@@ -100,6 +119,11 @@ class TransferWorker(
             }
         } catch (error: Exception) {
             Result.failure(workDataOf(KEY_ERROR to (error.message ?: "download failed")))
+        } finally {
+            // Closing the channel ends the pump loop; cancelling covers the case
+            // where the worker itself was stopped mid-download.
+            progressChannel.close()
+            progressPump.cancel()
         }
     }
 
