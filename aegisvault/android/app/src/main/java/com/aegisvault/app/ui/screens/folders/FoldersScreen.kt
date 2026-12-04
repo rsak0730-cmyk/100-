@@ -41,6 +41,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.aegisvault.app.di.AppContainer
+import com.aegisvault.app.di.containerFactory
 import com.aegisvault.app.domain.model.VaultFolder
 import com.aegisvault.app.ui.components.NeumCircleButton
 import com.aegisvault.app.ui.components.NeumInset
@@ -309,10 +310,6 @@ class FoldersViewModel(private val container: AppContainer) : ViewModel() {
 
     companion object {
         fun factory(container: AppContainer): ViewModelProvider.Factory =
-            object : ViewModelProvider.Factory {
-                @Suppress("UNCHECKED_CAST")
-                override fun <T : ViewModel> create(modelClass: Class<T>): T =
-                    FoldersViewModel(container) as T
-            }
+            containerFactory(container) { FoldersViewModel(it) }
     }
 }

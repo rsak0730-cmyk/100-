@@ -43,6 +43,7 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.aegisvault.app.di.AppContainer
+import com.aegisvault.app.di.containerFactory
 import com.aegisvault.app.domain.model.VaultItem
 import com.aegisvault.app.ui.components.NeumSurface
 import com.aegisvault.app.ui.player.MiniPlayer
@@ -170,16 +171,8 @@ fun AegisNavHost(
 
             // --- vault ----------------------------------------------------
             composable(Routes.VAULT) {
-                val vaultViewModel: VaultViewModel = viewModel(
-                    factory = androidx.lifecycle.ViewModelProvider.Factory {
-                        VaultViewModel(container)
-                    },
-                )
-                val downloads: DownloadViewModel = viewModel(
-                    factory = androidx.lifecycle.ViewModelProvider.Factory {
-                        DownloadViewModel(container)
-                    },
-                )
+                val vaultViewModel: VaultViewModel = viewModel(factory = containerFactory(container) { VaultViewModel(it) })
+                val downloads: DownloadViewModel = viewModel(factory = containerFactory(container) { DownloadViewModel(it) })
 
                 LaunchedEffect(sharedUris) {
                     if (sharedUris.isNotEmpty()) {
@@ -200,11 +193,7 @@ fun AegisNavHost(
 
             // --- music ----------------------------------------------------
             composable(Routes.MUSIC) {
-                val musicViewModel: MusicViewModel = viewModel(
-                    factory = androidx.lifecycle.ViewModelProvider.Factory {
-                        MusicViewModel(container)
-                    },
-                )
+                val musicViewModel: MusicViewModel = viewModel(factory = containerFactory(container) { MusicViewModel(it) })
                 val tracks by musicViewModel.tracks.collectAsStateWithLifecycle()
                 val playlists by musicViewModel.playlists.collectAsStateWithLifecycle()
 
@@ -225,11 +214,7 @@ fun AegisNavHost(
                 arguments = listOf(navArgument(Routes.ARG_PLAYLIST_ID) { type = NavType.StringType }),
             ) { entry ->
                 val playlistId = entry.arguments?.getString(Routes.ARG_PLAYLIST_ID).orEmpty()
-                val musicViewModel: MusicViewModel = viewModel(
-                    factory = androidx.lifecycle.ViewModelProvider.Factory {
-                        MusicViewModel(container)
-                    },
-                )
+                val musicViewModel: MusicViewModel = viewModel(factory = containerFactory(container) { MusicViewModel(it) })
                 val playlists by musicViewModel.playlists.collectAsStateWithLifecycle()
                 val playlist = playlists.firstOrNull { it.id == playlistId }
                 if (playlist != null) {
@@ -251,11 +236,7 @@ fun AegisNavHost(
 
             // --- settings -------------------------------------------------
             composable(Routes.SETTINGS) {
-                val settingsViewModel: SettingsViewModel = viewModel(
-                    factory = androidx.lifecycle.ViewModelProvider.Factory {
-                        SettingsViewModel(container)
-                    },
-                )
+                val settingsViewModel: SettingsViewModel = viewModel(factory = containerFactory(container) { SettingsViewModel(it) })
                 SettingsScreen(
                     viewModel = settingsViewModel,
                     themeMode = themeMode,
@@ -280,16 +261,8 @@ fun AegisNavHost(
                 val item: VaultItem? = rememberItemById(container, itemId)
 
                 if (item != null) {
-                    val viewerViewModel: ViewerViewModel = viewModel(
-                        factory = androidx.lifecycle.ViewModelProvider.Factory {
-                            ViewerViewModel(container)
-                        },
-                    )
-                    val downloads: DownloadViewModel = viewModel(
-                        factory = androidx.lifecycle.ViewModelProvider.Factory {
-                            DownloadViewModel(container)
-                        },
-                    )
+                    val viewerViewModel: ViewerViewModel = viewModel(factory = containerFactory(container) { ViewerViewModel(it) })
+                    val downloads: DownloadViewModel = viewModel(factory = containerFactory(container) { DownloadViewModel(it) })
                     MediaViewerScreen(
                         item = item,
                         container = container,
@@ -310,11 +283,7 @@ fun AegisNavHost(
 
             // --- now playing ----------------------------------------------
             composable(Routes.NOW_PLAYING) {
-                val downloads: DownloadViewModel = viewModel(
-                    factory = androidx.lifecycle.ViewModelProvider.Factory {
-                        DownloadViewModel(container)
-                    },
-                )
+                val downloads: DownloadViewModel = viewModel(factory = containerFactory(container) { DownloadViewModel(it) })
                 val statuses by downloads.statuses.collectAsStateWithLifecycle()
 
                 val vaultItems by container.repository.items

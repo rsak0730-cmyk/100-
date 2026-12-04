@@ -1,7 +1,6 @@
 package com.aegisvault.app.ui.screens.downloads
 
 import androidx.lifecycle.ViewModel
-import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.aegisvault.app.core.download.VaultDownloader
 import com.aegisvault.app.di.AppContainer
@@ -198,9 +197,4 @@ class DownloadViewModel(private val container: AppContainer) : ViewModel() {
         super.onCleared()
     }
 
-    class Factory(private val container: AppContainer) : ViewModelProvider.Factory {
-        @Suppress("UNCHECKED_CAST")
-        override fun <T : ViewModel> create(modelClass: Class<T>): T =
-            DownloadViewModel(container) as T
-    }
 }

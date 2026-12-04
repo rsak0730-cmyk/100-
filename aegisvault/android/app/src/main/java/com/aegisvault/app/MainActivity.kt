@@ -22,6 +22,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.aegisvault.app.core.security.AutoLockController
 import com.aegisvault.app.core.security.BiometricGate
 import com.aegisvault.app.core.security.ScreenGuard
+import com.aegisvault.app.di.containerFactory
 import com.aegisvault.app.ui.navigation.AegisNavHost
 import com.aegisvault.app.ui.screens.unlock.UnlockViewModel
 import com.aegisvault.app.ui.theme.AegisVaultTheme
@@ -68,11 +69,7 @@ class MainActivity : AppCompatActivity() {
         biometricGate = BiometricGate(this)
         autoLock = AutoLockController()
 
-        unlockViewModel = viewModel(
-            factory = androidx.lifecycle.ViewModelProvider.Factory {
-                UnlockViewModel(container)
-            },
-        )
+        unlockViewModel = viewModel(factory = containerFactory(container) { UnlockViewModel(it) })
         unlockViewModel.setBiometricAvailability(biometricGate.canAuthenticate())
 
         registerLaunchers()

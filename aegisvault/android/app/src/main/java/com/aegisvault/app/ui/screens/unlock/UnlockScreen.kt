@@ -1,6 +1,8 @@
 package com.aegisvault.app.ui.screens.unlock
 
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.KeyframesSpec
+import androidx.compose.animation.core.keyframes
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -74,10 +76,11 @@ fun UnlockScreen(
     var pin by remember { mutableStateOf("") }
     var confirmPin by remember { mutableStateOf("") }
 
-    // Horizontal offset driven to a decaying keyframe sequence on error. A single
-    // Float is enough: the whole wobble is one animation, so there is no state to
-    // keep in sync and nothing to reset.
+    // One Float drives the whole wobble. The keyframes below specify absolute
+    // offsets at absolute times, so `animateTo(0f)` traverses the wobble and lands
+    // back on rest — no reset step, and a second failure re-runs it identically.
     val shakeOffset = remember { Animatable(0f) }
+    val shakeSpec = remember { shakeKeyframes() }
 
     val settingUp = state.needsSetup
     val busy = state.isBusy
@@ -86,19 +89,7 @@ fun UnlockScreen(
     // without a dialog the user has to dismiss.
     LaunchedEffect(state.error) {
         if (state.error != null) {
-            shakeOffset.animateTo(
-                targetValue = 0f,
-                animationSpec = androidx.compose.animation.core.keyframes {
-                    durationMillis = 380
-                    0f at 0
-                    -22f at 55
-                    18f at 120
-                    -12f at 190
-                    8f at 260
-                    -4f at 320
-                    0f at 380
-                },
-            )
+            shakeOffset.animateTo(targetValue = 0f, animationSpec = shakeSpec)
         }
     }
 
@@ -108,18 +99,7 @@ fun UnlockScreen(
                 pin.length < 6 -> return
                 pin != confirmPin -> {
                     scope.launch {
-                        shakeOffset.animateTo(
-                            targetValue = 0f,
-                            animationSpec = androidx.compose.animation.core.keyframes {
-                                durationMillis = 380
-                                0f at 0
-                                -22f at 55
-                                18f at 120
-                                -12f at 190
-                                8f at 260
-                                0f at 380
-                            },
-                        )
+                        shakeOffset.animateTo(targetValue = 0f, animationSpec = shakeSpec)
                     }
                     return
                 }
@@ -378,3 +358,24 @@ private fun KeyFact(label: String, value: String) {
 }
 
 private const val MAX_PIN = 12
+
+/**
+ * The rejection wobble: an asymmetric, decaying horizontal offset.
+ *
+ * Deliberately not a sine wave — real objects lose amplitude on each swing, and
+ * the alternating magnitudes here (22, 18, 12, 8, 4) make that read instantly.
+ * Specifying the values in `keyframes` (rather than animating a `sin()` of a
+ * single float) keeps the motion reproducible frame for frame on any device,
+ * which matters because this is the app's only error feedback.
+ */
+private fun shakeKeyframes(): KeyframesSpec<Float> =
+    keyframes {
+        durationMillis = 380
+        0f at 0
+        -22f at 55
+        18f at 120
+        -12f at 190
+        8f at 260
+        -4f at 320
+        0f at 380
+    }

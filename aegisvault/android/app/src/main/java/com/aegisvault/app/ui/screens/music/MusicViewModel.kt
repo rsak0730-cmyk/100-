@@ -1,7 +1,6 @@
 package com.aegisvault.app.ui.screens.music
 
 import androidx.lifecycle.ViewModel
-import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.aegisvault.app.di.AppContainer
 import com.aegisvault.app.domain.model.VaultItem
@@ -107,9 +106,4 @@ class MusicViewModel(private val container: AppContainer) : ViewModel() {
         }
     }
 
-    class Factory(private val container: AppContainer) : ViewModelProvider.Factory {
-        @Suppress("UNCHECKED_CAST")
-        override fun <T : ViewModel> create(modelClass: Class<T>): T =
-            MusicViewModel(container) as T
-    }
 }

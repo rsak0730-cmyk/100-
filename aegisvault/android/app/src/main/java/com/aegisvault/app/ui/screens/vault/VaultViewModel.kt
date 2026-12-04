@@ -298,10 +298,4 @@ class VaultViewModel(private val container: AppContainer) : ViewModel() {
         super.onCleared()
     }
 
-    /** Factory so the ViewModel can receive the container without Hilt. */
-    class Factory(private val container: AppContainer) : androidx.lifecycle.ViewModelProvider.Factory {
-        @Suppress("UNCHECKED_CAST")
-        override fun <T : ViewModel> create(modelClass: Class<T>): T =
-            VaultViewModel(container) as T
-    }
 }
