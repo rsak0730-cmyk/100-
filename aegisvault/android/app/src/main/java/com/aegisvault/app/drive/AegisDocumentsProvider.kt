@@ -488,6 +488,15 @@ class AegisDocumentsProvider : DocumentsProvider() {
 
     private fun folderDocumentId(folder: SmartFolder): String = "$PREFIX_SMART/${folder.slug}"
 
+    /**
+     * Document id for a user-created folder.
+     *
+     * Separate from the smart-folder overload because the two live in different
+     * namespaces: a custom folder whose name happened to be "photos" must not
+     * collide with the built-in Photos root.
+     */
+    private fun folderDocumentId(folder: FolderEntity): String = "$PREFIX_FOLDER/${folder.id}"
+
     override fun isChildDocument(parentDocumentId: String, documentId: String): Boolean =
         documentId.startsWith("$parentDocumentId/") && documentId != parentDocumentId
 

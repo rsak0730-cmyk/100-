@@ -138,6 +138,10 @@ class MainActivity : AppCompatActivity() {
         autoLock = AutoLockController()
 
         unlockViewModel = obtainUnlockViewModel()
+        // The intruder capture needs a LifecycleOwner for CameraX, and a ViewModel
+        // cannot hold one. The activity is the correct lifetime: a capture only
+        // ever happens while the unlock screen is visible.
+        unlockViewModel.lifecycleOwner = this
         unlockViewModel.setBiometricAvailability(biometricGate.canAuthenticate())
 
         registerLaunchers()

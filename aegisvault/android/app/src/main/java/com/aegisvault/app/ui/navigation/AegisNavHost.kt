@@ -34,7 +34,6 @@ import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import kotlinx.coroutines.flow.flowOf
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -54,7 +53,9 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
+import com.aegisvault.app.core.media.LrcParser
 import com.aegisvault.app.di.AppContainer
+import com.aegisvault.app.playback.AudioEffects
 import com.aegisvault.app.di.containerFactory
 import com.aegisvault.app.domain.model.VaultItem
 import com.aegisvault.app.ui.components.NeumSurface
@@ -146,18 +147,16 @@ fun AegisNavHost(
     val unlockState by unlockViewModel.state.collectAsStateWithLifecycle()
     val playbackState by container.playback.state.collectAsStateWithLifecycle()
 
-    // The equalizer publishes its own small state; it lives on the controller so
-    // the sheet does not need a second ViewModel.
     // `effects` is null until the service publishes a session. Collect from a
     // stable flow so the composable does not have to handle a null source; the
     // sheet simply reports "unsupported" until the session arrives.
-    val effectsFlow = remember(container.playback.effects) {
-        container.playback.effects?.state
-            ?: flowOf(AudioEffects.State(supported = false))
-    }
-    val effectsState by effectsFlow.collectAsStateWithLifecycle(
-        AudioEffects.State(supported = false),
-    )
+    // `playback.effects` is a plain volatile field set by the service, so there is
+    // nothing to recompose on. Snapshot it on each playback state emission — the
+    // same tick that already drives this screen — which is frequent enough that
+    // the FX chip appears as soon as a session exists.
+    val effects = container.playback.effects
+    val effectsState by (effects?.state ?: flowOf(AudioEffects.State(supported = false)))
+        .collectAsStateWithLifecycle(AudioEffects.State(supported = false))
 
     /**
      * Parses the `.lrc` next to the current track, if the downloader stored one.
@@ -166,7 +165,10 @@ fun AegisNavHost(
      * but parsing it on every position update (four times a second) would be
      * wasteful, so this only re-parses when the track changes.
      */
-    val lyrics = produceState<LrcParser.Lyrics?>(null, playbackState.currentMediaId) {
+    val lyrics: LrcParser.Lyrics? by produceState<LrcParser.Lyrics?>(
+        initialValue = null,
+        key1 = playbackState.currentMediaId,
+    ) {
         value = withContext(Dispatchers.IO) {
             val id = playbackState.currentMediaId ?: return@withContext null
             val track = vaultItems.firstOrNull { it.id == id } ?: return@withContext null
@@ -176,7 +178,7 @@ fun AegisNavHost(
             val lrc = LrcParser.findFor(cached) ?: return@withContext null
             runCatching { LrcParser.parseFile(lrc) }.getOrNull()
         }
-    }.value
+    }
 
     // The graph keys off this one flag in both directions: it is the start
     // destination, it gates the chrome, and it drives the navigation to and
@@ -489,7 +491,7 @@ fun AegisNavHost(
                         if (current != null) downloads.download(current)
                     },
                     onOpenQueue = { navController.navigate(Routes.QUEUE) },
-                    effects = container.playback.effects,
+                    effects = effects,
                     effectsState = effectsState,
                     lyrics = lyrics,
                     positionMs = playbackState.positionMs,

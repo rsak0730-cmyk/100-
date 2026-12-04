@@ -36,6 +36,17 @@ class UnlockViewModel(private val container: AppContainer) : ViewModel() {
     private val session: VaultSession = container.session
     private val keyStore = container.keyStore
 
+    /**
+     * The activity's lifecycle, injected by the composable that hosts this
+     * ViewModel.
+     *
+     * CameraX needs a LifecycleOwner to bind to, and a ViewModel must not hold an
+     * Activity reference. The host sets this on first composition and clears it
+     * when the screen goes away, so the reference is never outlived by its owner.
+     */
+    @Volatile
+    var lifecycleOwner: androidx.lifecycle.LifecycleOwner? = null
+
     private val _state = MutableStateFlow(UiState())
     val state: StateFlow<UiState> = _state.asStateFlow()
 
@@ -148,9 +159,10 @@ class UnlockViewModel(private val container: AppContainer) : ViewModel() {
         if (failedAttempts != INTRUDER_THRESHOLD) return
         if (!container.settings.intruderAlerts) return
         viewModelScope.launch {
+            val owner = lifecycleOwner ?: return@launch
             runCatching {
                 com.aegisvault.app.core.security.IntruderCapture(application())
-                    .capture(attempts = failedAttempts)
+                    .capture(attempts = failedAttempts, owner = owner)
             }
         }
     }

@@ -146,7 +146,7 @@ class AudioEffects(private val context: Context) {
         return State(
             enabled = enabled,
             preset = preset,
-            bandLevels = userBands.ifEmpty { List(bandCount) { 0 } },
+            bandLevels = userBands.ifEmpty { List<Short>(bandCount) { 0 } },
             bandCount = bandCount,
             bandCenterHz = centres,
             bassStrength = bassStrength,

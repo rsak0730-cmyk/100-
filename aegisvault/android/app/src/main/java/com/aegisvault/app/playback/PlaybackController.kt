@@ -123,11 +123,12 @@ class PlaybackController(
                         // reference so the FX sheet drives the same hardware slots
                         // rather than constructing a second chain that would fail
                         // to acquire them.
-                        VaultPlayerHolder.audioEffects?.let { live ->
-                            effects = live
-                            runCatching { live.attach(built.audioSessionId) }
-                                .onFailure { Log.w(TAG, "could not attach FX on connect", it) }
-                        }
+                        // Pick up the service's effects instance so the FX sheet
+                        // drives the same hardware slots. Attachment itself is the
+                        // service's job: a MediaController has no audio session id,
+                        // and VaultMusicService.onAudioSessionIdChanged is the only
+                        // place the real id is known.
+                        VaultPlayerHolder.audioEffects?.let { live -> effects = live }
                         publishState(built)
                     }
                     .onFailure { Log.e(TAG, "could not connect to the music service", it) }
@@ -243,12 +244,15 @@ class PlaybackController(
     var effects: com.aegisvault.app.playback.AudioEffects? = null
         private set
 
-    /** Attaches audio effects to the live player's session. */
+    /**
+     * Publishes the effects instance the FX sheet should drive.
+     *
+     * Deliberately does not call `attach`: the session id lives on the ExoPlayer
+     * inside the service, not on the MediaController, and attaching a second time
+     * from here would race the service's own listener.
+     */
     fun attachEffects(effects: com.aegisvault.app.playback.AudioEffects) {
         this.effects = effects
-        val active = controller ?: return
-        runCatching { effects.attach(active.audioSessionId) }
-            .onFailure { Log.w(TAG, "could not attach audio effects", it) }
     }
 
     /**

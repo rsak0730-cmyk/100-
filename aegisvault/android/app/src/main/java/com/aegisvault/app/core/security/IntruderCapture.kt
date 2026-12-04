@@ -8,7 +8,6 @@ import androidx.camera.core.ImageCaptureException
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.LifecycleOwner
-import androidx.lifecycle.ProcessLifecycleOwner
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
@@ -66,9 +65,8 @@ class IntruderCapture(private val context: Context) {
      *        the alert list
      * @return the stored capture, or null when anything failed
      */
-    suspend fun capture(attempts: Int): Capture? = withContext(Dispatchers.IO) {
-        val owner = ProcessLifecycleOwner.get() as? LifecycleOwner ?: return@withContext null
-
+    suspend fun capture(attempts: Int, owner: LifecycleOwner): Capture? =
+        withContext(Dispatchers.IO) {
         val provider = awaitCameraProvider() ?: return@withContext null
 
         val capture = ImageCapture.Builder()
@@ -137,7 +135,7 @@ class IntruderCapture(private val context: Context) {
         if (!written) return@withContext null
 
         Capture(target, System.currentTimeMillis(), attempts)
-    }
+        }
 
     /** All stored captures, newest first. */
     suspend fun list(): List<Capture> = withContext(Dispatchers.IO) {
