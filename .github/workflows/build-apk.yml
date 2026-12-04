@@ -5,7 +5,7 @@ on:
     branches: ["**"]
     paths:
       - "aegisvault/android/**"
-      - "aegisvault/.github/workflows/build-apk.yml"
+      - ".github/workflows/build-apk.yml"
   pull_request:
     paths:
       - "aegisvault/android/**"

@@ -5,7 +5,7 @@ on:
     branches: ["**"]
     paths:
       - "aegisvault/server/**"
-      - "aegisvault/.github/workflows/verify-backend.yml"
+      - ".github/workflows/verify-backend.yml"
   pull_request:
     paths:
       - "aegisvault/server/**"
