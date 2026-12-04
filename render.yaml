@@ -1,0 +1,90 @@
+# Render blueprint — placed at the repository root so Render can connect this
+# repo with no manual service creation.
+#
+# The Node service lives in a subdirectory, so `rootDir` does the work: Render
+# installs and starts inside `aegisvault/server` while the Blueprint itself sits
+# where Render looks for it.
+#
+# Secrets use `sync: false`, which means "prompt for this value in the dashboard
+# and never store it in git". There is no SQL step: the service creates its own
+# `vault_items` table and indexes on boot.
+#
+# Why a long-lived host and not a serverless platform: function request bodies
+# are capped at 4.5 MB (20 MiB on a beta plan), which cannot carry an encrypted
+# video or APK. This service streams uploads to disk and range-serves downloads,
+# so it needs a persistent process and a writable /tmp.
+services:
+  - type: web
+    name: aegisvault-bridge
+    runtime: node
+    plan: free
+    region: oregon
+    branch: main
+    rootDir: aegisvault/server
+    buildCommand: npm install
+    startCommand: node index.js
+    # /ping is the only route that answers before Postgres and Telegram are
+    # connected, so it is the correct liveness probe during a cold start.
+    healthCheckPath: /ping
+    autoDeploy: true
+    envVars:
+      # ---- Telegram MTProto ----------------------------------------------
+      - key: TG_API_ID
+        sync: false
+      - key: TG_API_HASH
+        sync: false
+      - key: TG_SESSION_STRING
+        sync: false
+      # Default channel. Also where encrypted index snapshots are stored.
+      - key: TG_CHANNEL_ID
+        sync: false
+
+      # ---- Metadata database ---------------------------------------------
+      # Supabase connection string (Project Settings -> Database -> URI).
+      # Use the pooler host: the direct db.<ref>.supabase.co host is IPv6-only
+      # and Render's free tier cannot reach it.
+      - key: DATABASE_URL
+        sync: false
+
+      # Legacy PostgREST fallback. Optional: when DATABASE_URL is set these are
+      # ignored, but they are declared so an existing deployment can keep using
+      # the PostgREST store without editing this file.
+      - key: SUPABASE_URL
+        sync: false
+      - key: SUPABASE_SERVICE_ROLE_KEY
+        sync: false
+
+      # Bearer token the Android app sends. 16+ characters.
+      - key: VAULT_API_SECRET
+        sync: false
+
+      # ---- Tuning (safe to commit) ---------------------------------------
+      - key: NODE_VERSION
+        value: "22"
+      - key: NODE_ENV
+        value: production
+      # Ciphertext is the same size as the plaintext, so this is really "the
+      # largest file the app may upload". Files above 1.9 GB are split by the
+      # client before they reach here.
+      - key: MAX_UPLOAD_MB
+        value: "1900"
+      - key: DATABASE_POOL_MAX
+        value: "4"
+      - key: MAX_CONCURRENT_STREAMS
+        value: "4"
+      # Parallel chunk uploads per file, and concurrent iterDownload streams.
+      # Four of each keeps peak memory well inside the 512 MB free instance.
+      - key: TG_UPLOAD_WORKERS
+        value: "4"
+      - key: TG_MAX_CONCURRENT_DOWNLOADS
+        value: "4"
+      # teleproto sleeps through FLOOD_WAITs shorter than this itself; longer
+      # ones reach the write queue, which paces and retries once.
+      - key: TG_FLOOD_SLEEP_THRESHOLD
+        value: "60"
+      # Minimum spacing between Telegram writes, so bulk uploads cannot trip
+      # the account's flood limits.
+      - key: TG_WRITE_GAP_MS
+        value: "1200"
+      - key: LOG_LEVEL
+        value: info
