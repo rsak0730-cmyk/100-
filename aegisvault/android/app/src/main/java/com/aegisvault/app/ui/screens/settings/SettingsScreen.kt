@@ -56,6 +56,7 @@ import com.aegisvault.app.ui.components.NeumInset
 import com.aegisvault.app.ui.components.NeumPill
 import com.aegisvault.app.ui.components.NeumSurface
 import com.aegisvault.app.ui.components.ShimmerText
+import com.aegisvault.app.ui.theme.MonoStyle
 import com.aegisvault.app.ui.theme.NeumTheme
 import com.aegisvault.app.ui.theme.ThemeMode
 
@@ -401,7 +402,7 @@ fun SettingsScreen(
             elevation = 8.dp,
         ) {
             Column(Modifier.padding(16.dp)) {
-                FactRow("Master key", keyFingerprint)
+                FactRow("Master key", keyFingerprint, monospace = true)
                 NeumDivider(Modifier.padding(vertical = 10.dp))
                 FactRow("Payload cipher", "AES-256-CTR")
                 NeumDivider(Modifier.padding(vertical = 10.dp))
@@ -628,7 +629,12 @@ private fun PinField(
 }
 
 @Composable
-private fun FactRow(label: String, value: String) {
+private fun FactRow(
+    label: String,
+    value: String,
+    /** Monospace is right for hex (fingerprints, IDs) and wrong for prose. */
+    monospace: Boolean = false,
+) {
     val palette = NeumTheme.colors
     Row(
         modifier = Modifier.fillMaxWidth(),
@@ -642,10 +648,11 @@ private fun FactRow(label: String, value: String) {
         )
         Text(
             text = value,
-            style = MaterialTheme.typography.labelSmall,
+            style = if (monospace) MonoStyle else MaterialTheme.typography.labelSmall,
             color = palette.textSecondary,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(start = 12.dp),
         )
     }
 }
