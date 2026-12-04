@@ -2,8 +2,11 @@ name: Deploy to GitHub Pages
 
 on:
   push:
+    # `main` was deleted (it was empty). The default branch is the one that
+    # actually carries this site's sources, so Pages has to follow it or the
+    # deploy silently never runs again.
     branches:
-      - main
+      - arena/a06d99f3-100
   workflow_dispatch:
 
 permissions:

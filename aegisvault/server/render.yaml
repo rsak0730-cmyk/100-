@@ -21,7 +21,9 @@ services:
     runtime: node
     plan: free
     region: oregon
-    branch: main
+    # Must be the branch that actually contains aegisvault/server/. `main` was an
+    # empty branch, so a blueprint pointed at it found nothing and failed.
+    branch: arena/a06d99f3-100
     # The Node service lives beside the Android client in this monorepo.
     rootDir: aegisvault/server
     buildCommand: npm install

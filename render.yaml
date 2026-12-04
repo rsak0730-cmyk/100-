@@ -19,7 +19,10 @@ services:
     runtime: node
     plan: free
     region: oregon
-    branch: main
+    # Must be the branch that actually contains this file and aegisvault/server/.
+    # `main` was an empty branch here, so pointing at it made the blueprint find
+    # nothing and fail before the service was ever created.
+    branch: arena/a06d99f3-100
     rootDir: aegisvault/server
     buildCommand: npm install
     startCommand: node index.js
@@ -49,6 +52,8 @@ services:
       # Legacy PostgREST fallback. Optional: when DATABASE_URL is set these are
       # ignored, but they are declared so an existing deployment can keep using
       # the PostgREST store without editing this file.
+      # Leave both BLANK in the Render prompt. config.js treats "" as unset, and
+      # the store only takes the PostgREST path when both are non-empty.
       - key: SUPABASE_URL
         sync: false
       - key: SUPABASE_SERVICE_ROLE_KEY
