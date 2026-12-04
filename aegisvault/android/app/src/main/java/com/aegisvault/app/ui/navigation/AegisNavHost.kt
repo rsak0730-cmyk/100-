@@ -177,6 +177,28 @@ fun AegisNavHost(
         if (unlocked) container.playback.connect()
     }
 
+    // ---- backend warmth ---------------------------------------------------
+    // Wake the Render instance while the user is still on the lock screen, so
+    // the cold start overlaps with them entering a PIN instead of stalling the
+    // first list load afterwards.
+    WakeOnLockScreen(
+        enabled = !unlocked,
+        ping = { container.repository.ping() },
+    )
+
+    // Keep it awake only while something is actually running. An idle vault on
+    // screen does not need the backend, and pinging anyway would hold a free
+    // instance up all day for nothing.
+    //
+    // Playback drives this flag because the player is the one long-lived
+    // operation owned here. Uploads and downloads are scoped to the vault
+    // destination, which pings through its own DownloadViewModel and only exists
+    // while that screen is composed — so they never outlive this gate.
+    KeepServerAwake(
+        active = unlocked && playbackState.isPlaying,
+        ping = { container.repository.ping() },
+    )
+
     // Locking must *navigate*, not just flip a flag.
     //
     // Nothing used to move the graph back to the lock screen: `lock()` cleared

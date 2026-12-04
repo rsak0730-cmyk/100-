@@ -13,6 +13,10 @@
          FOREGROUND_SERVICE grant. -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
+    <!-- WorkManager runs transfers in a foreground worker so a screen-off or
+         backgrounded upload/download is not killed. Android 14+ requires the
+         typed DATA_SYNC permission alongside the generic one. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
 

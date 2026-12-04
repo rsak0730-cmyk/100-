@@ -191,6 +191,9 @@ class VaultViewModel(private val container: AppContainer) : ViewModel() {
                     metasKey = keys.metaKey,
                     aesKey = keys.aesKey,
                     folderId = _filters.value.folderId,
+                    // Respect the Settings toggle: stripping is the default, but
+                    // a user who wants their camera metadata kept can say so.
+                    stripExif = container.settings.stripExif,
                 )
                 val result = container.uploadUseCase.execute(request) { progress ->
                     _upload.value = _upload.value.copy(

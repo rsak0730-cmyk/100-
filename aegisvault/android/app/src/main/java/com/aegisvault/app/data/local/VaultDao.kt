@@ -72,6 +72,15 @@ interface VaultDao {
     @Query("SELECT * FROM vault_folders WHERE id = :id")
     suspend fun getFolder(id: String): FolderEntity?
 
+    /**
+     * Snapshot of every folder, for the encrypted index backup.
+     *
+     * The flow above drives UI; a backup needs a one-shot list so it can
+     * serialise a consistent snapshot rather than collecting forever.
+     */
+    @Query("SELECT * FROM vault_folders ORDER BY created_at ASC")
+    suspend fun getAllFolders(): List<FolderEntity>
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertFolder(folder: FolderEntity)
 
@@ -146,6 +155,10 @@ interface VaultDao {
 
     @Query("SELECT * FROM vault_playlists ORDER BY created_at ASC")
     fun observePlaylists(): Flow<List<PlaylistEntity>>
+
+    /** Snapshot of every playlist, for the encrypted index backup. */
+    @Query("SELECT * FROM vault_playlists ORDER BY created_at ASC")
+    suspend fun getAllPlaylists(): List<PlaylistEntity>
 
     @Query("SELECT * FROM vault_playlists WHERE id = :id")
     suspend fun getPlaylist(id: String): PlaylistEntity?

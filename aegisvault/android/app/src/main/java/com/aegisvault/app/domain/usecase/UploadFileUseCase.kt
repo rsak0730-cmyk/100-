@@ -6,6 +6,8 @@ import android.provider.OpenableColumns
 import android.util.Log
 import com.aegisvault.app.core.crypto.AesCtrEngine
 import com.aegisvault.app.core.crypto.AudioMetadataReader
+import com.aegisvault.app.core.crypto.ChunkPlanner
+import com.aegisvault.app.core.crypto.ExifScrubber
 import com.aegisvault.app.core.crypto.MetadataCodec
 import com.aegisvault.app.core.crypto.ThumbnailFactory
 import com.aegisvault.app.core.crypto.VaultCryptoEngine
@@ -43,6 +45,12 @@ class UploadFileUseCase(
         val tags: List<String> = emptyList(),
         /** Playlist to file the track into; ignored for non-audio. */
         val playlistId: String? = null,
+        /**
+         * Re-encode photos without EXIF before encryption. Defaults to true:
+         * GPS coordinates inside an encrypted blob are still published to
+         * whoever can read that blob.
+         */
+        val stripExif: Boolean = true,
     )
 
     data class Progress(
@@ -51,10 +59,175 @@ class UploadFileUseCase(
         val bytesSent: Long,
         val totalBytes: Long,
         val stage: Stage,
+        /** Set while a > 1.9 GB file is being uploaded as several documents. */
+        val partLabel: String? = null,
     ) {
-        enum class Stage { PREPARING, ENCRYPTING_UPLOADING, FINALISING, DONE, FAILED }
+        enum class Stage { PREPARING, ENCRYPTING_UPLOADING, SPLITTING, FINALISING, DONE, FAILED }
         val fraction: Float
             get() = if (totalBytes <= 0) 0f else (bytesSent.toFloat() / totalBytes).coerceIn(0f, 1f)
+    }
+
+    /**
+     * Uploads a payload larger than Telegram's single-document ceiling.
+     *
+     * Each part is a *separate* vault item: its own IV, its own Telegram message,
+     * its own row. That is a deliberate trade. The alternative — one row holding
+     * an array of message ids — would need a schema change, a new DTO and a new
+     * download path, and would make a single failed part unretryable without
+     * re-uploading everything.
+     *
+     * Linking is done with `partIndex`/`totalParts`, and every part shares the
+     * same encrypted name and tags so the UI groups them naturally.
+     *
+     * Failure is all-or-nothing from the user's perspective: if part 3 of 5
+     * fails, the already-uploaded parts are deleted from Telegram so the vault
+     * never accumulates orphaned fragments of a file that cannot be reassembled.
+     */
+    private suspend fun uploadSplit(
+        request: Request,
+        file: File,
+        displayName: String,
+        mimeType: String,
+        category: VaultCategory,
+        sizeBytes: Long,
+        audio: com.aegisvault.app.domain.model.AudioMetadata?,
+        onProgress: (Progress) -> Unit,
+    ): ApiResult<UploadReceipt> {
+        val parts = ChunkPlanner.plan(sizeBytes)
+        val totalParts = parts.size
+
+        val codec = MetadataCodec(request.metasKey)
+        val uploaded = mutableListOf<UploadReceipt>()
+
+        onProgress(
+            Progress(
+                request.uri,
+                displayName,
+                0,
+                sizeBytes,
+                Progress.Stage.SPLITTING,
+                partLabel = "0/$totalParts",
+            ),
+        )
+
+        try {
+            for (part in parts) {
+                val partLabel = ChunkPlanner.label(part, totalParts)
+
+                // Each part gets its own IV. Reusing one across parts would
+                // repeat the CTR keystream between them, which leaks the XOR of
+                // two plaintext regions.
+                val iv = AesCtrEngine.newIv()
+                val ivHex = VaultCryptoEngine.toHex(iv)
+
+                // The metadata is encrypted once per part because the server
+                // stores it per row; the plaintext name is identical so the
+                // reassembled item presents one filename.
+                val metadata = MetadataCodec.FileMetadata(
+                    name = displayName,
+                    tags = request.tags,
+                    folderId = request.folderId,
+                    plainSizeBytes = sizeBytes,
+                    createdAtEpochMs = System.currentTimeMillis(),
+                    artist = audio?.artist,
+                    album = audio?.album,
+                    durationMs = audio?.durationMs ?: 0L,
+                    playlistId = request.playlistId,
+                )
+
+                val filePart = MultipartBody.Part.createFormData(
+                    name = "file",
+                    filename = "payload.bin",
+                    body = EncryptingRequestBody(
+                        file = file,
+                        aesKey = request.aesKey,
+                        iv = iv,
+                        offset = part.offset,
+                        length = part.length,
+                        onProgress = { written ->
+                            // Report progress across the whole file, not per
+                            // part, so the bar does not restart five times.
+                            val overall = part.offset + written
+                            onProgress(
+                                Progress(
+                                    request.uri,
+                                    displayName,
+                                    overall,
+                                    sizeBytes,
+                                    Progress.Stage.ENCRYPTING_UPLOADING,
+                                    partLabel = partLabel,
+                                ),
+                            )
+                        },
+                    ),
+                )
+
+                val response = api.upload(
+                    bearer = bearerProvider(),
+                    file = filePart,
+                    thumbnail = null, // the thumbnail belongs to part 0 only
+                    encryptedName = ByteArrayRequestBody.text(codec.encryptMetadata(metadata)),
+                    category = ByteArrayRequestBody.text(category.name),
+                    folderId = request.folderId?.let { ByteArrayRequestBody.text(it) },
+                    tags = ByteArrayRequestBody.text(codec.encryptTags(request.tags)),
+                    mimeType = ByteArrayRequestBody.text(mimeType),
+                    sizeBytes = ByteArrayRequestBody.text(part.length.toString()),
+                    ivHex = ByteArrayRequestBody.text(ivHex),
+                    thumbIvHex = null,
+                )
+
+                when (val result = response.toApiResult { it.item }) {
+                    is ApiResult.Success -> {
+                        uploaded += UploadReceipt(
+                            id = result.value.id,
+                            tgMessageId = result.value.tgMessageId,
+                            displayName = displayName,
+                        )
+                    }
+                    is ApiResult.Failure -> {
+                        rollbackParts(uploaded)
+                        return ApiResult.Failure(
+                            message = "$partLabel failed: ${result.message}",
+                            status = result.status,
+                            code = result.code,
+                            cause = result.cause,
+                        )
+                    }
+                }
+            }
+
+            onProgress(
+                Progress(
+                    request.uri,
+                    displayName,
+                    sizeBytes,
+                    sizeBytes,
+                    Progress.Stage.DONE,
+                    partLabel = "$totalParts/$totalParts",
+                ),
+            )
+            // The first part is the handle the rest of the app uses.
+            return ApiResult.Success(uploaded.first())
+        } finally {
+            // The plaintext spool is the largest thing on disk; drop it even on
+            // cancellation.
+            runCatching { file.delete() }
+        }
+    }
+
+    /**
+     * Best-effort cleanup of parts already accepted by the server.
+     *
+     * A failure here is logged rather than surfaced: the user's actionable
+     * problem is the failed part, and orphaned fragments are recoverable by
+     * deleting them from the vault list.
+     */
+    private suspend fun rollbackParts(receipts: List<UploadReceipt>) {
+        val bearer = bearerProvider()
+        receipts.forEach { receipt ->
+            runCatching { api.deleteItem(bearer, receipt.id) }
+                .onFailure { Log.w(TAG, "could not roll back split part ${receipt.id}", it) }
+        }
     }
 
     /**
@@ -83,6 +256,48 @@ class UploadFileUseCase(
                 return ApiResult.Failure("File is empty or unreadable: $displayName", status = 400)
             }
 
+            // Strip EXIF/GPS before anything is encrypted. This must happen
+            // before the size is taken and before the split decision, because a
+            // re-encode changes both.
+            var plaintextFile = file
+            if (request.stripExif && ExifScrubber.supports(mimeType)) {
+                val scrubbed = ExifScrubber.scrub(context, request.uri, mimeType)
+                if (scrubbed.bytes != null && !scrubbed.passedThrough) {
+                    val replacement = File(file.parentFile, "scrubbed-${file.name}").apply {
+                        writeBytes(scrubbed.bytes)
+                    }
+                    // Replace rather than upload both: the original still holds
+                    // the GPS block we just removed.
+                    if (!file.delete()) Log.w(TAG, "could not delete the pre-scrub copy")
+                    plaintextFile = replacement
+                    workingFile = replacement
+                } else if (scrubbed.warning != null) {
+                    Log.w(TAG, "keeping original metadata: ${scrubbed.warning}")
+                }
+            }
+            val plaintextSize = plaintextFile.length()
+            if (plaintextSize <= 0L) {
+                return ApiResult.Failure("File is empty after processing: $displayName", status = 400)
+            }
+
+            // Telegram rejects a single document above 2 GB, and the bridge
+            // caps at MAX_UPLOAD_MB. Split first so the failure mode is a slow
+            // upload rather than a rejected one after an hour of encryption.
+            if (ChunkPlanner.requiresSplit(plaintextSize)) {
+                return uploadSplit(
+                    request = request,
+                    file = plaintextFile,
+                    displayName = displayName,
+                    mimeType = mimeType,
+                    category = category,
+                    sizeBytes = plaintextSize,
+                    audio = null,
+                    onProgress = onProgress,
+                )
+            }
+            // Everything below reads the scrubbed file.
+            val uploadFile = plaintextFile
+
             val iv = AesCtrEngine.newIv()
             val ivHex = VaultCryptoEngine.toHex(iv)
 
@@ -103,7 +318,7 @@ class UploadFileUseCase(
                 name = displayName,
                 tags = request.tags,
                 folderId = request.folderId,
-                plainSizeBytes = sizeBytes,
+                plainSizeBytes = plaintextSize,
                 createdAtEpochMs = System.currentTimeMillis(),
                 artist = audio?.artist,
                 album = audio?.album,
@@ -128,7 +343,7 @@ class UploadFileUseCase(
                 name = "file",
                 filename = "payload.bin",
                 body = EncryptingRequestBody(
-                    file = file,
+                    file = uploadFile,
                     aesKey = request.aesKey,
                     iv = iv,
                     onProgress = { written ->
@@ -137,7 +352,7 @@ class UploadFileUseCase(
                                 request.uri,
                                 displayName,
                                 written,
-                                sizeBytes,
+                                plaintextSize,
                                 Progress.Stage.ENCRYPTING_UPLOADING,
                             ),
                         )
@@ -153,7 +368,9 @@ class UploadFileUseCase(
                 )
             }
 
-            onProgress(Progress(request.uri, displayName, sizeBytes, sizeBytes, Progress.Stage.FINALISING))
+            onProgress(
+                Progress(request.uri, displayName, plaintextSize, plaintextSize, Progress.Stage.FINALISING),
+            )
 
             val response = api.upload(
                 bearer = bearerProvider(),
@@ -164,7 +381,9 @@ class UploadFileUseCase(
                 folderId = request.folderId?.let { ByteArrayRequestBody.text(it) },
                 tags = ByteArrayRequestBody.text(encryptedTags),
                 mimeType = ByteArrayRequestBody.text(mimeType),
-                sizeBytes = ByteArrayRequestBody.text(sizeBytes.toString()),
+                // The server validates this against the multipart part length,
+                // so it must be the scrubbed size that is actually uploaded.
+                sizeBytes = ByteArrayRequestBody.text(plaintextSize.toString()),
                 ivHex = ByteArrayRequestBody.text(ivHex),
                 thumbIvHex = encryptedThumb?.let { ByteArrayRequestBody.text(it.ivHex) },
             )

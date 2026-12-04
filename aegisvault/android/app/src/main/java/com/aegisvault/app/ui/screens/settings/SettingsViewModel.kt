@@ -3,8 +3,11 @@ package com.aegisvault.app.ui.screens.settings
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.aegisvault.app.core.crypto.VaultCryptoEngine
+import com.aegisvault.app.core.network.ApiResult
 import com.aegisvault.app.data.prefs.SecureSettings
+import com.aegisvault.app.data.remote.VaultApi
 import com.aegisvault.app.di.AppContainer
+import com.aegisvault.app.domain.backup.IndexBackupService
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -27,14 +30,37 @@ class SettingsViewModel(private val container: AppContainer) : ViewModel() {
         val autoLock: Boolean = true,
         val biometric: Boolean = true,
         val deleteOriginals: Boolean = false,
+        /** Strip EXIF/GPS from photos before encryption. */
+        val stripExif: Boolean = true,
         val serverStatus: ServerStatus = ServerStatus.IDLE,
         val serverLatencyMs: Long? = null,
         val error: String? = null,
         val message: String? = null,
         val busy: Boolean = false,
+        // --- encrypted index backup ---------------------------------------
+        val backupInProgress: Boolean = false,
+        val backupStatus: String? = null,
+        val backupFailed: Boolean = false,
+        /** Epoch ms of the newest snapshot, once known. */
+        val lastBackupAt: Long? = null,
     )
 
     private val settings: SecureSettings = container.settings
+
+    /**
+     * The backup service is stateless apart from its collaborators, so one
+     * instance serves all three actions. `bearer` is a lambda rather than a
+     * captured string so a secret changed in this screen is picked up without
+     * rebuilding anything.
+     */
+    private val backupService: IndexBackupService by lazy {
+        IndexBackupService(
+            dao = container.database.vaultDao(),
+            api = container.api,
+            session = container.session,
+            bearer = { VaultApi.bearer(settings.apiSecret) },
+        )
+    }
 
     private val _state = MutableStateFlow(fromSettings())
     val state: StateFlow<UiState> = _state.asStateFlow()
@@ -48,7 +74,97 @@ class SettingsViewModel(private val container: AppContainer) : ViewModel() {
             autoLock = settings.autoLockEnabled,
             biometric = settings.biometricUnlock,
             deleteOriginals = settings.deleteOriginalsAfterUpload,
+            stripExif = settings.stripExif,
         )
+    }
+
+    /**
+     * Encrypts the local index and stores it in Telegram.
+     *
+     * The service does the crypto; this only manages UI state. A failure is
+     * surfaced as text rather than a dialog because Settings is a long scroll and
+     * a dialog here would hide the row the user just pressed.
+     */
+    fun backupIndex() {
+        if (_state.value.backupInProgress) return
+        _state.value = _state.value.copy(
+            backupInProgress = true,
+            backupStatus = "Encrypting and uploading the index…",
+            backupFailed = false,
+        )
+
+        viewModelScope.launch {
+            when (val result = backupService.backup()) {
+                is ApiResult.Success -> {
+                    _state.value = _state.value.copy(
+                        backupInProgress = false,
+                        backupStatus = "Backed up ${result.value.sizeBytes} bytes to Telegram.",
+                        backupFailed = false,
+                        lastBackupAt = parseTimestamp(result.value.createdAt),
+                    )
+                }
+                is ApiResult.Failure -> {
+                    _state.value = _state.value.copy(
+                        backupInProgress = false,
+                        backupStatus = result.message,
+                        backupFailed = true,
+                    )
+                }
+            }
+        }
+    }
+
+    /** Downloads the newest snapshot and merges it into the local database. */
+    fun restoreIndex() {
+        if (_state.value.backupInProgress) return
+        _state.value = _state.value.copy(
+            backupInProgress = true,
+            backupStatus = "Downloading the encrypted index…",
+            backupFailed = false,
+        )
+
+        viewModelScope.launch {
+            when (val result = backupService.restore()) {
+                is ApiResult.Success -> {
+                    val outcome = result.value
+                    _state.value = _state.value.copy(
+                        backupInProgress = false,
+                        backupStatus = buildString {
+                            append("Restored ${outcome.items} items")
+                            if (outcome.newItems > 0) append(" (${outcome.newItems} new)")
+                            append(", ${outcome.folders} folders, ${outcome.playlists} playlists.")
+                        },
+                        backupFailed = false,
+                        lastBackupAt = outcome.createdAt.takeIf { it > 0 },
+                    )
+                }
+                is ApiResult.Failure -> {
+                    _state.value = _state.value.copy(
+                        backupInProgress = false,
+                        backupStatus = result.message,
+                        backupFailed = true,
+                    )
+                }
+            }
+        }
+    }
+
+    /** Reads the newest snapshot's metadata so Settings can show a date. */
+    fun refreshBackupInfo() {
+        viewModelScope.launch {
+            val result = backupService.latest()
+            if (result is ApiResult.Success) {
+                _state.value = _state.value.copy(
+                    lastBackupAt = parseTimestamp(result.value.createdAt),
+                )
+            }
+        }
+    }
+
+    /** Parses the server's ISO-8601 timestamp, tolerating nulls and bad values. */
+    private fun parseTimestamp(iso: String?): Long? {
+        if (iso.isNullOrBlank()) return null
+        return runCatching { java.time.Instant.parse(iso).toEpochMilli() }.getOrNull()
     }
 
     private fun mask(secret: String): String =
@@ -87,6 +203,11 @@ class SettingsViewModel(private val container: AppContainer) : ViewModel() {
     fun setDeleteOriginals(enabled: Boolean) {
         settings.setDeleteOriginals(enabled)
         _state.value = _state.value.copy(deleteOriginals = enabled)
+    }
+
+    fun setStripExif(enabled: Boolean) {
+        settings.setStripExif(enabled)
+        _state.value = _state.value.copy(stripExif = enabled)
     }
 
     /** Calls /ping (no auth needed) to wake Render and report latency. */

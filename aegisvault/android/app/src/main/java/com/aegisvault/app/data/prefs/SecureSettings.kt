@@ -20,6 +20,8 @@ class SecureSettings(context: Context) {
         val autoLockEnabled: Boolean = true,
         val biometricUnlock: Boolean = true,
         val deleteOriginalsAfterUpload: Boolean = false,
+        /** Strip EXIF/GPS from photos before encryption. On by default. */
+        val stripExif: Boolean = true,
         val verboseLogging: Boolean = false,
         val lastSyncEpochMs: Long = 0,
     ) {
@@ -53,6 +55,7 @@ class SecureSettings(context: Context) {
         autoLockEnabled = prefs.getBoolean(KEY_AUTO_LOCK, true),
         biometricUnlock = prefs.getBoolean(KEY_BIOMETRIC, true),
         deleteOriginalsAfterUpload = prefs.getBoolean(KEY_DELETE_ORIGINALS, false),
+        stripExif = prefs.getBoolean(KEY_STRIP_EXIF, true),
         verboseLogging = prefs.getBoolean(KEY_VERBOSE, false),
         lastSyncEpochMs = prefs.getLong(KEY_LAST_SYNC, 0),
     )
@@ -63,6 +66,7 @@ class SecureSettings(context: Context) {
     val biometricUnlock: Boolean get() = _state.value.biometricUnlock
     val verboseLogging: Boolean get() = _state.value.verboseLogging
     val deleteOriginalsAfterUpload: Boolean get() = _state.value.deleteOriginalsAfterUpload
+    val stripExif: Boolean get() = _state.value.stripExif
 
     /** Base URL with a guaranteed trailing slash (Retrofit requirement). */
     fun normalizedBaseUrl(): String {
@@ -96,6 +100,11 @@ class SecureSettings(context: Context) {
         _state.value = _state.value.copy(deleteOriginalsAfterUpload = enabled)
     }
 
+    fun setStripExif(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_STRIP_EXIF, enabled).apply()
+        _state.value = _state.value.copy(stripExif = enabled)
+    }
+
     fun setVerboseLogging(enabled: Boolean) {
         prefs.edit().putBoolean(KEY_VERBOSE, enabled).apply()
         _state.value = _state.value.copy(verboseLogging = enabled)
@@ -119,6 +128,7 @@ class SecureSettings(context: Context) {
         private const val KEY_AUTO_LOCK = "auto_lock"
         private const val KEY_BIOMETRIC = "biometric_unlock"
         private const val KEY_DELETE_ORIGINALS = "delete_originals"
+        private const val KEY_STRIP_EXIF = "strip_exif"
         private const val KEY_VERBOSE = "verbose"
         private const val KEY_LAST_SYNC = "last_sync"
 

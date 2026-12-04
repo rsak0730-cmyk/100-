@@ -68,18 +68,33 @@ class NetworkModule(private val settings: SecureSettings) {
         }
 
         return OkHttpClient.Builder()
-            // Uploads can be large and Render cold starts slow: be patient.
-            .connectTimeout(30, TimeUnit.SECONDS)
-            .readTimeout(120, TimeUnit.SECONDS)
-            .writeTimeout(180, TimeUnit.SECONDS)
+            // Unlimited transfer timeouts. A 1.9 GB upload over a slow mobile
+            // link is legitimately hours long, and any read/write/call deadline
+            // would abort it mid-transfer with no way to resume. The connect
+            // timeout stays finite so an unreachable host still fails fast.
+            .connectTimeout(60, TimeUnit.SECONDS)
+            .readTimeout(0, TimeUnit.SECONDS)
+            .writeTimeout(0, TimeUnit.SECONDS)
             .callTimeout(0, TimeUnit.MILLISECONDS)
+            // Range requests and resumptions rely on retrying a dropped socket.
             .retryOnConnectionFailure(true)
+            // Keep the pool warm between a stream and the image loads that
+            // follow it; Render's cold start makes a fresh handshake expensive.
+            .connectionPool(okhttp3.ConnectionPool(8, 5, TimeUnit.MINUTES))
             .addInterceptor { chain ->
-                val request = chain.request().newBuilder()
+                val original = chain.request()
+                val builder = original.newBuilder()
                     .header("User-Agent", "AegisVault-Android/1.0")
-                    .header("Accept", "application/json")
-                    .build()
-                chain.proceed(request)
+                // Only JSON calls advertise JSON. Sending
+                // `Accept: application/json` on /stream makes the response
+                // non-conformant for ExoPlayer's range requests, and the
+                // multipart upload must keep its own boundary-bearing header.
+                val treatsAsJson = !original.url.encodedPath.contains("/stream") &&
+                    !original.url.encodedPath.contains("/upload") &&
+                    !original.url.encodedPath.contains("/backup-index") &&
+                    original.header("Accept") == null
+                if (treatsAsJson) builder.header("Accept", "application/json")
+                chain.proceed(builder.build())
             }
             .addInterceptor(logging)
             .build()

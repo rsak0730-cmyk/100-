@@ -2,6 +2,7 @@ package com.aegisvault.app.data.remote
 
 import com.aegisvault.app.data.remote.dto.DeleteResponse
 import com.aegisvault.app.data.remote.dto.HealthResponse
+import com.aegisvault.app.data.remote.dto.IndexBackupResponse
 import com.aegisvault.app.data.remote.dto.ItemResponse
 import com.aegisvault.app.data.remote.dto.ItemsResponse
 import com.aegisvault.app.data.remote.dto.PatchItemRequest
@@ -44,6 +45,8 @@ interface VaultApi {
         @Query("tag") tag: String? = null,
         @Query("limit") limit: Int = 500,
         @Query("offset") offset: Int = 0,
+        /** `1` switches to the 30-day trash view. */
+        @Query("trashed") trashed: Int? = null,
     ): Response<ItemsResponse>
 
     @GET("items/{id}")
@@ -57,6 +60,20 @@ interface VaultApi {
         @Header("Authorization") bearer: String,
         @Path("id") id: String,
         @Body body: PatchItemRequest,
+    ): Response<ItemResponse>
+
+    /** Moves an item to the 30-day trash (soft delete; nothing is removed remotely). */
+    @POST("items/{id}/trash")
+    suspend fun trashItem(
+        @Header("Authorization") bearer: String,
+        @Path("id") id: String,
+    ): Response<ItemResponse>
+
+    /** Restores an item from the trash. */
+    @POST("items/{id}/restore")
+    suspend fun restoreItem(
+        @Header("Authorization") bearer: String,
+        @Path("id") id: String,
     ): Response<ItemResponse>
 
     @DELETE("items/{id}")
@@ -88,6 +105,32 @@ interface VaultApi {
         @Header("Authorization") bearer: String,
         @Path("messageId") messageId: Long,
         @Header("Range") range: String? = null,
+    ): Response<ResponseBody>
+
+    /**
+     * Uploads the client-encrypted index snapshot.
+     *
+     * The blob is already AES-GCM ciphertext: the server stores it opaquely in
+     * `TG_CHANNEL_ID` so the vault index can be rebuilt from Telegram alone.
+     */
+    @Multipart
+    @POST("backup-index")
+    suspend fun backupIndex(
+        @Header("Authorization") bearer: String,
+        @Part blob: MultipartBody.Part,
+    ): Response<IndexBackupResponse>
+
+    /** Metadata for the newest snapshot, without downloading it. */
+    @GET("latest-index/index")
+    suspend fun latestIndex(
+        @Header("Authorization") bearer: String,
+    ): Response<IndexBackupResponse>
+
+    /** The newest snapshot itself, as raw ciphertext to decrypt locally. */
+    @Streaming
+    @GET("backup-index/latest/blob")
+    suspend fun latestIndexBlob(
+        @Header("Authorization") bearer: String,
     ): Response<ResponseBody>
 
     /** Debug helper: how the server resolves a Range header. */

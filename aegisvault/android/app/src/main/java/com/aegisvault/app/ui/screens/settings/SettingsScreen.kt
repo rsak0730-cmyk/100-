@@ -23,14 +23,18 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.Check
+import androidx.compose.material.icons.outlined.CloudDownload
 import androidx.compose.material.icons.outlined.CloudOff
 import androidx.compose.material.icons.outlined.CloudQueue
+import androidx.compose.material.icons.outlined.CloudUpload
+import androidx.compose.material.icons.outlined.HideImage
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Shield
 import androidx.compose.material.icons.outlined.Storage
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -328,6 +332,14 @@ fun SettingsScreen(
                     checked = state.deleteOriginals,
                     onCheckedChange = viewModel::setDeleteOriginals,
                 )
+                NeumDivider(Modifier.padding(vertical = 12.dp))
+                ToggleRow(
+                    icon = Icons.Outlined.HideImage,
+                    title = "Strip photo metadata",
+                    subtitle = "Removes GPS, camera serials and EXIF before encrypting",
+                    checked = state.stripExif,
+                    onCheckedChange = viewModel::setStripExif,
+                )
 
                 Spacer(Modifier.height(14.dp))
                 NeumGhostButton(
@@ -393,6 +405,71 @@ fun SettingsScreen(
                 modifier = Modifier.padding(vertical = 6.dp),
             )
         }
+
+        // --- encrypted index backup --------------------------------------
+        SectionLabel("BACKUP")
+        NeumSurface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(16.dp),
+            elevation = 8.dp,
+        ) {
+            Column(Modifier.padding(16.dp)) {
+                Text(
+                    "Folders, playlists and item keys live on this device. A backup " +
+                        "stores them in Telegram encrypted with your Master PIN, so a " +
+                        "lost database no longer means a lost index.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = palette.textTertiary,
+                )
+
+                Spacer(Modifier.height(14.dp))
+
+                NeumButton(
+                    text = "Backup encrypted index to Telegram",
+                    icon = Icons.Outlined.CloudUpload,
+                    onClick = viewModel::backupIndex,
+                    enabled = !state.backupInProgress,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+
+                Spacer(Modifier.height(10.dp))
+
+                NeumButton(
+                    text = "Restore index from Telegram",
+                    icon = Icons.Outlined.CloudDownload,
+                    onClick = viewModel::restoreIndex,
+                    enabled = !state.backupInProgress,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+
+                if (state.backupInProgress) {
+                    Spacer(Modifier.height(12.dp))
+                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                }
+
+                state.backupStatus?.let { message ->
+                    Spacer(Modifier.height(12.dp))
+                    Text(
+                        text = message,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (state.backupFailed) palette.danger else palette.textSecondary,
+                    )
+                }
+
+                state.lastBackupAt?.let { timestamp ->
+                    Spacer(Modifier.height(10.dp))
+                    FactRow(
+                        "Last backup",
+                        java.text.DateFormat.getDateTimeInstance(
+                            java.text.DateFormat.MEDIUM,
+                            java.text.DateFormat.SHORT,
+                        ).format(java.util.Date(timestamp)),
+                    )
+                }
+            }
+        }
+
+        Spacer(Modifier.height(16.dp))
 
         // --- key facts ----------------------------------------------------
         SectionLabel("VAULT")
