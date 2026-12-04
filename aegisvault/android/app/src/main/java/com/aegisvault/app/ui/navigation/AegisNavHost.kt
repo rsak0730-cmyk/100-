@@ -9,10 +9,12 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -30,21 +32,18 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
-import kotlinx.coroutines.flow.flowOf
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavHostController
 import androidx.navigation.NavType
@@ -55,9 +54,9 @@ import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.aegisvault.app.core.media.LrcParser
 import com.aegisvault.app.di.AppContainer
-import com.aegisvault.app.playback.AudioEffects
 import com.aegisvault.app.di.containerFactory
 import com.aegisvault.app.domain.model.VaultItem
+import com.aegisvault.app.playback.AudioEffects
 import com.aegisvault.app.ui.components.NeumSurface
 import com.aegisvault.app.ui.player.MiniPlayer
 import com.aegisvault.app.ui.player.NowPlayingScreen
@@ -68,9 +67,9 @@ import com.aegisvault.app.ui.screens.music.MusicScreen
 import com.aegisvault.app.ui.screens.music.MusicViewModel
 import com.aegisvault.app.ui.screens.music.PlaylistScreen
 import com.aegisvault.app.ui.screens.settings.SettingsScreen
+import com.aegisvault.app.ui.screens.settings.SettingsViewModel
 import com.aegisvault.app.ui.screens.trash.TrashScreen
 import com.aegisvault.app.ui.screens.trash.TrashViewModel
-import com.aegisvault.app.ui.screens.settings.SettingsViewModel
 import com.aegisvault.app.ui.screens.unlock.UnlockScreen
 import com.aegisvault.app.ui.screens.unlock.UnlockViewModel
 import com.aegisvault.app.ui.screens.vault.ChoiceSheet
@@ -82,6 +81,10 @@ import com.aegisvault.app.ui.screens.viewer.MediaViewerScreen
 import com.aegisvault.app.ui.screens.viewer.ViewerViewModel
 import com.aegisvault.app.ui.theme.NeumTheme
 import com.aegisvault.app.ui.theme.ThemeMode
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /** Route names. Kept as constants so a typo is a compile error, not a crash. */
 object Routes {
@@ -663,12 +666,18 @@ private fun BottomBar(
 }
 
 @Composable
-private fun BarItem(tab: Tab, selected: Boolean, onClick: () -> Unit) {
+private fun RowScope.BarItem(tab: Tab, selected: Boolean, onClick: () -> Unit) {
     val palette = NeumTheme.colors
+    // Width was a hard 64.dp. Three tabs plus two 46.dp actions is 284.dp of
+    // fixed width before any padding in a `SpaceEvenly` row, which overflowed on
+    // a 320dp-wide screen and clipped the last action. `weight(1f)` shares the
+    // row instead. Height was a hard 46.dp while the content is a 17.dp icon
+    // plus a text line, so at a 200% font scale the label spilled out of the
+    // pill and overlapped the screen edge.
     NeumSurface(
         modifier = Modifier
-            .width(64.dp)
-            .height(46.dp),
+            .weight(1f)
+            .heightIn(min = 46.dp),
         shape = RoundedCornerShape(14.dp),
         elevation = if (selected) 3.dp else 6.dp,
         backgroundColor = if (selected) palette.base else palette.surface,
@@ -676,7 +685,9 @@ private fun BarItem(tab: Tab, selected: Boolean, onClick: () -> Unit) {
         onClick = onClick,
     ) {
         Column(
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(vertical = 6.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center,
         ) {
@@ -690,6 +701,8 @@ private fun BarItem(tab: Tab, selected: Boolean, onClick: () -> Unit) {
                 text = tab.label,
                 style = MaterialTheme.typography.labelSmall,
                 color = if (selected) palette.accent else palette.textTertiary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
             )
         }
     }
@@ -699,9 +712,7 @@ private fun BarItem(tab: Tab, selected: Boolean, onClick: () -> Unit) {
 private fun BarAction(icon: ImageVector, label: String, onClick: () -> Unit) {
     val palette = NeumTheme.colors
     NeumSurface(
-        modifier = Modifier
-            .width(46.dp)
-            .height(46.dp),
+        modifier = Modifier.size(46.dp),
         shape = RoundedCornerShape(14.dp),
         elevation = 6.dp,
         onClick = onClick,

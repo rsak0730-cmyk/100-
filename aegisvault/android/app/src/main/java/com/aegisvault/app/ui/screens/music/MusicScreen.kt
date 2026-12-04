@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -181,16 +182,19 @@ private fun PlaylistCard(
 ) {
     val palette = NeumTheme.colors
     NeumSurface(
+        // Was a fixed 132x112 box holding a 34.dp icon plus two text lines. At a
+        // 200% font scale the name line was clipped by the card edge instead of
+        // the text wrapping or ellipsising inside it.
         modifier = Modifier
             .width(132.dp)
-            .height(112.dp),
+            .heightIn(min = 112.dp),
         shape = RoundedCornerShape(18.dp),
         elevation = 8.dp,
         onClick = onClick,
     ) {
         Column(
             modifier = Modifier
-                .fillMaxSize()
+                .fillMaxWidth()
                 .padding(12.dp),
             verticalArrangement = Arrangement.SpaceBetween,
         ) {
@@ -347,11 +351,11 @@ private fun EmptyPlaylistHint() {
     NeumInset(
         modifier = Modifier
             .width(220.dp)
-            .height(112.dp),
+            .heightIn(min = 112.dp),
         shape = RoundedCornerShape(18.dp),
         elevation = 5.dp,
     ) {
-        Box(Modifier.fillMaxSize().padding(14.dp), contentAlignment = Alignment.CenterStart) {
+        Box(Modifier.fillMaxWidth().padding(14.dp), contentAlignment = Alignment.CenterStart) {
             Text(
                 text = "Create a playlist to group tracks you play together.",
                 style = MaterialTheme.typography.bodySmall,

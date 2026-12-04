@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -647,8 +648,11 @@ private fun ThemeSwatch(
     modifier: Modifier = Modifier,
 ) {
     val palette = mode.palette
+    // `defaultMinSize`, not a fixed height: this card stacks two text lines, and
+    // at a 200% font scale 84.dp cut the swatch label off mid-glyph. A minimum
+    // keeps the cards visually equal in the common case while letting them grow.
     NeumSurface(
-        modifier = modifier.height(84.dp),
+        modifier = modifier.heightIn(min = 84.dp),
         shape = RoundedCornerShape(14.dp),
         elevation = if (selected) 3.dp else 7.dp,
         backgroundColor = palette.base,

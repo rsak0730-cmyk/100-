@@ -44,13 +44,18 @@ object NeumTheme {
 
 private fun NeumPalette.toColorScheme() =
     if (isLight) {
+        // `onPrimary`/`onError` are derived, not hardcoded white. On the neon
+        // theme white-on-accent is 2.14:1 and white-on-success 1.92:1 — Material
+        // components that paint `onPrimary` (dialogs, snackbars, filled buttons)
+        // were unreadable. `base` is the page colour every accent was chosen
+        // against, so it is always the legible ink on a saturated fill.
         lightColorScheme(
             primary = accent,
-            onPrimary = Color.White,
+            onPrimary = base,
             primaryContainer = accentSoft,
             onPrimaryContainer = accent,
             secondary = accent,
-            onSecondary = Color.White,
+            onSecondary = base,
             tertiary = success,
             background = base,
             onBackground = textPrimary,
@@ -61,16 +66,16 @@ private fun NeumPalette.toColorScheme() =
             outline = shadow,
             outlineVariant = textTertiary,
             error = danger,
-            onError = Color.White,
+            onError = base,
         )
     } else {
         darkColorScheme(
             primary = accent,
-            onPrimary = Color(0xFF04121C),
+            onPrimary = base,
             primaryContainer = accentSoft,
             onPrimaryContainer = accent,
             secondary = accent,
-            onSecondary = Color(0xFF04121C),
+            onSecondary = base,
             tertiary = success,
             background = base,
             onBackground = textPrimary,
@@ -81,7 +86,7 @@ private fun NeumPalette.toColorScheme() =
             outline = shadow,
             outlineVariant = textTertiary,
             error = danger,
-            onError = Color(0xFF1A0509),
+            onError = base,
         )
     }
 

@@ -58,7 +58,9 @@ val NeonSkyPalette = NeumPalette(
     accentSoft = Color(0x1F38BDF8),
     textPrimary = Color(0xFFEAF2FF),
     textSecondary = Color(0xFF93A4BE),
-    textTertiary = Color(0xFF5A6880),
+    // #5A6880 measured 2.97:1 on `surface` and 3.12:1 on `base` — under the 3:1
+    // floor for even large text.
+    textTertiary = Color(0xFF7A8A9F),
     success = Color(0xFF34D399),
     warning = Color(0xFFFBBF24),
     danger = Color(0xFFFB7185),
@@ -85,15 +87,22 @@ val PorcelainPalette = NeumPalette(
     surface = Color(0xFFEDF1F8),
     highlight = Color(0xFFFFFFFF),
     shadow = Color(0xFFC3CEE0),
-    accent = Color(0xFF0284C7),
+    // #0284C7 is 3.45:1 on the base — fine as a fill, not as text or an
+    // icon sitting on the page. Darkened; the fills still read as blue.
+    accent = Color(0xFF02679B),
     accentGlow = Color(0x440284C7),
     accentSoft = Color(0x1A0284C7),
     textPrimary = Color(0xFF152436),
-    textSecondary = Color(0xFF5C7089),
-    textTertiary = Color(0xFF90A1B8),
-    success = Color(0xFF059669),
-    warning = Color(0xFFD97706),
-    danger = Color(0xFFDC2626),
+    // Was #5C7089 / #90A1B8: 4.28:1 and 2.22:1 on the tinted base, so the
+    // secondary ramp was only readable at large sizes and the tertiary barely
+    // visible at all. These clear 4.5:1 on both base and surface.
+    textSecondary = Color(0xFF4A5B70),
+    textTertiary = Color(0xFF586A7F),
+    // Was #059669 / #D97706 / #DC2626: warning was 2.68:1, i.e. an amber that
+    // vanished on the pale blue page. Darkened to stay legible on a tint.
+    success = Color(0xFF047857),
+    warning = Color(0xFFA94C07),
+    danger = Color(0xFFC81E1E),
     isLight = true,
     shimmer = listOf(
         Color(0xFF0284C7),
