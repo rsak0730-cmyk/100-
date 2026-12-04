@@ -12,7 +12,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 concurrency:
   group: android-build-${{ github.ref }}
@@ -49,10 +49,45 @@ jobs:
         run: chmod +x ./gradlew
 
       - name: Run unit tests
-        run: ./gradlew --no-daemon testDebugUnitTest
+        run: |
+          set -o pipefail
+          ./gradlew --no-daemon testDebugUnitTest 2>&1 | tee "$HOME/gradle-test.log"
+
+      # Surfaces compiler errors as check-run annotations, which are readable
+      # through the REST API even when the raw job log is not.
+      - name: Publish build diagnostics
+        if: failure()
+        run: |
+          for f in "$HOME"/gradle-*.log; do
+            [ -f "$f" ] || continue
+            grep -E "^(e:|w: .*error)|error:|FAILURE: Build failed|What went wrong" "$f" \
+              | head -10 \
+              | while IFS= read -r line; do
+                  escaped=${line//'%'/'%25'}
+                  escaped=${escaped//$'\n'/'%0A'}
+                  escaped=${escaped//$'\r'/'%0D'}
+                  echo "::error title=Gradle::${escaped}"
+                done
+          done
+
+      # The raw log is the ground truth and the API cannot serve it to every
+      # client, so commit it where it can be fetched with plain git.
+      - name: Commit build log
+        if: failure()
+        run: |
+          mkdir -p ci-logs
+          cat "$HOME"/gradle-*.log > ci-logs/last-build.log 2>/dev/null || true
+          [ -s ci-logs/last-build.log ] || echo "no log captured" > ci-logs/last-build.log
+          git config user.name  "aegisvault-ci"
+          git config user.email "ci@aegisvault.local"
+          git add ci-logs/last-build.log
+          git commit -m "ci: record last failed build log [skip ci]"
+          git push
 
       - name: Assemble debug APK
-        run: ./gradlew --no-daemon assembleDebug
+        run: |
+          set -o pipefail
+          ./gradlew --no-daemon assembleDebug 2>&1 | tee "$HOME/gradle-assemble.log"
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
