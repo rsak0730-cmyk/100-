@@ -40,9 +40,11 @@ class LrcParserTest {
             """.trimIndent(),
         )
         // One digit is tenths, two is hundredths, three is thousandths.
-        assertEquals(1_500L, lyrics.lines[0].timeMs)
+        // The result is sorted by time, so 1.005s comes first even though it is
+        // last in the file.
+        assertEquals(1_005L, lyrics.lines[0].timeMs)
         assertEquals(1_050L, lyrics.lines[1].timeMs)
-        assertEquals(1_005L, lyrics.lines[2].timeMs)
+        assertEquals(1_500L, lyrics.lines[2].timeMs)
     }
 
     @Test
