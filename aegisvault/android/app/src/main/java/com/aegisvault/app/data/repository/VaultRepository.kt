@@ -181,6 +181,65 @@ class VaultRepository(
         result
     }
 
+    // ------------------------------------------------------------------
+    // Trash (soft delete)
+    // ------------------------------------------------------------------
+
+    val trash: Flow<List<VaultItem>> =
+        dao.observeTrash()
+            .map { rows -> rows.mapNotNull(::toDomain) }
+            .flowOn(Dispatchers.Default)
+
+    /**
+     * Moves an item to the 30-day trash.
+     *
+     * The local flag is flipped first so the list updates instantly, and the
+     * server call follows. A failed server call rolls the flag back rather than
+     * leaving the UI showing a deletion that did not happen — the local row is a
+     * cache, and a cache that disagrees with the source of truth is worse than a
+     * slow delete.
+     */
+    suspend fun trash(id: String): ApiResult<Unit> = withContext(Dispatchers.IO) {
+        dao.markTrashed(id)
+        val result = safeApiCall { api.trashItem(bearerProvider(), id).toApiResult { } }
+        if (result !is ApiResult.Success) dao.markRestored(id)
+        result
+    }
+
+    suspend fun restore(id: String): ApiResult<Unit> = withContext(Dispatchers.IO) {
+        dao.markRestored(id)
+        val result = safeApiCall { api.restoreItem(bearerProvider(), id).toApiResult { } }
+        if (result !is ApiResult.Success) dao.markTrashed(id)
+        result
+    }
+
+    /**
+     * Empties the trash for good.
+     *
+     * Each item goes through [delete], which removes the Telegram messages before
+     * the row: a failure mid-way leaves that row trashed and retryable instead of
+     * orphaning a multi-gigabyte blob that nothing references.
+     */
+    suspend fun emptyTrash(): ApiResult<Int> = withContext(Dispatchers.IO) {
+        val trashed = dao.getTrashed()
+        var removed = 0
+        var lastError: ApiResult.Failure? = null
+        for (entity in trashed) {
+            when (val result = delete(entity.id)) {
+                is ApiResult.Success -> removed++
+                is ApiResult.Failure -> lastError = result
+            }
+        }
+        // `ApiResult.Failure` is `ApiResult<Nothing>`, so it widens to
+        // `ApiResult<Int>` without a cast; the explicit type makes that visible.
+        val failure: ApiResult<Int>? = lastError
+        if (failure != null && removed == 0) failure else ApiResult.Success(removed)
+    }
+
+    /** True when a live item already holds exactly these bytes. */
+    suspend fun isDuplicate(sha256: String, sizeBytes: Long): Boolean =
+        withContext(Dispatchers.IO) { dao.findByContentHash(sha256, sizeBytes) != null }
+
     suspend fun delete(id: String): ApiResult<Unit> = withContext(Dispatchers.IO) {
         val result = safeApiCall { api.deleteItem(bearerProvider(), id).toApiResult { } }
         if (result is ApiResult.Success) {

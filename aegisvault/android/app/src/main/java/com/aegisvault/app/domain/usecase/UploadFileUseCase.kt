@@ -18,8 +18,11 @@ import com.aegisvault.app.core.network.toApiResult
 import com.aegisvault.app.data.remote.VaultApi
 import com.aegisvault.app.domain.model.UploadReceipt
 import com.aegisvault.app.domain.model.VaultCategory
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import okhttp3.MultipartBody
 import java.io.File
+import java.security.MessageDigest
 
 /**
  * End-to-end upload for one picked/shared file:
@@ -51,6 +54,17 @@ class UploadFileUseCase(
          * whoever can read that blob.
          */
         val stripExif: Boolean = true,
+        /**
+         * Called with the plaintext digest and length before anything is
+         * encrypted. Returning true means "a live item already has exactly
+         * these bytes", and the upload is skipped.
+         *
+         * A callback rather than a DAO injected here: the use case deliberately
+         * knows nothing about Room, and the caller already has the database.
+         */
+        val isDuplicate: (suspend (sha256: String, sizeBytes: Long) -> Boolean)? = null,
+        /** Invoked once the digest is known, so the caller can store it. */
+        val onDigest: ((sha256: String) -> Unit)? = null,
     )
 
     data class Progress(
@@ -62,7 +76,12 @@ class UploadFileUseCase(
         /** Set while a > 1.9 GB file is being uploaded as several documents. */
         val partLabel: String? = null,
     ) {
-        enum class Stage { PREPARING, ENCRYPTING_UPLOADING, SPLITTING, FINALISING, DONE, FAILED }
+        enum class Stage {
+            PREPARING, ENCRYPTING_UPLOADING, SPLITTING, FINALISING, DONE, FAILED,
+
+            /** The same bytes are already in the vault; nothing was uploaded. */
+            DUPLICATE,
+        }
         val fraction: Float
             get() = if (totalBytes <= 0) 0f else (bytesSent.toFloat() / totalBytes).coerceIn(0f, 1f)
     }
@@ -280,6 +299,33 @@ class UploadFileUseCase(
                 return ApiResult.Failure("File is empty after processing: $displayName", status = 400)
             }
 
+            // Hash the bytes that are about to be encrypted, not the original:
+            // after EXIF scrubbing the file on disk is what the user will find
+            // in their vault, so that is the thing a second copy would duplicate.
+            //
+            // The hash is taken here rather than after encryption because
+            // ciphertext differs on every upload (fresh IV per file), so a
+            // ciphertext digest could never match anything.
+            val digest = withContext(Dispatchers.IO) { sha256Of(plaintextFile) }
+            request.onDigest?.invoke(digest)
+
+            val duplicate = request.isDuplicate?.invoke(digest, plaintextSize) ?: false
+            if (duplicate) {
+                onProgress(
+                    Progress(
+                        request.uri,
+                        displayName,
+                        plaintextSize,
+                        plaintextSize,
+                        Progress.Stage.DUPLICATE,
+                    ),
+                )
+                return ApiResult.Failure(
+                    "\"$displayName\" is already in your vault.",
+                    status = 409,
+                )
+            }
+
             // Telegram rejects a single document above 2 GB, and the bridge
             // caps at MAX_UPLOAD_MB. Split first so the failure mode is a slow
             // upload rather than a rejected one after an hour of encryption.
@@ -406,6 +452,27 @@ class UploadFileUseCase(
             localCopy?.delete()
             workingFile?.delete()
         }
+    }
+
+    /**
+     * Streams the file through SHA-256 without loading it into memory.
+     *
+     * A 2 GB video hashed with `readBytes()` would be an instant OOM on a phone;
+     * a 64 KB buffer keeps it at constant memory and still touches every byte.
+     */
+    private fun sha256Of(file: File): String {
+        val digest = MessageDigest.getInstance("SHA-256")
+        file.inputStream().use { input ->
+            val buffer = ByteArray(64 * 1024)
+            while (true) {
+                val read = input.read(buffer)
+                if (read <= 0) break
+                digest.update(buffer, 0, read)
+            }
+            // The buffer held plaintext; clear it on the way out.
+            buffer.fill(0)
+        }
+        return digest.digest().joinToString("") { "%02x".format(it) }
     }
 
     /** Copies a content:// URI into cacheDir, preserving the display name. */

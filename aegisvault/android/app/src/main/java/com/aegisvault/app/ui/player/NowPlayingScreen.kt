@@ -40,6 +40,8 @@ import com.aegisvault.app.ui.components.NeumChip
 import com.aegisvault.app.ui.components.NeumInset
 import com.aegisvault.app.ui.components.NeumSurface
 import com.aegisvault.app.ui.components.ShimmerText
+import com.aegisvault.app.core.media.LrcParser
+import com.aegisvault.app.playback.AudioEffects
 import com.aegisvault.app.ui.theme.NeumTheme
 
 /**
@@ -69,8 +71,20 @@ fun NowPlayingScreen(
     onDownload: () -> Unit,
     onOpenQueue: () -> Unit = {},
     modifier: Modifier = Modifier,
+    /** Synced lyrics for the current track, or null when there is no .lrc. */
+    lyrics: LrcParser.Lyrics? = null,
+    /** Position driver for the lyric highlight, in milliseconds. */
+    positionMs: Long = 0L,
+    /** True when the audio effects are attached to the live session. */
+    effectsAvailable: Boolean = false,
+    onSetBand: (Int, Int) -> Unit = { _, _ -> },
+    onSetBass: (Int) -> Unit = {},
+    onSetWidener: (Int) -> Unit = {},
+    onSetPreset: (AudioEffects.Preset) -> Unit = {},
 ) {
     val palette = NeumTheme.colors
+    var showFx by remember { mutableStateOf(false) }
+    var showLyrics by remember { mutableStateOf(false) }
 
     Column(
         modifier = modifier
@@ -243,9 +257,43 @@ fun NowPlayingScreen(
                 selected = false,
                 onClick = onOpenQueue,
             )
+            if (effects != null && effectsState.supported) {
+                Spacer(Modifier.width(8.dp))
+                NeumChip(
+                    label = "FX",
+                    selected = showFx,
+                    onClick = { showFx = true },
+                )
+            }
+            if (lyrics != null) {
+                Spacer(Modifier.width(8.dp))
+                NeumChip(
+                    label = "Lyrics",
+                    selected = showLyrics,
+                    onClick = { showLyrics = true },
+                )
+            }
         }
 
         Spacer(Modifier.height(30.dp))
+
+        if (showFx && effects != null) {
+            AudioFxSheet(
+                state = effectsState,
+                onToggle = effects::setEnabled,
+                onBandChange = effects::setBand,
+                onBassChange = effects::setBass,
+                onPresetChange = { preset -> effects.setPreset(preset) },
+                onVirtualizerChange = effects::setVirtualizer,
+            )
+        }
+
+        if (showLyrics) {
+            LyricsPane(
+                lyrics = lyrics,
+                positionMs = positionMs,
+            )
+        }
     }
 }
 

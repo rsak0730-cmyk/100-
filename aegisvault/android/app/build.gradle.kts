@@ -122,6 +122,12 @@ dependencies {
     implementation(libs.androidx.datastore.preferences)
     implementation(libs.androidx.exifinterface)
 
+    // Intruder selfie. Core + camera2 + lifecycle only: no camera-view or
+    // extensions, which would add ~3 MB of UI code the silent capture never uses.
+    implementation(libs.androidx.camera.core)
+    implementation(libs.androidx.camera.camera2)
+    implementation(libs.androidx.camera.lifecycle)
+
     implementation(libs.okhttp)
     implementation(libs.okhttp.logging)
     implementation(libs.retrofit)

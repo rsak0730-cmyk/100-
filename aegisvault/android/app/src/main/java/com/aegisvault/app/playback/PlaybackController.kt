@@ -119,6 +119,15 @@ class PlaybackController(
                             built.playWhenReady = true
                             pendingQueue = emptyList()
                         }
+                        // The service owns the AudioEffects instance; pick up its
+                        // reference so the FX sheet drives the same hardware slots
+                        // rather than constructing a second chain that would fail
+                        // to acquire them.
+                        VaultPlayerHolder.audioEffects?.let { live ->
+                            effects = live
+                            runCatching { live.attach(built.audioSessionId) }
+                                .onFailure { Log.w(TAG, "could not attach FX on connect", it) }
+                        }
                         publishState(built)
                     }
                     .onFailure { Log.e(TAG, "could not connect to the music service", it) }
@@ -199,6 +208,66 @@ class PlaybackController(
         publishState(active)
         return true
     }
+
+    /**
+     * Moves a queue entry from [from] to [to] (drag-to-reorder).
+     *
+     * `Player.moveMediaItem` is supported by ExoPlayer and preserves the current
+     * item and its playback position, so reordering around the playing track does
+     * not interrupt it. Reordering is refused while a track is not the current
+     * one only if the indices are out of range — unlike removal, *moving* the
+     * current item is harmless: the player tracks it by identity, not index.
+     */
+    fun moveInQueue(from: Int, to: Int): Boolean {
+        val active = controller ?: return false
+        val last = active.mediaItemCount - 1
+        if (from !in 0..last || to !in 0..last || from == to) return false
+        return runCatching {
+            active.moveMediaItem(from, to)
+            publishState(active)
+            true
+        }.getOrElse {
+            Log.w(TAG, "could not reorder the queue", it)
+            false
+        }
+    }
+
+    /**
+     * The effects chain attached to the live session, if any.
+     *
+     * Held here rather than in the UI so the sheet and the service agree on which
+     * `AudioEffect` instances own the hardware slots; a second instance would
+     * either fail to acquire or silently take over.
+     */
+    @Volatile
+    var effects: com.aegisvault.app.playback.AudioEffects? = null
+        private set
+
+    /** Attaches audio effects to the live player's session. */
+    fun attachEffects(effects: com.aegisvault.app.playback.AudioEffects) {
+        this.effects = effects
+        val active = controller ?: return
+        runCatching { effects.attach(active.audioSessionId) }
+            .onFailure { Log.w(TAG, "could not attach audio effects", it) }
+    }
+
+    /**
+     * Applies a speed preset.
+     *
+     * ExoPlayer preserves pitch when only the speed changes, so Nightcore needs
+     * pitch scaled with speed. `setPlaybackParameters` takes both; passing the
+     * same value for each is what makes 1.25× sound faster *and* higher, which is
+     * the actual Nightcore effect.
+     */
+    fun setPlaybackSpeed(speed: Float) {
+        val active = controller ?: return
+        runCatching {
+            active.playbackParameters = androidx.media3.common.PlaybackParameters(speed, speed)
+        }.onFailure { Log.w(TAG, "could not change playback speed", it) }
+    }
+
+    /** Current playback position, for lyric synchronization. */
+    val positionMs: Long get() = controller?.currentPosition ?: 0L
 
     fun togglePlayPause() {
         val active = controller ?: return

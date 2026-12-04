@@ -49,6 +49,14 @@ class VaultViewModel(private val container: AppContainer) : ViewModel() {
         val completed: Int = 0,
         val total: Int = 0,
         val error: String? = null,
+        /**
+         * Files skipped because they were already in the vault.
+         *
+         * Kept separate from [error] on purpose: a duplicate is not a failure, and
+         * showing it in red alongside real failures would teach the user to ignore
+         * both.
+         */
+        val duplicates: List<String> = emptyList(),
     )
 
     data class BackupState(val syncing: Boolean = false, val error: String? = null, val lastCount: Int = 0)
@@ -185,7 +193,12 @@ class VaultViewModel(private val container: AppContainer) : ViewModel() {
             // original deleted; deleting the source of a failed upload would
             // destroy the only copy.
             val uploaded = mutableListOf<Uri>()
+            val duplicates = mutableListOf<String>()
             uris.forEachIndexed { index, uri ->
+                // The use case reports the resolved display name through progress;
+                // keeping the latest one lets a 409 name the file it skipped
+                // without a second content-resolver query.
+                var lastName = ""
                 val request = UploadFileUseCase.Request(
                     uri = uri,
                     metasKey = keys.metaKey,
@@ -194,8 +207,18 @@ class VaultViewModel(private val container: AppContainer) : ViewModel() {
                     // Respect the Settings toggle: stripping is the default, but
                     // a user who wants their camera metadata kept can say so.
                     stripExif = container.settings.stripExif,
+                    // Skip a file that is byte-identical to something already in
+                    // the vault. The digest is computed over the *plaintext*
+                    // before encryption, so this catches a re-pick of the same
+                    // photo even though each upload gets a fresh IV. It is local
+                    // only: the hash never leaves the device.
+                    // Goes through the repository rather than the DAO: the dedupe
+                    // rule is a product decision and belongs with the other data
+                    // rules, not in a ViewModel.
+                    isDuplicate = container.repository::isDuplicate,
                 )
                 val result = container.uploadUseCase.execute(request) { progress ->
+                    lastName = progress.displayName
                     _upload.value = _upload.value.copy(
                         active = true,
                         fileName = progress.displayName,
@@ -212,14 +235,40 @@ class VaultViewModel(private val container: AppContainer) : ViewModel() {
                     }
 
                     is ApiResult.Failure -> {
-                        failures += 1
-                        _upload.value = _upload.value.copy(error = result.message)
+                        // 409 is the use case's "already in your vault" signal, not
+                        // a transport failure. Counting it as a failure would tell
+                        // the user something went wrong when nothing did.
+                        if (result.status == 409) {
+                            duplicates += lastName.ifBlank { "a file" }
+                        } else {
+                            failures += 1
+                            _upload.value = _upload.value.copy(error = result.message)
+                        }
                     }
                 }
             }
-            _upload.value = _upload.value.copy(active = false, fraction = 1f)
-            if (failures > 0) _events.trySend("$failures of ${uris.size} uploads failed")
-            else _events.trySend("${uris.size} file(s) encrypted and stored")
+            _upload.value = _upload.value.copy(
+                active = false,
+                fraction = 1f,
+                duplicates = duplicates.toList(),
+            )
+            // A skipped duplicate is reported as information, not as an error, and
+            // it does not stop the remaining files from uploading.
+            val skipped = if (duplicates.isEmpty()) {
+                ""
+            } else if (duplicates.size == 1) {
+                " · \"${duplicates.first()}\" was already in your vault"
+            } else {
+                " · ${duplicates.size} files were already in your vault"
+            }
+            val stored = uris.size - duplicates.size - failures
+            when {
+                failures > 0 -> _events.trySend(
+                    "$failures of ${uris.size} uploads failed$skipped",
+                )
+                stored > 0 -> _events.trySend("$stored file(s) encrypted and stored$skipped")
+                else -> _events.trySend("Nothing new to store$skipped")
+            }
 
             // The setting was previously read by nothing at all. It now runs
             // only for files that are verifiably in the vault.

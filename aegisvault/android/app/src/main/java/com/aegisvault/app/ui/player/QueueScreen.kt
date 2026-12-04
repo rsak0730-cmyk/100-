@@ -13,7 +13,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -24,9 +26,17 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.zIndex
 import androidx.compose.ui.unit.dp
 import androidx.media3.common.MediaItem
 import com.aegisvault.app.domain.model.VaultItem
@@ -60,6 +70,8 @@ fun QueueScreen(
     onJumpTo: (Int) -> Unit,
     onRemove: (Int) -> Boolean,
     modifier: Modifier = Modifier,
+    /** Moves the track at [from] so it sits at [to]. */
+    onMove: (Int, Int) -> Unit = { _, _ -> },
 ) {
     val palette = NeumTheme.colors
 
@@ -135,9 +147,60 @@ fun QueueScreen(
                 }
             }
         } else {
+            // ---- drag to reorder ----------------------------------------
+            // Implemented with a manual pointer watcher and a per-row vertical
+            // offset rather than a reorderable-list library, because the queue is
+            // owned by Media3: the list must not reorder locally and then tell the
+            // player, or a rejected move leaves the UI lying. The row follows the
+            // finger; the actual move is issued once, on release.
+            val listState = rememberLazyListState()
+            var draggingIndex by remember { mutableIntStateOf(-1) }
+            var dragOffset by remember { mutableFloatStateOf(0f) }
+
             LazyColumn(
+                state = listState,
                 contentPadding = PaddingValues(top = 4.dp, bottom = 140.dp),
                 verticalArrangement = Arrangement.spacedBy(7.dp),
+                modifier = Modifier.pointerInput(queue.size) {
+                    detectDragGesturesAfterLongPress(
+                        onDragStart = { offset ->
+                            // Which row is under the finger?
+                            val visible = listState.layoutInfo.visibleItemsInfo
+                            val hit = visible.firstOrNull { info ->
+                                offset.y >= info.offset && offset.y <= info.offset + info.size
+                            }
+                            draggingIndex = hit?.index ?: -1
+                            dragOffset = 0f
+                        },
+                        onDrag = { change, amount ->
+                            change.consume()
+                            dragOffset += amount.y
+                            if (draggingIndex < 0) return@detectDragGesturesAfterLongPress
+                            val info = listState.layoutInfo.visibleItemsInfo
+                                .firstOrNull { it.index == draggingIndex }
+                                ?: return@detectDragGesturesAfterLongPress
+                            // Crossed the midpoint of the next or previous row?
+                            val rowHeight = info.size.toFloat()
+                            if (dragOffset > rowHeight && draggingIndex < queue.lastIndex) {
+                                onMove(draggingIndex, draggingIndex + 1)
+                                draggingIndex++
+                                dragOffset -= rowHeight
+                            } else if (dragOffset < -rowHeight && draggingIndex > 0) {
+                                onMove(draggingIndex, draggingIndex - 1)
+                                draggingIndex--
+                                dragOffset += rowHeight
+                            }
+                        },
+                        onDragEnd = {
+                            draggingIndex = -1
+                            dragOffset = 0f
+                        },
+                        onDragCancel = {
+                            draggingIndex = -1
+                            dragOffset = 0f
+                        },
+                    )
+                },
             ) {
                 itemsIndexed(queue, key = { index, item -> "$index:${item.mediaId}" }) { index, media ->
                     val isCurrent = index == state.currentIndex
@@ -146,6 +209,10 @@ fun QueueScreen(
                         media = media,
                         domain = domain,
                         isCurrent = isCurrent,
+                        // Lift the dragged row above its neighbours and let it
+                        // track the finger.
+                        dragOffsetY = if (index == draggingIndex) dragOffset else 0f,
+                        isDragging = index == draggingIndex,
                         onClick = { onJumpTo(index) },
                         // The controller refuses to drop the track on the deck,
                         // so the row hides the control rather than offering an
@@ -174,6 +241,8 @@ private fun QueueEntry(
     onClick: () -> Unit,
     canRemove: Boolean,
     onRemove: () -> Unit,
+    dragOffsetY: Float = 0f,
+    isDragging: Boolean = false,
 ) {
     val palette = NeumTheme.colors
     val title = domain?.displayName
@@ -187,6 +256,18 @@ private fun QueueEntry(
         durationLabel = domain?.durationLabel.orEmpty(),
         isCurrent = isCurrent,
         onClick = onClick,
+        modifier = Modifier
+            .graphicsLayer {
+                translationY = dragOffsetY
+                // A dragged row must visually float, so it gets a shadow and
+                // slightly grows.
+                if (isDragging) {
+                    scaleX = 1.02f
+                    scaleY = 1.02f
+                    shadowElevation = 12.dp.toPx()
+                }
+            }
+            .zIndex(if (isDragging) 1f else 0f),
         trailing = if (!canRemove) {
             null
         } else {

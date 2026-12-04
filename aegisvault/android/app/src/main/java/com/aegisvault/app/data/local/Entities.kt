@@ -23,6 +23,8 @@ import androidx.room.PrimaryKey
         Index("created_at"),
         Index("playlist_id"),
         Index("tg_message_id", unique = true),
+        Index("content_sha256"),
+        Index("is_trashed"),
     ],
 )
 data class VaultItemEntity(
@@ -46,6 +48,18 @@ data class VaultItemEntity(
     @ColumnInfo(name = "album") val album: String? = null,
     @ColumnInfo(name = "duration_ms") val durationMs: Long = 0L,
     @ColumnInfo(name = "playlist_id") val playlistId: String? = null,
+    /**
+     * SHA-256 of the *plaintext* before encryption, hex.
+     *
+     * Computed on-device and sent to the server alongside the metadata so a
+     * duplicate can be detected before a second copy is uploaded. It leaks a
+     * fingerprint of the file to anyone who can read the metadata row — which is
+     * the accepted trade for not paying for the same 2 GB twice. Nullable because
+     * rows created before this column existed have no digest.
+     */
+    @ColumnInfo(name = "content_sha256") val contentSha256: String? = null,
+    /** Soft-delete flag backing the 30-day trash. */
+    @ColumnInfo(name = "is_trashed") val isTrashed: Boolean = false,
 )
 
 object SyncState {

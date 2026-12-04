@@ -21,6 +21,25 @@ object VaultPlayerHolder {
     @Volatile
     private var current: Player? = null
 
+    /**
+     * The live effects chain, published so the FX sheet can drive it.
+     *
+     * Owned by the service (see `VaultMusicService.effects`); this is a reference,
+     * not a second instance. Null until music has started in this process.
+     */
+    @Volatile
+    private var effects: AudioEffects? = null
+
+    val audioEffects: AudioEffects? get() = effects
+
+    fun attachEffects(effects: AudioEffects) {
+        this.effects = effects
+    }
+
+    fun detachEffects() {
+        effects = null
+    }
+
     /** Listener fired whenever the player instance changes (service start/stop). */
     private val listeners = mutableSetOf<(Player?) -> Unit>()
 

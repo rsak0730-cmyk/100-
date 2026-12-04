@@ -19,6 +19,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.ArrowBack
+import androidx.compose.material.icons.outlined.ChevronLeft
+import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material3.CircularProgressIndicator
@@ -40,6 +42,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -71,12 +74,24 @@ fun MediaViewerScreen(
 ) {
     val palette = NeumTheme.colors
     val state by viewModel.state.collectAsStateWithLifecycle()
+    val page by viewModel.page.collectAsStateWithLifecycle()
 
     LaunchedEffect(item.id) {
-        when {
-            item.category == com.aegisvault.app.domain.model.VaultCategory.PHOTOS -> viewModel.load(item)
+        when (item.category) {
+            // Images and documents both decrypt into memory; videos stream.
+            com.aegisvault.app.domain.model.VaultCategory.PHOTOS,
+            com.aegisvault.app.domain.model.VaultCategory.DOCS,
+            -> viewModel.load(item)
+
             else -> viewModel.clear()
         }
+    }
+
+    // Leaving the screen (back, tab switch, config change) must wipe buffers.
+    // DisposableEffect runs on the way out of the composition, which covers the
+    // back gesture that a lifecycle observer would miss.
+    androidx.compose.runtime.DisposableEffect(item.id) {
+        onDispose { viewModel.clear() }
     }
 
     Column(
@@ -148,6 +163,13 @@ fun MediaViewerScreen(
                     modifier = Modifier.fillMaxWidth(),
                 )
 
+                item.category == com.aegisvault.app.domain.model.VaultCategory.DOCS -> PdfStage(
+                    state = state,
+                    page = page,
+                    onPageChange = viewModel::showPage,
+                    modifier = Modifier.fillMaxSize(),
+                )
+
                 else -> NoPreview(item)
             }
         }
@@ -166,6 +188,132 @@ fun MediaViewerScreen(
             Spacer(Modifier.weight(1f))
             NeumPill(text = "zero-knowledge", color = palette.success)
         }
+    }
+}
+
+// ---------------------------------------------------------------------
+// PDFs
+// ---------------------------------------------------------------------
+
+/**
+ * Page-at-a-time PDF viewer.
+ *
+ * Only one page bitmap is resident at a time: a 20-page report rendered eagerly
+ * at 1080 px would be ~250 MB and OOM a mid-range phone. The page strip at the
+ * bottom is the affordance that makes that limitation visible rather than
+ * surprising.
+ */
+@Composable
+private fun PdfStage(
+    state: ViewerViewModel.State,
+    page: Int,
+    onPageChange: (Int) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val palette = NeumTheme.colors
+    when (state) {
+        is ViewerViewModel.State.Loading -> Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            CircularProgressIndicator(color = palette.accent, strokeWidth = 2.5.dp)
+            Spacer(Modifier.height(12.dp))
+            Text(
+                text = "Decrypting document…",
+                style = MaterialTheme.typography.labelSmall,
+                color = palette.textTertiary,
+            )
+        }
+
+        is ViewerViewModel.State.Error -> Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            modifier = Modifier.padding(30.dp),
+        ) {
+            Icon(
+                imageVector = Icons.Outlined.Info,
+                contentDescription = null,
+                tint = palette.danger,
+                modifier = Modifier.size(28.dp),
+            )
+            Spacer(Modifier.height(10.dp))
+            Text(
+                text = state.message,
+                style = MaterialTheme.typography.bodySmall,
+                color = palette.textSecondary,
+                textAlign = TextAlign.Center,
+            )
+        }
+
+        is ViewerViewModel.State.PdfReady -> Column(
+            modifier = modifier,
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                // `graphicsLayer` keeps the Bitmap reference stable across
+                // recompositions; wrapping it in remember would pin the old
+                // bitmap after a page change.
+                Image(
+                    bitmap = state.firstPage.asImageBitmap(),
+                    contentDescription = "Page ${page + 1} of ${state.pageCount}",
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
+
+            if (state.pageCount > 1) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 18.dp, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    NeumCircleButton(
+                        diameter = 38.dp,
+                        onClick = { if (page > 0) onPageChange(page - 1) },
+                    ) {
+                        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Outlined.ChevronLeft,
+                                contentDescription = "Previous page",
+                                tint = if (page > 0) palette.textPrimary else palette.textTertiary,
+                                modifier = Modifier.size(20.dp),
+                            )
+                        }
+                    }
+
+                    Text(
+                        text = "Page ${page + 1} of ${state.pageCount}",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = palette.textSecondary,
+                        modifier = Modifier.padding(horizontal = 18.dp),
+                    )
+
+                    NeumCircleButton(
+                        diameter = 38.dp,
+                        onClick = { if (page < state.pageCount - 1) onPageChange(page + 1) },
+                    ) {
+                        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Outlined.ChevronRight,
+                                contentDescription = "Next page",
+                                tint = if (page < state.pageCount - 1) {
+                                    palette.textPrimary
+                                } else {
+                                    palette.textTertiary
+                                },
+                                modifier = Modifier.size(20.dp),
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        else -> Unit
     }
 }
 

@@ -13,12 +13,13 @@ interface VaultDao {
 
     // ---- items ---------------------------------------------------------
 
-    @Query("SELECT * FROM vault_items ORDER BY created_at DESC")
+    @Query("SELECT * FROM vault_items WHERE is_trashed = 0 ORDER BY created_at DESC")
     fun observeAll(): Flow<List<VaultItemEntity>>
 
     @Query("SELECT * FROM vault_items WHERE category = :category ORDER BY created_at DESC")
     fun observeByCategory(category: String): Flow<List<VaultItemEntity>>
 
+    /** Every row, trashed included: used by sync and the index backup. */
     @Query("SELECT * FROM vault_items ORDER BY created_at DESC")
     suspend fun getAll(): List<VaultItemEntity>
 
@@ -47,8 +48,37 @@ interface VaultDao {
         updatedAt: Long,
     )
 
+    /**
+     * Duplicate probe: same plaintext digest, same length, not in the trash.
+     *
+     * The length is part of the predicate as a cheap guard — a SHA-256 collision
+     * is not the threat here, but a digest stored by an older build for a file
+     * that has since changed is, and matching on both makes a false positive
+     * require two independent coincidences.
+     */
+    @Query(
+        "SELECT * FROM vault_items WHERE content_sha256 = :sha256 " +
+            "AND size_bytes = :sizeBytes AND is_trashed = 0 LIMIT 1",
+    )
+    suspend fun findByContentHash(sha256: String, sizeBytes: Long): VaultItemEntity?
+
     @Query("DELETE FROM vault_items WHERE id = :id")
     suspend fun deleteById(id: String)
+
+    @Query("UPDATE vault_items SET is_trashed = 1 WHERE id = :id")
+    suspend fun markTrashed(id: String)
+
+    @Query("UPDATE vault_items SET is_trashed = 0 WHERE id = :id")
+    suspend fun markRestored(id: String)
+
+    @Query("SELECT * FROM vault_items WHERE is_trashed = 1 ORDER BY updated_at DESC")
+    fun observeTrash(): Flow<List<VaultItemEntity>>
+
+    @Query("SELECT * FROM vault_items WHERE is_trashed = 1 ORDER BY updated_at DESC")
+    suspend fun getTrashed(): List<VaultItemEntity>
+
+    @Query("DELETE FROM vault_items WHERE is_trashed = 1")
+    suspend fun deleteAllTrashed()
 
     @Query("DELETE FROM vault_items")
     suspend fun deleteAll()
@@ -118,7 +148,10 @@ interface VaultDao {
     // ------------------------------------------------------------------
 
     /** All playable tracks, newest first, for the Music tab. */
-    @Query("SELECT * FROM vault_items WHERE category IN ('MUSIC', 'AUDIO') ORDER BY created_at DESC")
+    @Query(
+        "SELECT * FROM vault_items WHERE category IN ('MUSIC', 'AUDIO') " +
+            "AND is_trashed = 0 ORDER BY created_at DESC",
+    )
     fun observeTracks(): Flow<List<VaultItemEntity>>
 
     @Query("SELECT * FROM vault_items WHERE category IN ('MUSIC', 'AUDIO') ORDER BY created_at DESC")

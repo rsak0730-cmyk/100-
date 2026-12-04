@@ -28,7 +28,12 @@ import okhttp3.OkHttpClient
  */
 class AppContainer(context: Context) {
 
-    private val appContext = context.applicationContext
+    /**
+     * Application context, exposed for components that must build a
+     * Context-bound object (the duress vault, the intruder camera) without a
+     * second injection path.
+     */
+    val appContext: Context = context.applicationContext
 
     val settings: SecureSettings by lazy { SecureSettings(appContext) }
     val themePreferences: ThemePreferences by lazy { ThemePreferences(appContext) }
@@ -94,6 +99,29 @@ class AppContainer(context: Context) {
             thumbKeyProvider = { session.keysOrNull()?.aesKey },
         )
     }
+
+    /**
+     * Encrypted LRU cache for played tracks.
+     *
+     * The limit is a provider, not a value: the Settings slider changes it at
+     * runtime and a captured Long would keep enforcing the old ceiling until the
+     * process restarted.
+     */
+    val mediaCache: com.aegisvault.app.core.media.LruMediaCache by lazy {
+        com.aegisvault.app.core.media.LruMediaCache(
+            context = appContext,
+            dao = database.vaultDao(),
+            limitBytes = { settings.cacheLimitBytes },
+        )
+    }
+
+    /**
+     * Scratch directory for transient plaintext (the PDF renderer's unlinked
+     * file). Passed as a `File` rather than letting callers reach `cacheDir`
+     * themselves so there is exactly one place that knows where plaintext may
+     * briefly exist, and one place to audit.
+     */
+    fun cacheDirForScratch(): java.io.File = appContext.cacheDir
 
     /** Rebuilds Retrofit after the base URL changes; returns the fresh API. */
     fun refreshNetwork(): VaultApi {

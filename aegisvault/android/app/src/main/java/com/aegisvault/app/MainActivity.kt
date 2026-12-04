@@ -12,8 +12,12 @@ import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.compose.foundation.background
+import androidx.compose.material.icons.outlined.GppBad
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -21,6 +25,10 @@ import androidx.compose.ui.Modifier
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.lifecycleScope
 import com.aegisvault.app.core.security.AutoLockController
+import com.aegisvault.app.core.security.DuressVault
+import com.aegisvault.app.core.security.SignatureVerifier
+import com.aegisvault.app.core.security.StealthManager
+import com.aegisvault.app.ui.screens.calculator.CalculatorScreen
 import com.aegisvault.app.core.security.BiometricGate
 import com.aegisvault.app.core.security.ScreenGuard
 import com.aegisvault.app.di.containerFactory
@@ -85,12 +93,45 @@ class MainActivity : AppCompatActivity() {
 
     private val container get() = (application as AegisVaultApplication).container
 
+    private lateinit var signatureVerdict: SignatureVerifier.Verdict
+    private lateinit var stealth: StealthManager
+
+    private val duress by lazy { com.aegisvault.app.core.security.DuressVault(this) }
+
+    /** True when the open vault is the decoy. Surfaced so Settings can badge it. */
+    @Volatile
+    var decoyActive: Boolean = false
+        private set
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
         // The window must be secure before any content is measured, otherwise the
         // recents thumbnail captures the first frame.
         ScreenGuard.enable(this)
+
+        // Refuse to run from a repackaged APK. Checked before anything else so a
+        // tampered build cannot reach the unlock screen at all.
+        signatureVerdict = SignatureVerifier(this).verify()
+        if (!signatureVerdict.trusted) {
+            setContent { TamperedBuildScreen(signatureVerdict.reason) }
+            return
+        }
+
+        // A steal-your-phone attacker's first glimpse is the calculator.
+        stealth = StealthManager(this)
+        // `container.session.isUnlocked` is the escape hatch: once the calculator
+        // has unlocked a vault it calls recreate(), and without this guard that
+        // recreation would immediately show the calculator again.
+        if (container.settings.stealthMode && !container.session.isUnlocked) {
+            setContent {
+                CalculatorScreen(
+                    pinLength = 6,
+                    onUnlock = ::tryUnlockFromCalculator,
+                )
+            }
+            return
+        }
 
         biometricGate = BiometricGate(this)
         autoLock = AutoLockController()
@@ -124,6 +165,19 @@ class MainActivity : AppCompatActivity() {
                         onConsumeSharedUris = { sharedUris = emptyList() },
                     )
                 }
+            }
+        }
+
+        // Anything written through the system picker is sitting in cacheDir as
+        // plaintext. Drain it as soon as the vault is open — that is the first
+        // moment the bytes can be encrypted.
+        lifecycleScope.launch {
+            // No wipe() here: `keysOrNull()` is the live session instance, not a
+            // copy. Zeroing it would strand the open vault. The watcher only reads
+            // these arrays.
+            if (container.session.keysOrNull() != null) {
+                com.aegisvault.app.drive.IncomingFileWatcher(this@MainActivity, container)
+                    .runNow()
             }
         }
 
@@ -271,6 +325,51 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    /**
+     * Called by the camouflage calculator on a double `=`.
+     *
+     * Order matters: the duress PIN is checked *first*. If the real check ran
+     * first, entering the duress PIN would briefly open the real vault before the
+     * decoy was considered, which would defeat the whole mechanism.
+     *
+     * @return true when the app is transitioning away from the calculator
+     */
+    private fun tryUnlockFromCalculator(pin: String): Boolean {
+        if (pin.isBlank()) return false
+        val chars = pin.toCharArray()
+
+        // Decoy first.
+        duress.unlock(chars.copyOf())?.let { decoyKey ->
+            chars.fill('\u0000')
+            openVault(decoyKey, decoy = true)
+            return true
+        }
+
+        val vaultKey = runCatching { container.keyStore.unlock(chars) }.getOrNull()
+        chars.fill('\u0000')
+        if (vaultKey == null) return false
+
+        openVault(vaultKey, decoy = false)
+        return true
+    }
+
+    /**
+     * Opens a vault (real or decoy) and swaps the calculator for the real UI.
+     *
+     * The content is rebuilt rather than navigated to: the calculator was set with
+     * its own `setContent`, so there is no nav graph to push onto.
+     */
+    private fun openVault(vaultKey: ByteArray, decoy: Boolean) {
+        // Unlock before recreating: onCreate checks `session.isUnlocked` to
+        // decide whether the disguise still applies, so the order is load-bearing.
+        container.session.unlock(vaultKey)
+        vaultKey.fill(0)
+        container.session.keysOrNull()?.metaKey?.let(container.repository::bindCodec)
+        if (decoy) Log.i(TAG, "duress PIN accepted; opening the decoy vault")
+        decoyActive = decoy
+        recreate()
+    }
+
     // ------------------------------------------------------------------
     // Lifecycle / auto-lock
     // ------------------------------------------------------------------
@@ -379,5 +478,63 @@ class MainActivity : AppCompatActivity() {
     private companion object {
         const val TAG = "MainActivity"
         const val MAX_PICK = 40
+    }
+}
+
+/**
+ * Shown when the signing certificate does not match the one the app was installed
+ * with.
+ *
+ * Deliberately has no "continue anyway" button and no hidden bypass: the point is
+ * to make a repackaged build useless, and a dismissible warning would not. The
+ * only guidance offered is a reinstall from the original source, which is the only
+ * safe recovery.
+ */
+@androidx.compose.runtime.Composable
+private fun TamperedBuildScreen(reason: String?) {
+    val palette = com.aegisvault.app.ui.theme.NeumTheme.colors
+    androidx.compose.foundation.layout.Box(
+        modifier = androidx.compose.ui.Modifier
+            .fillMaxSize()
+            .background(palette.base)
+            .padding(28.dp),
+        contentAlignment = androidx.compose.ui.Alignment.Center,
+    ) {
+        androidx.compose.foundation.layout.Column(
+            horizontalAlignment = androidx.compose.ui.Alignment.CenterHorizontally,
+        ) {
+            androidx.compose.material3.Icon(
+                imageVector = androidx.compose.material.icons.Icons.Outlined.GppBad,
+                contentDescription = null,
+                tint = palette.danger,
+                modifier = androidx.compose.ui.Modifier.size(44.dp),
+            )
+            androidx.compose.foundation.layout.Spacer(
+                androidx.compose.ui.Modifier.height(18.dp),
+            )
+            androidx.compose.material3.Text(
+                text = "Unverified build",
+                style = androidx.compose.material3.MaterialTheme.typography.titleMedium,
+                color = palette.textPrimary,
+            )
+            androidx.compose.foundation.layout.Spacer(
+                androidx.compose.ui.Modifier.height(10.dp),
+            )
+            androidx.compose.material3.Text(
+                text = reason ?: "This copy of AegisVault could not be verified.",
+                style = androidx.compose.material3.MaterialTheme.typography.bodySmall,
+                color = palette.textSecondary,
+                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+            )
+            androidx.compose.foundation.layout.Spacer(
+                androidx.compose.ui.Modifier.height(12.dp),
+            )
+            androidx.compose.material3.Text(
+                text = "Reinstall from the original source. Your encrypted files are not affected.",
+                style = androidx.compose.material3.MaterialTheme.typography.labelSmall,
+                color = palette.textTertiary,
+                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+            )
+        }
     }
 }

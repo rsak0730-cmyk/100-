@@ -27,7 +27,11 @@ import androidx.compose.material.icons.outlined.CloudDownload
 import androidx.compose.material.icons.outlined.CloudOff
 import androidx.compose.material.icons.outlined.CloudQueue
 import androidx.compose.material.icons.outlined.CloudUpload
+import androidx.compose.material.icons.outlined.Calculate
+import androidx.compose.material.icons.outlined.FolderShared
 import androidx.compose.material.icons.outlined.HideImage
+import androidx.compose.material.icons.outlined.Key
+import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.Refresh
@@ -82,6 +86,9 @@ fun SettingsScreen(
     modifier: Modifier = Modifier,
 ) {
     val palette = NeumTheme.colors
+    var showDuressSection by remember { mutableStateOf(false) }
+    var duressRealPin by remember { mutableStateOf("") }
+    var duressNewPin by remember { mutableStateOf("") }
     val state by viewModel.state.collectAsStateWithLifecycle()
 
     var baseUrl by remember(state.baseUrl) { mutableStateOf(state.baseUrl) }
@@ -406,7 +413,88 @@ fun SettingsScreen(
             )
         }
 
-        // --- encrypted index backup --------------------------------------
+        // --- stealth & access -------------------------------------------
+        SectionLabel("STEALTH & ACCESS")
+        NeumSurface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(16.dp),
+            elevation = 8.dp,
+        ) {
+            Column(Modifier.padding(16.dp)) {
+                ToggleRow(
+                    icon = Icons.Outlined.Calculate,
+                    title = "Calculator camouflage",
+                    subtitle = "Launcher shows a working calculator; type PIN then = = to open",
+                    checked = state.stealthMode,
+                    onCheckedChange = { viewModel.setStealthMode(it) },
+                )
+                NeumDivider(Modifier.padding(vertical = 12.dp))
+                ToggleRow(
+                    icon = Icons.Outlined.VisibilityOff,
+                    title = "Intruder selfie log",
+                    subtitle = "Silently photographs after 3 wrong PINs",
+                    checked = state.intruderAlerts,
+                    onCheckedChange = viewModel::setIntruderAlerts,
+                )
+                NeumDivider(Modifier.padding(vertical = 12.dp))
+                ToggleRow(
+                    icon = Icons.Outlined.FolderShared,
+                    title = "System virtual drive",
+                    subtitle = "Expose AegisVault in the Files app and other pickers",
+                    checked = state.virtualDrive,
+                    onCheckedChange = viewModel::setVirtualDrive,
+                )
+
+                Spacer(Modifier.height(14.dp))
+                NeumGhostButton(
+                    text = if (state.duressConfigured) {
+                        "Duress PIN is set — tap to change"
+                    } else {
+                        "Set decoy duress PIN"
+                    },
+                    icon = Icons.Outlined.Key,
+                    modifier = Modifier.fillMaxWidth(),
+                    onClick = { showDuressSection = !showDuressSection },
+                )
+                if (showDuressSection) {
+                    Spacer(Modifier.height(10.dp))
+                    Text(
+                        text = "A second PIN that opens an empty decoy vault instead of your real " +
+                            "one. Enter your real PIN first to prove it is you.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = palette.textTertiary,
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    PinField(
+                        value = duressRealPin,
+                        onValueChange = { duressRealPin = it },
+                        placeholder = "Current PIN",
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    PinField(
+                        value = duressNewPin,
+                        onValueChange = { duressNewPin = it },
+                        placeholder = "New duress PIN",
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    NeumButton(
+                        text = "Save duress PIN",
+                        enabled = duressRealPin.length >= 6 && duressNewPin.length >= 6 &&
+                            !state.duressBusy,
+                        loading = state.duressBusy,
+                        modifier = Modifier.fillMaxWidth(),
+                        onClick = {
+                            viewModel.configureDuress(duressRealPin, duressNewPin) {
+                                duressRealPin = ""
+                                duressNewPin = ""
+                                showDuressSection = false
+                            }
+                        },
+                    )
+                }
+            }
+        }
+
         SectionLabel("BACKUP")
         NeumSurface(
             modifier = Modifier.fillMaxWidth(),

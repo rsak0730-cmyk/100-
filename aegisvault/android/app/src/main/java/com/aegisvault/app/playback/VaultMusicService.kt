@@ -46,6 +46,16 @@ class VaultMusicService : MediaSessionService() {
     private var mediaSession: MediaSession? = null
     private lateinit var player: ExoPlayer
 
+    /**
+     * Equalizer / bass / reverb, owned by the service.
+     *
+     * The effects are bound to the player's audio session, and the session lives
+     * as long as the service — so they belong here rather than in a ViewModel
+     * that dies with the Now Playing screen. A ViewModel-owned effect would cut
+     * out the moment the user left the player screen with music still playing.
+     */
+    val effects: AudioEffects by lazy { AudioEffects(this) }
+
     private val container: AppContainer
         get() = (application as com.aegisvault.app.AegisVaultApplication).container
 
@@ -109,7 +119,20 @@ class VaultMusicService : MediaSessionService() {
             .setSessionActivity(sessionActivity)
             .build()
 
+        // Attach once the session id exists. ExoPlayer assigns it lazily, so a
+        // listener is more reliable than reading `audioSessionId` right here.
+        player.addListener(
+            object : Player.Listener {
+                override fun onAudioSessionIdChanged(audioSessionId: Int) {
+                    if (audioSessionId != androidx.media3.common.C.AUDIO_SESSION_ID_UNSET) {
+                        effects.attach(audioSessionId)
+                    }
+                }
+            },
+        )
+
         VaultPlayerHolder.attach(player)
+        VaultPlayerHolder.attachEffects(effects)
     }
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? = mediaSession
@@ -128,6 +151,10 @@ class VaultMusicService : MediaSessionService() {
     }
 
     override fun onDestroy() {
+        // Release before the player: an effect attached to a released session
+        // throws from the audio thread and can crash on some OEM builds.
+        effects.release()
+        VaultPlayerHolder.detachEffects()
         VaultPlayerHolder.detach(player)
         mediaSession?.run {
             player.release()

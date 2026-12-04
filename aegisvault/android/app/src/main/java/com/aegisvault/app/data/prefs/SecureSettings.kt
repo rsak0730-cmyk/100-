@@ -24,6 +24,16 @@ class SecureSettings(context: Context) {
         val stripExif: Boolean = true,
         val verboseLogging: Boolean = false,
         val lastSyncEpochMs: Long = 0,
+        /** Calculator camouflage launcher is the visible entry point. */
+        val stealthMode: Boolean = false,
+        /** A decoy PIN is configured, so a second vault can be opened. */
+        val duressConfigured: Boolean = false,
+        /** Silent front-camera capture after repeated wrong PINs. */
+        val intruderAlerts: Boolean = false,
+        /** Expose the vault as a system DocumentsProvider. */
+        val virtualDrive: Boolean = true,
+        /** LRU offline audio cache ceiling, in bytes. */
+        val cacheLimitBytes: Long = 500L * 1024 * 1024,
     ) {
         val isConfigured: Boolean
             get() = apiSecret.isNotBlank() && baseUrl.startsWith("http")
@@ -58,6 +68,11 @@ class SecureSettings(context: Context) {
         stripExif = prefs.getBoolean(KEY_STRIP_EXIF, true),
         verboseLogging = prefs.getBoolean(KEY_VERBOSE, false),
         lastSyncEpochMs = prefs.getLong(KEY_LAST_SYNC, 0),
+        stealthMode = prefs.getBoolean(KEY_STEALTH, false),
+        duressConfigured = prefs.getBoolean(KEY_DURESS_CONFIGURED, false),
+        intruderAlerts = prefs.getBoolean(KEY_INTRUDER, false),
+        virtualDrive = prefs.getBoolean(KEY_VIRTUAL_DRIVE, true),
+        cacheLimitBytes = prefs.getLong(KEY_CACHE_LIMIT, 500L * 1024 * 1024),
     )
 
     val baseUrl: String get() = _state.value.baseUrl
@@ -67,6 +82,11 @@ class SecureSettings(context: Context) {
     val verboseLogging: Boolean get() = _state.value.verboseLogging
     val deleteOriginalsAfterUpload: Boolean get() = _state.value.deleteOriginalsAfterUpload
     val stripExif: Boolean get() = _state.value.stripExif
+    val stealthMode: Boolean get() = _state.value.stealthMode
+    val duressConfigured: Boolean get() = _state.value.duressConfigured
+    val intruderAlerts: Boolean get() = _state.value.intruderAlerts
+    val virtualDrive: Boolean get() = _state.value.virtualDrive
+    val cacheLimitBytes: Long get() = _state.value.cacheLimitBytes
 
     /** Base URL with a guaranteed trailing slash (Retrofit requirement). */
     fun normalizedBaseUrl(): String {
@@ -105,6 +125,32 @@ class SecureSettings(context: Context) {
         _state.value = _state.value.copy(stripExif = enabled)
     }
 
+    fun setStealthMode(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_STEALTH, enabled).apply()
+        _state.value = _state.value.copy(stealthMode = enabled)
+    }
+
+    fun setDuressConfigured(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_DURESS_CONFIGURED, enabled).apply()
+        _state.value = _state.value.copy(duressConfigured = enabled)
+    }
+
+    fun setIntruderAlerts(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_INTRUDER, enabled).apply()
+        _state.value = _state.value.copy(intruderAlerts = enabled)
+    }
+
+    fun setVirtualDrive(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_VIRTUAL_DRIVE, enabled).apply()
+        _state.value = _state.value.copy(virtualDrive = enabled)
+    }
+
+    fun setCacheLimitBytes(bytes: Long) {
+        val clamped = bytes.coerceIn(100L * 1024 * 1024, 2L * 1024 * 1024 * 1024)
+        prefs.edit().putLong(KEY_CACHE_LIMIT, clamped).apply()
+        _state.value = _state.value.copy(cacheLimitBytes = clamped)
+    }
+
     fun setVerboseLogging(enabled: Boolean) {
         prefs.edit().putBoolean(KEY_VERBOSE, enabled).apply()
         _state.value = _state.value.copy(verboseLogging = enabled)
@@ -131,6 +177,11 @@ class SecureSettings(context: Context) {
         private const val KEY_STRIP_EXIF = "strip_exif"
         private const val KEY_VERBOSE = "verbose"
         private const val KEY_LAST_SYNC = "last_sync"
+        private const val KEY_STEALTH = "stealth_mode"
+        private const val KEY_DURESS_CONFIGURED = "duress_configured"
+        private const val KEY_INTRUDER = "intruder_alerts"
+        private const val KEY_VIRTUAL_DRIVE = "virtual_drive"
+        private const val KEY_CACHE_LIMIT = "cache_limit_bytes"
 
         /** Accepts only http(s) URLs; used by the Settings screen. */
         fun isValidBaseUrl(value: String): Boolean {

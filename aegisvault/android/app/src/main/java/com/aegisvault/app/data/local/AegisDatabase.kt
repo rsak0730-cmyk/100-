@@ -26,7 +26,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         CachedBlobEntity::class,
         PlaylistEntity::class,
     ],
-    version = 3,
+    version = 4,
     exportSchema = true,
 )
 abstract class AegisDatabase : RoomDatabase() {
@@ -88,9 +88,34 @@ abstract class AegisDatabase : RoomDatabase() {
             }
         }
 
+        /**
+         * v3 -> v4: duplicate detection and the trash.
+         *
+         * Room compares the post-migration schema against the entity, so every
+         * added column needs its exact type, nullability and default here. The
+         * two indexes are not optional either: their absence fails the same
+         * identity check at runtime with a message about a missing index.
+         */
+        private val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `vault_items` ADD COLUMN `content_sha256` TEXT")
+                db.execSQL(
+                    "ALTER TABLE `vault_items` ADD COLUMN `is_trashed` INTEGER NOT NULL DEFAULT 0",
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS index_vault_items_content_sha256 " +
+                        "ON vault_items(content_sha256)",
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS index_vault_items_is_trashed " +
+                        "ON vault_items(is_trashed)",
+                )
+            }
+        }
+
         fun build(context: Context): AegisDatabase =
             Room.databaseBuilder(context.applicationContext, AegisDatabase::class.java, NAME)
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
                 .fallbackToDestructiveMigrationOnDowngrade()
                 .build()
     }

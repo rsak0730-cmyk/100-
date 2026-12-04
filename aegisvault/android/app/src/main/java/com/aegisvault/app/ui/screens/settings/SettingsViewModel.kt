@@ -32,6 +32,11 @@ class SettingsViewModel(private val container: AppContainer) : ViewModel() {
         val deleteOriginals: Boolean = false,
         /** Strip EXIF/GPS from photos before encryption. */
         val stripExif: Boolean = true,
+        val stealthMode: Boolean = false,
+        val duressConfigured: Boolean = false,
+        val intruderAlerts: Boolean = false,
+        val virtualDrive: Boolean = true,
+        val duressBusy: Boolean = false,
         val serverStatus: ServerStatus = ServerStatus.IDLE,
         val serverLatencyMs: Long? = null,
         val error: String? = null,
@@ -75,6 +80,10 @@ class SettingsViewModel(private val container: AppContainer) : ViewModel() {
             biometric = settings.biometricUnlock,
             deleteOriginals = settings.deleteOriginalsAfterUpload,
             stripExif = settings.stripExif,
+            stealthMode = settings.stealthMode,
+            duressConfigured = settings.duressConfigured,
+            intruderAlerts = settings.intruderAlerts,
+            virtualDrive = settings.virtualDrive,
         )
     }
 
@@ -203,6 +212,92 @@ class SettingsViewModel(private val container: AppContainer) : ViewModel() {
     fun setDeleteOriginals(enabled: Boolean) {
         settings.setDeleteOriginals(enabled)
         _state.value = _state.value.copy(deleteOriginals = enabled)
+    }
+
+    /**
+     * Toggles the calculator launcher.
+     *
+     * The component state is changed *and* the preference recorded. The preference
+     * alone would not change what the launcher shows, and the component state
+     * alone would be lost on the next launch's preference read.
+     */
+    fun setStealthMode(enabled: Boolean) {
+        settings.setStealthMode(enabled)
+        _state.value = _state.value.copy(stealthMode = enabled)
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching { com.aegisvault.app.core.security.StealthManager(container.appContext).setStealth(enabled) }
+        }
+    }
+
+    fun setIntruderAlerts(enabled: Boolean) {
+        settings.setIntruderAlerts(enabled)
+        _state.value = _state.value.copy(intruderAlerts = enabled)
+    }
+
+    fun setVirtualDrive(enabled: Boolean) {
+        settings.setVirtualDrive(enabled)
+        _state.value = _state.value.copy(virtualDrive = enabled)
+        viewModelScope.launch(Dispatchers.IO) {
+            // The provider and the picker are a matched pair: exposing one without
+            // the other would either create a dead entry in Files (provider on,
+            // picker off) or a picker that can never be reached from the system
+            // (picker on, provider off).
+            //
+            // The preference is recorded regardless; `AegisVaultApplication`
+            // reconciles the component state on the next launch, so a failure here
+            // is repaired rather than permanent.
+            val wantVisible = enabled && !settings.stealthMode
+            val target = if (wantVisible) {
+                android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_ENABLED
+            } else {
+                android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_DISABLED
+            }
+            listOf(
+                "com.aegisvault.app.drive.AegisDocumentsProvider",
+                "com.aegisvault.app.drive.VaultPickerActivity",
+            ).forEach { name ->
+                runCatching {
+                    container.appContext.packageManager.setComponentEnabledSetting(
+                        android.content.ComponentName(container.appContext, name),
+                        target,
+                        android.content.pm.PackageManager.DONT_KILL_APP,
+                    )
+                }
+            }
+        }
+    }
+
+    /**
+     * Creates the duress PIN, then clears the caller's fields.
+     *
+     * @param onDone invoked only on success, so a wrong real PIN leaves the form
+     *        filled rather than silently wiping what the user typed
+     */
+    fun configureDuress(realPin: String, duressPin: String, onDone: () -> Unit) {
+        if (_state.value.duressBusy) return
+        _state.value = _state.value.copy(duressBusy = true)
+        viewModelScope.launch {
+            val real = realPin.toCharArray()
+            val duress = duressPin.toCharArray()
+            val result = com.aegisvault.app.core.security.DuressVault(container.appContext)
+                .configure(real, duress, container.keyStore)
+            real.fill('\u0000')
+            duress.fill('\u0000')
+
+            result.fold(
+                onSuccess = {
+                    settings.setDuressConfigured(true)
+                    _state.value = _state.value.copy(duressConfigured = true, duressBusy = false)
+                    onDone()
+                },
+                onFailure = { error ->
+                    _state.value = _state.value.copy(
+                        duressBusy = false,
+                        message = error.message ?: "Could not set the duress PIN",
+                    )
+                },
+            )
+        }
     }
 
     fun setStripExif(enabled: Boolean) {

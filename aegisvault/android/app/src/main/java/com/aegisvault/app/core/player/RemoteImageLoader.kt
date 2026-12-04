@@ -60,26 +60,78 @@ class RemoteImageLoader(
         }
 
         val plain = AesCtrEngine.decryptBytes(aesKey, VaultCryptoEngine.fromHex(ivHex), ciphertext)
-        val options = BitmapFactory.Options().apply {
-            inJustDecodeBounds = true
-        }
-        BitmapFactory.decodeByteArray(plain, 0, plain.size, options)
-
-        var sample = 1
-        if (targetSize > 0 && options.outWidth > 0 && options.outHeight > 0) {
-            while (options.outWidth / (sample * 2) >= targetSize &&
-                options.outHeight / (sample * 2) >= targetSize
-            ) {
-                sample *= 2
+        // The ciphertext buffer is still live in this frame; both are cleared
+        // below, but the plaintext one matters: it is the actual photo.
+        val bytes = plain.size
+        try {
+            val options = BitmapFactory.Options().apply {
+                inJustDecodeBounds = true
             }
+            BitmapFactory.decodeByteArray(plain, 0, plain.size, options)
+
+            var sample = 1
+            if (targetSize > 0 && options.outWidth > 0 && options.outHeight > 0) {
+                while (options.outWidth / (sample * 2) >= targetSize &&
+                    options.outHeight / (sample * 2) >= targetSize
+                ) {
+                    sample *= 2
+                }
+            }
+            val decodeOptions = BitmapFactory.Options().apply {
+                inSampleSize = sample
+                inPreferredConfig = Bitmap.Config.ARGB_8888
+            }
+            // BitmapFactory copies the pixels it needs into the Bitmap, so once
+            // this returns the source array is dead weight — and it is the one
+            // buffer in the whole viewer that held a complete, undecoded photo.
+            val bitmap = BitmapFactory.decodeByteArray(plain, 0, plain.size, decodeOptions)
+                ?: throw IOException("Could not decode decrypted image")
+            Loaded(bitmap, bytes)
+        } finally {
+            // Zeroing beats letting the array be collected: the JVM gives no
+            // guarantee about when freed heap is reused, so an unzeroed photo
+            // can sit in memory long after the viewer closed, visible to a heap
+            // dump or a later out-of-bounds read in a native library.
+            java.util.Arrays.fill(plain, 0.toByte())
+            ciphertext.fill(0)
         }
-        val decodeOptions = BitmapFactory.Options().apply {
-            inSampleSize = sample
-            inPreferredConfig = Bitmap.Config.ARGB_8888
+    }
+
+    /**
+     * Downloads and decrypts arbitrary bytes without decoding them as an image.
+     *
+     * Used by the PDF viewer, which needs the whole document in memory to hand to
+     * [android.graphics.pdf.PdfRenderer]. Separate from [load] because that one
+     * decodes to a Bitmap and would waste the decode work.
+     *
+     * @return decrypted bytes; the caller owns them and must zero them
+     */
+    fun loadPlainBytes(
+        messageId: Long,
+        ivHex: String,
+        sizeBytes: Long,
+        aesKey: ByteArray,
+        maxBytes: Long = 64L * 1024 * 1024,
+    ): Result<ByteArray> = runCatching {
+        if (sizeBytes > maxBytes) {
+            throw IOException("File is ${sizeBytes / (1024 * 1024)} MB, above the in-memory limit")
         }
-        val bitmap = BitmapFactory.decodeByteArray(plain, 0, plain.size, decodeOptions)
-            ?: throw IOException("Could not decode decrypted image")
-        Loaded(bitmap, plain.size)
+        val request = Request.Builder()
+            .url("${baseUrl().trimEnd('/')}/stream/$messageId")
+            .header("Authorization", bearer)
+            .header("Range", "bytes=0-${sizeBytes - 1}")
+            .header("Accept-Encoding", "identity")
+            .build()
+
+        val ciphertext = httpClient.newCall(request).execute().use { response ->
+            if (!response.isSuccessful) throw IOException("HTTP ${response.code} while fetching file")
+            response.body?.bytes() ?: throw IOException("Empty response body")
+        }
+        try {
+            AesCtrEngine.decryptBytes(aesKey, VaultCryptoEngine.fromHex(ivHex), ciphertext)
+        } finally {
+            ciphertext.fill(0)
+        }
     }
 
     /** Decrypts to a temporary JPEG so Coil/Image can display it. */

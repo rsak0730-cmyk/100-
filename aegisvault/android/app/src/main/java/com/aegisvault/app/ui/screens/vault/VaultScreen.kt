@@ -98,6 +98,7 @@ fun VaultScreen(
     onLock: () -> Unit,
     onManageFolders: () -> Unit,
     modifier: Modifier = Modifier,
+    onOpenTrash: () -> Unit = {},
     container: AppContainer? = null,
     onAddToPlaylists: (VaultItem) -> Unit = {},
 ) {
@@ -195,6 +196,17 @@ fun VaultScreen(
                     )
                 }
 
+                NeumCircleButton(diameter = 42.dp, onClick = onOpenTrash) {
+                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.Outlined.DeleteOutline,
+                            contentDescription = "Trash",
+                            tint = palette.textSecondary,
+                            modifier = Modifier.size(19.dp),
+                        )
+                    }
+                }
+                Spacer(Modifier.width(9.dp))
                 NeumCircleButton(diameter = 42.dp, onClick = onOpenSettings) {
                     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                         Icon(

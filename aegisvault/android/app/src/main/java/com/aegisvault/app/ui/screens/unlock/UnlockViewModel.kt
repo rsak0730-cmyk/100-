@@ -22,6 +22,8 @@ import kotlinx.coroutines.withContext
  */
 class UnlockViewModel(private val container: AppContainer) : ViewModel() {
 
+
+
     data class UiState(
         val needsSetup: Boolean = false,
         val isBusy: Boolean = false,
@@ -69,20 +71,49 @@ class UnlockViewModel(private val container: AppContainer) : ViewModel() {
         }
     }
 
+    /** Consecutive wrong PINs; resets on success. */
+    private var failedAttempts = 0
+
     fun unlockWithPin(pin: String) {
         if (pin.isBlank()) return
         _state.value = _state.value.copy(isBusy = true, error = null)
         viewModelScope.launch {
             val chars = pin.toCharArray()
+
+            // The duress PIN is checked BEFORE the real one. Checking the real
+            // vault first would open it for a moment when the duress PIN was
+            // entered, and would also increment the failure counter that fires
+            // the intruder selfie — punishing the user for using the feature
+            // designed to protect them.
+            val decoyKey = runCatching {
+                withContext(Dispatchers.Default) {
+                    com.aegisvault.app.core.security.DuressVault(application())
+                        .unlock(chars.copyOf())
+                }
+            }.getOrNull()
+
+            if (decoyKey != null) {
+                chars.fill('\u0000')
+                failedAttempts = 0
+                session.unlock(decoyKey)
+                decoyKey.fill(0)
+                bindRepository()
+                _state.value = _state.value.copy(isBusy = false, unlocked = true, error = null)
+                return@launch
+            }
+
             val vaultKey = try {
                 withContext(Dispatchers.Default) { keyStore.unlock(chars) }
             } finally {
                 chars.fill('\u0000')
             }
             if (vaultKey == null) {
+                failedAttempts++
                 _state.value = _state.value.copy(isBusy = false, error = "Wrong PIN")
+                maybeCaptureIntruder()
                 return@launch
             }
+            failedAttempts = 0
             session.unlock(vaultKey)
             vaultKey.fill(0)
             if (container.settings.biometricUnlock) {
@@ -102,6 +133,29 @@ class UnlockViewModel(private val container: AppContainer) : ViewModel() {
         vaultKey.fill(0)
         _state.value = _state.value.copy(unlocked = true, error = null)
     }
+
+    /**
+     * Fires the silent front-camera capture on the third consecutive failure.
+     *
+     * Runs only on the exact threshold rather than every failure after it: three
+     * photos of the same person add nothing, and a capture on every wrong PIN
+     * would drain the battery of someone who simply forgot.
+     *
+     * Never surfaces an error — a failed capture must be indistinguishable from a
+     * successful one, so the person guessing learns nothing.
+     */
+    private fun maybeCaptureIntruder() {
+        if (failedAttempts != INTRUDER_THRESHOLD) return
+        if (!container.settings.intruderAlerts) return
+        viewModelScope.launch {
+            runCatching {
+                com.aegisvault.app.core.security.IntruderCapture(application())
+                    .capture(attempts = failedAttempts)
+            }
+        }
+    }
+
+    private fun application(): android.content.Context = container.appContext
 
     fun lock() {
         session.lock()
@@ -138,6 +192,11 @@ class UnlockViewModel(private val container: AppContainer) : ViewModel() {
                 _state.value = _state.value.copy(isBusy = false, error = t.message ?: "Failed")
             }
         }
+    }
+
+    private companion object {
+        /** Wrong PINs in a row before a capture is taken. */
+        const val INTRUDER_THRESHOLD = 3
     }
 
     private fun bindRepository() {

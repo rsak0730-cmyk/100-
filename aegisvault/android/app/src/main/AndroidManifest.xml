@@ -20,6 +20,16 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
 
+    <!-- The virtual drive is a DocumentsProvider, which requires this to be
+         declared by the hosting app even though the system grants it. -->
+    <uses-permission
+        android:name="android.permission.MANAGE_DOCUMENTS"
+        tools:ignore="ProtectedPermissions" />
+
+    <!-- Camera for the intruder selfie. Optional: the app runs without it. -->
+    <uses-permission android:name="android.permission.CAMERA" />
+    <uses-feature android:name="android.hardware.camera.front" android:required="false" />
+
     <!-- Media metadata + thumbnails on Android 13+. -->
     <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />
     <uses-permission android:name="android.permission.READ_MEDIA_VIDEO" />
@@ -50,11 +60,6 @@
             android:theme="@style/Theme.AegisVault"
             android:windowSoftInputMode="adjustResize">
 
-            <intent-filter>
-                <action android:name="android.intent.action.MAIN" />
-                <category android:name="android.intent.category.LAUNCHER" />
-            </intent-filter>
-
             <!-- Receive a single file from another app. -->
             <intent-filter>
                 <action android:name="android.intent.action.SEND" />
@@ -78,6 +83,48 @@
             </intent-filter>
         </activity>
 
+        <!-- The normal launcher entry. It is an alias rather than MainActivity's
+             own intent-filter so StealthManager can disable just the launcher
+             while leaving MainActivity reachable by the alias and by the
+             share/VIEW filters. -->
+        <activity-alias
+            android:name=".VaultLauncher"
+            android:targetActivity=".MainActivity"
+            android:enabled="true"
+            android:exported="true"
+            android:icon="@mipmap/ic_launcher"
+            android:roundIcon="@mipmap/ic_launcher_round"
+            android:label="@string/app_name"
+            android:theme="@style/Theme.AegisVault">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+
+        <!-- Calculator camouflage launcher.
+             An activity-alias shares MainActivity's implementation but carries a
+             neutral label and icon, so the app drawer shows "Calculator" when
+             stealth mode is on. StealthManager toggles these two aliases so
+             exactly one launcher entry exists at any time.
+
+             targetActivity points at MainActivity; the intent-filter is on the
+             alias, not the target, which is what makes two distinct launcher
+             entries possible. -->
+        <activity-alias
+            android:name=".CalculatorAlias"
+            android:targetActivity=".MainActivity"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@mipmap/ic_launcher"
+            android:label="@string/calculator_title"
+            android:theme="@style/Theme.AegisVault">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+
         <!-- Music player. A MediaSessionService must declare
              foregroundServiceType=mediaPlayback and be exported so system UI
              (notification shade, lock screen, Bluetooth) can bind to it. -->
@@ -91,6 +138,47 @@
                 <action android:name="android.media.browse.MediaBrowserService" />
             </intent-filter>
         </service>
+
+        <!-- The virtual drive. Authorities must be "${applicationId}.documents";
+             exported=true is mandatory because the system picker is a different
+             process, and the permission strings are what restrict it to it. -->
+        <provider
+            android:name=".drive.AegisDocumentsProvider"
+            android:authorities="${applicationId}.documents"
+            android:exported="true"
+            android:grantUriPermissions="true"
+            android:permission="android.permission.MANAGE_DOCUMENTS">
+            <intent-filter>
+                <action android:name="android.content.action.DOCUMENTS_PROVIDER" />
+            </intent-filter>
+        </provider>
+
+        <!-- Gallery-style chooser for apps that use ACTION_GET_CONTENT/PICK. -->
+        <activity
+            android:name=".drive.VaultPickerActivity"
+            android:exported="true"
+            android:label="@string/picker_title"
+            android:theme="@style/Theme.AegisVault"
+            android:excludeFromRecents="true"
+            android:taskAffinity=""
+            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|uiMode">
+            <intent-filter>
+                <action android:name="android.intent.action.GET_CONTENT" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.OPENABLE" />
+                <data android:mimeType="image/*" />
+                <data android:mimeType="video/*" />
+                <data android:mimeType="audio/*" />
+                <data android:mimeType="application/pdf" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.PICK" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="image/*" />
+                <data android:mimeType="video/*" />
+                <data android:mimeType="audio/*" />
+            </intent-filter>
+        </activity>
 
         <provider
             android:name="androidx.core.content.FileProvider"

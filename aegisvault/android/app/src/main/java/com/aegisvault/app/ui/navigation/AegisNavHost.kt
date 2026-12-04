@@ -30,6 +30,9 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import kotlinx.coroutines.flow.flowOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -40,6 +43,9 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavHostController
 import androidx.navigation.NavType
@@ -61,6 +67,8 @@ import com.aegisvault.app.ui.screens.music.MusicScreen
 import com.aegisvault.app.ui.screens.music.MusicViewModel
 import com.aegisvault.app.ui.screens.music.PlaylistScreen
 import com.aegisvault.app.ui.screens.settings.SettingsScreen
+import com.aegisvault.app.ui.screens.trash.TrashScreen
+import com.aegisvault.app.ui.screens.trash.TrashViewModel
 import com.aegisvault.app.ui.screens.settings.SettingsViewModel
 import com.aegisvault.app.ui.screens.unlock.UnlockScreen
 import com.aegisvault.app.ui.screens.unlock.UnlockViewModel
@@ -73,7 +81,6 @@ import com.aegisvault.app.ui.screens.viewer.MediaViewerScreen
 import com.aegisvault.app.ui.screens.viewer.ViewerViewModel
 import com.aegisvault.app.ui.theme.NeumTheme
 import com.aegisvault.app.ui.theme.ThemeMode
-import kotlinx.coroutines.launch
 
 /** Route names. Kept as constants so a typo is a compile error, not a crash. */
 object Routes {
@@ -86,6 +93,7 @@ object Routes {
     const val VIEWER = "viewer"
     const val PLAYLIST = "playlist"
     const val QUEUE = "queue"
+    const val TRASH = "trash"
 
     const val ARG_ITEM_ID = "itemId"
     const val ARG_PLAYLIST_ID = "playlistId"
@@ -137,6 +145,38 @@ fun AegisNavHost(
 
     val unlockState by unlockViewModel.state.collectAsStateWithLifecycle()
     val playbackState by container.playback.state.collectAsStateWithLifecycle()
+
+    // The equalizer publishes its own small state; it lives on the controller so
+    // the sheet does not need a second ViewModel.
+    // `effects` is null until the service publishes a session. Collect from a
+    // stable flow so the composable does not have to handle a null source; the
+    // sheet simply reports "unsupported" until the session arrives.
+    val effectsFlow = remember(container.playback.effects) {
+        container.playback.effects?.state
+            ?: flowOf(AudioEffects.State(supported = false))
+    }
+    val effectsState by effectsFlow.collectAsStateWithLifecycle(
+        AudioEffects.State(supported = false),
+    )
+
+    /**
+     * Parses the `.lrc` next to the current track, if the downloader stored one.
+     *
+     * Parsed off the main thread and keyed on the track id: an LRC file is small
+     * but parsing it on every position update (four times a second) would be
+     * wasteful, so this only re-parses when the track changes.
+     */
+    val lyrics = produceState<LrcParser.Lyrics?>(null, playbackState.currentMediaId) {
+        value = withContext(Dispatchers.IO) {
+            val id = playbackState.currentMediaId ?: return@withContext null
+            val track = vaultItems.firstOrNull { it.id == id } ?: return@withContext null
+            // Lyrics are only available for tracks the user has downloaded; a
+            // stream has no companion file to read.
+            val cached = container.mediaCache.cachedFileFor(track.id) ?: return@withContext null
+            val lrc = LrcParser.findFor(cached) ?: return@withContext null
+            runCatching { LrcParser.parseFile(lrc) }.getOrNull()
+        }
+    }.value
 
     // The graph keys off this one flag in both directions: it is the start
     // destination, it gates the chrome, and it drives the navigation to and
@@ -296,6 +336,7 @@ fun AegisNavHost(
                     onOpenSettings = { navController.navigate(Routes.SETTINGS) },
                     onLock = { unlockViewModel.lock() },
                     onManageFolders = { navController.navigate(Routes.FOLDERS) },
+                    onOpenTrash = { navController.navigate(Routes.TRASH) },
                     container = container,
                     onAddToPlaylists = { item -> playlistTarget = item },
                 )
@@ -349,6 +390,16 @@ fun AegisNavHost(
                     onBack = { navController.popBackStack() },
                     onJumpTo = container.playback::seekToQueueIndex,
                     onRemove = container.playback::removeFromQueue,
+                    onMove = container.playback::moveInQueue,
+                )
+            }
+
+            // --- trash ----------------------------------------------------
+            composable(Routes.TRASH) {
+                val trashViewModel: TrashViewModel = viewModel { TrashViewModel(container) }
+                TrashScreen(
+                    viewModel = trashViewModel,
+                    onBack = { navController.popBackStack() },
                 )
             }
 
@@ -438,6 +489,10 @@ fun AegisNavHost(
                         if (current != null) downloads.download(current)
                     },
                     onOpenQueue = { navController.navigate(Routes.QUEUE) },
+                    effects = container.playback.effects,
+                    effectsState = effectsState,
+                    lyrics = lyrics,
+                    positionMs = playbackState.positionMs,
                 )
             }
         }
