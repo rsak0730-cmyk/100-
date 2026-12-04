@@ -361,6 +361,11 @@ private fun PhotoStage(
             modifier = modifier,
         )
 
+        // A PhotoStage is only ever mounted for image categories, so a PDF
+        // reaching here means the category flipped underneath it. Rendering
+        // nothing is correct: PdfStage owns that state.
+        is ViewerViewModel.State.PdfReady -> Unit
+
         ViewerViewModel.State.Idle -> Unit
     }
 }

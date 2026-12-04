@@ -171,7 +171,7 @@ fun CalculatorScreen(
                 style = MaterialTheme.typography.titleMedium,
                 color = Color(0xFF8E8E93),
                 maxLines = 1,
-                overflow = TextOverflow.StartEllipsis,
+                overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.fillMaxWidth(),
                 textAlign = TextAlign.End,
             )
