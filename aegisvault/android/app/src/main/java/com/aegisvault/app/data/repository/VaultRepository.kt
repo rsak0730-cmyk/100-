@@ -287,18 +287,27 @@ class VaultRepository(
      */
     suspend fun emptyTrash(): ApiResult<Int> = withContext(Dispatchers.IO) {
         val trashed = dao.getTrashed()
-        var removed = 0
-        var lastError: ApiResult.Failure? = null
-        for (entity in trashed) {
-            when (val result = delete(entity.id)) {
-                is ApiResult.Success -> removed++
-                is ApiResult.Failure -> lastError = result
-            }
+        if (trashed.isEmpty()) return@withContext ApiResult.Success(0)
+        // One server round-trip. The per-item `delete` loop this replaced issued a
+        // request per row, and each one makes the bridge call Telegram's
+        // deleteMessages, so a 200-item trash meant 200 sequential round-trips
+        // behind a spinner that only said "Emptying…".
+        val result = safeApiCall {
+            api.purgeTrash(bearerProvider()).toApiResult { response -> response.purged }
         }
-        // `ApiResult.Failure` is `ApiResult<Nothing>`, so it widens to
-        // `ApiResult<Int>` without a cast; the explicit type makes that visible.
-        val failure: ApiResult<Int>? = lastError
-        if (failure != null && removed == 0) failure else ApiResult.Success(removed)
+        // `ApiResult.Failure` carries no type parameter, so each branch is widened
+        // explicitly rather than relying on the `when` result type.
+        if (result is ApiResult.Success) {
+            // The server purges every trashed row, so mirror that locally rather
+            // than trusting the returned count.
+            dao.deleteAllTrashed()
+            result
+        } else {
+            // Keep the rows on failure: a row still holds the only pointer to a
+            // blob on Telegram, and dropping it would orphan the file with no way
+            // for the user to delete it again.
+            result as ApiResult<Int>
+        }
     }
 
     /** True when a live item already holds exactly these bytes. */

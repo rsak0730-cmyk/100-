@@ -54,6 +54,11 @@ data class DeleteResponse(
     @SerializedName("id") val id: String? = null,
 )
 
+data class TrashPurgeResponse(
+    @SerializedName("purged") val purged: Int = 0,
+    @SerializedName("ids") val ids: List<String> = emptyList(),
+)
+
 data class PatchItemRequest(
     @SerializedName("encrypted_name") val encryptedName: String? = null,
     @SerializedName("category") val category: String? = null,

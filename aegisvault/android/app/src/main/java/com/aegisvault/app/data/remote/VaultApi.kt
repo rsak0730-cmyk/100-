@@ -76,6 +76,20 @@ interface VaultApi {
         @Path("id") id: String,
     ): Response<ItemResponse>
 
+    /**
+     * Permanently deletes every trashed item.
+     *
+     * `force=1` ignores the server's 30-day window, which is what the user means
+     * by "empty trash". One round-trip instead of one per item: each per-item
+     * delete costs a Telegram `deleteMessages` call, so a large trash used to mean
+     * minutes of sequential requests.
+     */
+    @POST("trash/purge")
+    suspend fun purgeTrash(
+        @Header("Authorization") bearer: String,
+        @Query("force") force: Int = 1,
+    ): Response<TrashPurgeResponse>
+
     @DELETE("items/{id}")
     suspend fun deleteItem(
         @Header("Authorization") bearer: String,
