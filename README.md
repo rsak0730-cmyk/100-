@@ -50,7 +50,7 @@ npm run publish:branch
 ```
 `publish:branch` builds then copies `dist` assets into the tracked root required by legacy Pages. `.nojekyll` prevents Jekyll interpretation. Vite `base: './'` and relative URLs support `https://rsak0730-cmyk.github.io/100-/`. Do not edit generated root HTML directly.
 
-`.github/workflows/deploy.yml` also supports an eventual switch to GitHub Actions Pages publishing: install, typecheck, test, audit, build, verify and deploy. It runs on main pushes/manual dispatch; the current branch-root Pages deployment is GitHub's built-in pipeline and does not need that switch. Do not merge merely to deploy this branch.
+`.github/workflows/deploy.yml` also supports an eventual switch to GitHub Actions Pages publishing: install, typecheck, test, audit, build, verify and deploy. It runs on pushes to the repository's default branch (`arena/a06d99f3-100`, since the empty `main` branch was deleted) or on manual dispatch; the current branch-root Pages deployment is GitHub's built-in pipeline and does not need that switch. Do not merge merely to deploy this branch.
 
 ## Reproduce lossless optimization
 `npm run optimize:model` compresses the untouched source GLB without quantization, simplification or texture changes. It checks exact attributes, material definitions, node transforms, texture bytes and equivalent triangle winding, updates the versioned asset and preload. Then rebuild/publish. See `docs/showroom/optimization.json`.

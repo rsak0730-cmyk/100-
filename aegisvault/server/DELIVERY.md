@@ -370,7 +370,9 @@ services:
     runtime: node
     plan: free
     region: oregon
-    branch: main
+    # Must be the branch that actually contains aegisvault/server/. There is no
+    # `main` in this repository; the default branch is the one below.
+    branch: arena/a06d99f3-100
     # The Node service lives beside the Android client in this monorepo.
     rootDir: aegisvault/server
     buildCommand: npm install

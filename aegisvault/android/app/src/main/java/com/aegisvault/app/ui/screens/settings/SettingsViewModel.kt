@@ -287,13 +287,21 @@ class SettingsViewModel(private val container: AppContainer) : ViewModel() {
             result.fold(
                 onSuccess = {
                     settings.setDuressConfigured(true)
-                    _state.value = _state.value.copy(duressConfigured = true, duressBusy = false)
+                    _state.value = _state.value.copy(
+                        duressConfigured = true,
+                        duressBusy = false,
+                        error = null,
+                        message = "Duress PIN set. Entering it opens a separate, empty vault.",
+                    )
                     onDone()
                 },
                 onFailure = { error ->
+                    // `error`, not `message`: the banner for `message` is painted
+                    // in the success colour, so a wrong current PIN would have
+                    // looked like it worked.
                     _state.value = _state.value.copy(
                         duressBusy = false,
-                        message = error.message ?: "Could not set the duress PIN",
+                        error = error.message ?: "Could not set the duress PIN",
                     )
                 },
             )
@@ -370,6 +378,12 @@ class SettingsViewModel(private val container: AppContainer) : ViewModel() {
         }
     }
 
+    /**
+     * Clears the status banners.
+     *
+     * Settings is a long scrollable page the user may sit on; a success line from
+     * three actions ago reads as if the last action produced it.
+     */
     fun clearMessages() {
         _state.value = _state.value.copy(error = null, message = null)
     }

@@ -401,7 +401,9 @@ fun SettingsScreen(
                 text = it,
                 style = MaterialTheme.typography.bodySmall,
                 color = palette.danger,
-                modifier = Modifier.padding(vertical = 6.dp),
+                modifier = Modifier
+                    .padding(vertical = 6.dp)
+                    .clickable { viewModel.clearMessages() },
             )
         }
         state.message?.let {
@@ -409,7 +411,12 @@ fun SettingsScreen(
                 text = it,
                 style = MaterialTheme.typography.bodySmall,
                 color = palette.success,
-                modifier = Modifier.padding(vertical = 6.dp),
+                // Either banner is transient: tapping it dismisses both, so a
+                // stale success line cannot be mistaken for the result of the
+                // action the user just took.
+                modifier = Modifier
+                    .padding(vertical = 6.dp)
+                    .clickable { viewModel.clearMessages() },
             )
         }
 
