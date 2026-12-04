@@ -27,6 +27,19 @@ data class NeumPalette(
     val highlight: Color,
     val shadow: Color,
     val accent: Color,
+
+    /**
+     * Vivid accent for *large fills* — a 22dp selection badge, a progress arc's
+     * thick end, a decorative dot — where the shape is big enough to read as
+     * "accent-coloured" without the hue having to carry meaning at small size.
+     *
+     * Separate from [accent] because the two roles have opposite contrast needs.
+     * Ink must clear 4.5:1 against the page; a fill must look saturated. Driving
+     * both from one value forces a choice: Porcelain's original #0284C7 was the
+     * right fill and a 3.45:1 text colour. On the dark theme the vivid hue is
+     * already legible, so this is the same value there.
+     */
+    val accentFill: Color,
     val accentGlow: Color,
     val accentSoft: Color,
     val textPrimary: Color,
@@ -54,6 +67,9 @@ val NeonSkyPalette = NeumPalette(
     highlight = Color(0xFF202838),
     shadow = Color(0xFF090C11),
     accent = Color(0xFF38BDF8),
+    // 8.22:1 on the page, so the vivid hue is already legible as ink; no split
+    // needed. Kept as an explicit token so call sites do not branch on theme.
+    accentFill = Color(0xFF38BDF8),
     accentGlow = Color(0x5538BDF8),
     accentSoft = Color(0x1F38BDF8),
     textPrimary = Color(0xFFEAF2FF),
@@ -87,9 +103,12 @@ val PorcelainPalette = NeumPalette(
     surface = Color(0xFFEDF1F8),
     highlight = Color(0xFFFFFFFF),
     shadow = Color(0xFFC3CEE0),
-    // #0284C7 is 3.45:1 on the base — fine as a fill, not as text or an
-    // icon sitting on the page. Darkened; the fills still read as blue.
+    // #0284C7 is 3.45:1 on the base: the right fill, the wrong ink. `accent`
+    // carries the darkened, legible value; `accentFill` keeps the original hue
+    // so large shapes stay saturated. Glows and soft tints follow the fill, since
+    // they are translucent washes of that hue, not of the text colour.
     accent = Color(0xFF02679B),
+    accentFill = Color(0xFF0284C7),
     accentGlow = Color(0x440284C7),
     accentSoft = Color(0x1A0284C7),
     textPrimary = Color(0xFF152436),

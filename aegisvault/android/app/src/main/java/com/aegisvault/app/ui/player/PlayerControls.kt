@@ -209,7 +209,9 @@ fun NeumSeekBar(
                     center = Offset(filled, size.height / 2f),
                 )
                 drawCircle(
-                    color = palette.accent,
+                    // A 14dp solid disc: fill role, so the vivid hue. Its shape and
+                    // position already say "thumb" without hue carrying meaning.
+                    color = palette.accentFill,
                     radius = 7.dp.toPx(),
                     center = Offset(filled, size.height / 2f),
                 )

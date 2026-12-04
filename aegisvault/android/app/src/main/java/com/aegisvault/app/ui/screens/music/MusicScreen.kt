@@ -272,7 +272,9 @@ private fun TrackRow(
             Box(modifier = Modifier.size(22.dp), contentAlignment = Alignment.Center) {
                 if (isCurrent || isPlaying) {
                     androidx.compose.foundation.Canvas(Modifier.size(14.dp)) {
-                        drawCircle(color = palette.accent.copy(alpha = 0.9f))
+                        // Fill role: the white inner dot supplies the contrast,
+                        // so the ring can stay saturated.
+                        drawCircle(color = palette.accentFill.copy(alpha = 0.9f))
                         drawCircle(color = palette.base, radius = size.minDimension * 0.22f)
                     }
                 } else {

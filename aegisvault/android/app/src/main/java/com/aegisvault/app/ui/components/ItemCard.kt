@@ -323,7 +323,9 @@ private fun SelectionBadge(modifier: Modifier = Modifier) {
     Box(
         modifier = modifier
             .size(22.dp)
-            .background(palette.accent, CircleShape),
+            // accentFill, not accent: this is a solid badge, and the legible ink
+            // value reads as a dull navy at 22dp against the neon page.
+            .background(palette.accentFill, CircleShape),
         contentAlignment = Alignment.Center,
     ) {
         Icon(
