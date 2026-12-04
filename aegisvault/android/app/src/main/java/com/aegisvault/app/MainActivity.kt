@@ -17,8 +17,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.lifecycleScope
-import androidx.lifecycle.viewmodel.compose.viewModel
 import com.aegisvault.app.core.security.AutoLockController
 import com.aegisvault.app.core.security.BiometricGate
 import com.aegisvault.app.core.security.ScreenGuard
@@ -47,6 +47,18 @@ class MainActivity : AppCompatActivity() {
     private lateinit var autoLock: AutoLockController
     private lateinit var unlockViewModel: UnlockViewModel
 
+    /**
+     * Created through the provider rather than the `viewModel()` composable.
+     *
+     * `viewModel()` is a @Composable function and `onCreate` is not a composable
+     * context, so it cannot be used here. Building it from the same
+     * [containerFactory] keeps a single construction path, and scoping it to the
+     * activity's ViewModelStore still gives the normal survive-config-change
+     * behaviour.
+     */
+    private fun obtainUnlockViewModel(): UnlockViewModel =
+        ViewModelProvider(this, containerFactory(container) { UnlockViewModel(it) })[UnlockViewModel::class.java]
+
     private lateinit var photoPicker: ActivityResultLauncher<PickVisualMediaRequest>
     private lateinit var documentPicker: ActivityResultLauncher<Array<String>>
 
@@ -68,7 +80,7 @@ class MainActivity : AppCompatActivity() {
         biometricGate = BiometricGate(this)
         autoLock = AutoLockController()
 
-        unlockViewModel = viewModel(factory = containerFactory(container) { UnlockViewModel(it) })
+        unlockViewModel = obtainUnlockViewModel()
         unlockViewModel.setBiometricAvailability(biometricGate.canAuthenticate())
 
         registerLaunchers()

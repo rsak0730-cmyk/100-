@@ -11,10 +11,12 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.addOutline
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
@@ -94,7 +96,7 @@ fun Modifier.neumorphicAccent(
 ): Modifier = this
     .then(
         Modifier.drawBehind {
-            val radius = shape.cornerRadiusPx(size)
+            val radius = shape.cornerRadiusPx(size, this)
             drawAccentGlow(palette.accentGlow, glowRadius.toPx(), radius)
         },
     )
@@ -147,7 +149,7 @@ private fun DrawScope.drawRaised(
     blur: Float,
     spread: Float,
 ) {
-    val radius = shape.cornerRadiusPx(size)
+    val radius = shape.cornerRadiusPx(size, this)
     val reach = blur * depth
 
     // Bottom-right shadow: the classic dark extrusion.
@@ -189,7 +191,7 @@ private fun DrawScope.drawInset(
     blur: Float,
     spread: Float,
 ) {
-    val path = shape.toPath(size)
+    val path = shape.toPath(size, this)
     val reach = blur * depth
 
     clipPath(path) {
@@ -273,7 +275,7 @@ private fun DrawScope.drawSoftShadow(
 
 private fun DrawScope.drawShapeFill(shape: Shape, color: Color) {
     if (color == Color.Transparent) return
-    val path = shape.toPath(size)
+    val path = shape.toPath(size, this)
     drawPath(path = path, color = color)
 }
 
@@ -297,9 +299,15 @@ private fun DrawScope.drawAccentGlow(color: Color, radius: Float, corner: Float)
  */
 private fun highlightAlpha(palette: NeumPalette): Float = if (palette.isLight) 0.95f else 0.62f
 
-/** Converts an arbitrary [Shape] outline into a [Path] in the current size. */
-fun Shape.toPath(size: Size): Path {
-    val outline = createOutline(size, androidx.compose.ui.unit.LayoutDirection.Ltr)
+/**
+ * Converts an arbitrary [Shape] outline into a [Path] for the given size.
+ *
+ * `createOutline` and `addOutline` both need a [Density]; inside `DrawScope`
+ * there is one in scope, so callers pass `this` rather than this function
+ * reaching for an ambient value it does not have.
+ */
+fun Shape.toPath(size: Size, density: Density): Path {
+    val outline = createOutline(size, androidx.compose.ui.unit.LayoutDirection.Ltr, density)
     return Path().apply { addOutline(outline) }
 }
 
@@ -311,8 +319,8 @@ fun Shape.toPath(size: Size): Path {
  * gives us the radius directly; anything else falls back to a pill radius,
  * which is the safe choice for circles and custom shapes.
  */
-private fun Shape.cornerRadiusPx(size: Size): Float {
-    val outline = createOutline(size, androidx.compose.ui.unit.LayoutDirection.Ltr)
+private fun Shape.cornerRadiusPx(size: Size, density: Density): Float {
+    val outline = createOutline(size, androidx.compose.ui.unit.LayoutDirection.Ltr, density)
     return when (outline) {
         is androidx.compose.ui.graphics.Outline.Rounded ->
             // Top-left is the corner the highlight sits on; use its radius.
