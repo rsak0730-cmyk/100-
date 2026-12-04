@@ -132,43 +132,63 @@ class AesCtrEngineTest {
     }
 
     @Test
-    fun `range decryption of a shifted slice equals direct decryption`() {
-        // Guards the exact arithmetic used by the HTTP-range player.
+    fun `decryptRange can serve an arbitrary HTTP byte range`() {
+        // This guards the exact arithmetic the player uses when the bridge
+        // answers `Range: bytes=3001-4000`.
+        //
+        // The engine takes the ciphertext *and* the absolute offset, because a
+        // CTR keystream is positional: handing it a pre-sliced buffer at offset
+        // 0 would decrypt with the wrong counter and produce garbage. The old
+        // version of this test did precisely that and asserted the result
+        // matched the plaintext, which can never be true.
         val key = key()
         val iv = iv()
         val plain = plaintext(8192)
         val cipher = AesCtrEngine.encryptBytes(key, iv, plain)
 
-        // Emulate the server answering `bytes=3001-4000`.
         val start = 3001L
         val end = 4000L
-        val httpSlice = cipher.copyOfRange(start.toInt(), end.toInt() + 1)
-        val decrypted = AesCtrEngine.decryptRange(
-            key,
-            iv,
-            ByteSource.of(httpSlice),
-            offset = 0,
-            length = httpSlice.size,
-        )
-        // A slice starting at a non-block boundary is NOT directly decryptable
-        // at offset 0; the player therefore aligns its requests. This test
-        // documents that the aligned path is the supported one.
-        val alignedStart = (start / 16) * 16
-        val alignedSlice = cipher.copyOfRange(alignedStart.toInt(), end.toInt() + 1)
-        val alignedPlain = AesCtrEngine.decryptRange(
-            key,
-            iv,
-            ByteSource.of(alignedSlice),
-            offset = 0,
-            length = alignedSlice.size,
-        )
+        val length = (end - start + 1).toInt()
+
+        // Full ciphertext + absolute offset: this is the supported path.
+        val served = AesCtrEngine.decryptRange(key, iv, ByteSource.of(cipher), start, length)
         assertArrayEquals(
-            plain.copyOfRange(alignedStart.toInt(), end.toInt() + 1),
-            alignedPlain,
+            plain.copyOfRange(start.toInt(), end.toInt() + 1),
+            served,
         )
+
+        // A slice handed over at the wrong offset must NOT come back correct.
+        // If it ever does, the positional counter is broken and seeking is
+        // silently returning the wrong audio.
+        val sliced = cipher.copyOfRange(start.toInt(), end.toInt() + 1)
+        val wrong = AesCtrEngine.decryptRange(key, iv, ByteSource.of(sliced), 0, length)
         assertFalse(
-            "an unaligned slice must not accidentally decrypt correctly",
-            plain.copyOfRange(start.toInt(), end.toInt() + 1).contentEquals(decrypted),
+            "positional CTR: a re-based slice must not decrypt correctly",
+            plain.copyOfRange(start.toInt(), end.toInt() + 1).contentEquals(wrong),
         )
+    }
+
+    @Test
+    fun `decryptRange across a block boundary is continuous`() {
+        // The player requests 64 KB chunks that straddle block boundaries; any
+        // off-by-one in the counter carry shows up here as a corrupt seam.
+        val key = key()
+        val iv = iv()
+        val plain = plaintext(70_000)
+        val cipher = AesCtrEngine.encryptBytes(key, iv, plain)
+        val source = ByteSource.of(cipher)
+
+        val chunk = 65_536
+        var position = 0L
+        while (position < plain.size) {
+            val want = minOf(chunk.toLong(), plain.size - position).toInt()
+            val got = AesCtrEngine.decryptRange(key, iv, source, position, want)
+            assertArrayEquals(
+                "chunk at $position",
+                plain.copyOfRange(position.toInt(), position.toInt() + want),
+                got,
+            )
+            position += want
+        }
     }
 }
