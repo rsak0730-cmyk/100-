@@ -13,6 +13,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
@@ -118,7 +119,21 @@ fun NeumInset(
     )
 }
 
-/** A raised circular control: transport buttons, dial keys, header icons. */
+/**
+ * A raised circular control: transport buttons, dial keys, header icons.
+ *
+ * ## Touch target
+ *
+ * The visual diameter is often 28–42.dp — a 48.dp circle next to a row of text
+ * looks like a button drawn by someone who had not seen the row. `combinedClickable`
+ * inside [NeumSurface] sizes its hit area to the node, so those controls used to
+ * have exactly that smaller area to hit: 30.dp is 62% of the 48.dp Android
+ * minimum, and at 26.dp most of a thumb press missed.
+ *
+ * The fix is a transparent hit box of at least [MIN_TOUCH_TARGET], with the
+ * circle centred inside it, so the artwork is unchanged but the target is the
+ * size a fingertip actually occupies.
+ */
 @Composable
 fun NeumCircleButton(
     modifier: Modifier = Modifier,
@@ -128,13 +143,25 @@ fun NeumCircleButton(
     onClick: () -> Unit,
     content: @Composable BoxScope.() -> Unit,
 ) {
-    NeumSurface(
-        modifier = modifier.size(diameter),
-        shape = androidx.compose.foundation.shape.CircleShape,
-        elevation = diameter / 8,
-        backgroundColor = background,
-        state = state,
-        onClick = onClick,
-        content = content,
-    )
+    val target = maxOf(diameter, MIN_TOUCH_TARGET)
+    Box(
+        modifier = modifier.size(target),
+        contentAlignment = Alignment.Center,
+    ) {
+        NeumSurface(
+            modifier = Modifier.size(diameter),
+            shape = androidx.compose.foundation.shape.CircleShape,
+            elevation = diameter / 8,
+            backgroundColor = background,
+            state = state,
+            onClick = onClick,
+            content = content,
+        )
+    }
 }
+
+/**
+ * Android's minimum recommended touch target (48dp). Icons and small controls
+ * below this are hard to hit reliably, especially one-handed.
+ */
+val MIN_TOUCH_TARGET: Dp = 48.dp

@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -160,23 +161,35 @@ fun NeumChip(
 ) {
     val palette = NeumTheme.colors
     val tint = accent ?: palette.accent
-    NeumSurface(
-        modifier = modifier.height(38.dp),
-        shape = RoundedCornerShape(19.dp),
-        elevation = if (selected) 4.dp else 7.dp,
-        backgroundColor = if (selected) palette.base else palette.surface,
-        state = if (selected) com.aegisvault.app.ui.theme.NeumState.Inset else null,
-        onClick = onClick,
+    // 38.dp tall is below the 48.dp touch minimum, and a chip row is exactly where
+    // mis-taps happen: the chips sit adjacent, so an undersized target selects the
+    // neighbour. The pill stays 38.dp; a transparent wrapper supplies the height.
+    // Padding on the surface's own modifier would not work — `combinedClickable`
+    // is applied *inside* that chain, so padding shrinks the target rather than
+    // growing it.
+    Box(
+        modifier = modifier.heightIn(min = MIN_TOUCH_TARGET),
+        contentAlignment = Alignment.Center,
     ) {
-        Box(
-            modifier = Modifier.padding(horizontal = 16.dp),
-            contentAlignment = Alignment.Center,
+        NeumSurface(
+            modifier = Modifier.height(38.dp),
+            shape = RoundedCornerShape(19.dp),
+            elevation = if (selected) 4.dp else 7.dp,
+            backgroundColor = if (selected) palette.base else palette.surface,
+            state = if (selected) com.aegisvault.app.ui.theme.NeumState.Inset else null,
+            onClick = onClick,
         ) {
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelLarge,
-                color = if (selected) tint else palette.textSecondary,
-            )
+            Box(
+                modifier = Modifier.padding(horizontal = 16.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.labelLarge,
+                    color = if (selected) tint else palette.textSecondary,
+                    maxLines = 1,
+                )
+            }
         }
     }
 }
