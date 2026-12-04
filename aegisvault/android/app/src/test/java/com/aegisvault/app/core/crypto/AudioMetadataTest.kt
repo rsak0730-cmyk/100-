@@ -2,6 +2,8 @@ package com.aegisvault.app.core.crypto
 
 import com.aegisvault.app.domain.model.AudioMetadata
 import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
@@ -115,8 +117,20 @@ class AudioMetadataTest {
         val key = ByteArray(32) { 11 }
         val plain = ByteArray(2048) { (it % 251).toByte() }
         val thumb = ThumbnailFactory.encryptRaw(plain, key)
+        // decryptThumbnail is nullable: GCM authentication can legitimately fail
+        // on a truncated or re-keyed blob, and the caller has to cope with that.
         val restored = ThumbnailFactory.decryptThumbnail(key, thumb.ivHex, thumb.bytes)
-        assertArrayEquals(plain, restored)
+        assertNotNull("thumbnail must decrypt with the same key", restored)
+        assertArrayEquals(plain, restored!!)
         assertEquals(plain.size, thumb.plainBytes)
+    }
+
+    @Test
+    fun `thumbnail does not decrypt with the wrong key`() {
+        val key = ByteArray(32) { 11 }
+        val wrong = ByteArray(32) { 12 }
+        val plain = ByteArray(512) { (it % 97).toByte() }
+        val thumb = ThumbnailFactory.encryptRaw(plain, key)
+        assertNull(ThumbnailFactory.decryptThumbnail(wrong, thumb.ivHex, thumb.bytes))
     }
 }
