@@ -104,8 +104,19 @@ object VaultCryptoEngine {
     // AES-GCM helpers (used for the filename/tags JSON and for wrapping keys)
     // ------------------------------------------------------------------
 
-    fun aesGcmEncrypt(key: ByteArray, plaintext: ByteArray, aad: ByteArray? = null): ByteArray =
-        aesGcmEncryptWithIv(key, newGcmIv(), plaintext, aad)
+    /**
+     * Self-contained GCM blob: `iv || ciphertext || tag`.
+     *
+     * The IV is prepended here because [aesGcmDecrypt] reads it back off the
+     * front of the blob. [aesGcmEncryptWithIv] deliberately does *not* embed the
+     * IV — uploads store `thumb_iv_hex` as a separate column — so delegating
+     * without prepending produced a blob with no IV, and every decrypt then
+     * used the first 12 bytes of ciphertext as the IV and failed the tag check.
+     */
+    fun aesGcmEncrypt(key: ByteArray, plaintext: ByteArray, aad: ByteArray? = null): ByteArray {
+        val iv = newGcmIv()
+        return iv + aesGcmEncryptWithIv(key, iv, plaintext, aad)
+    }
 
     /**
      * GCM with an externally managed IV. The backend stores `thumb_iv_hex`
@@ -142,7 +153,7 @@ object VaultCryptoEngine {
     }
 
     fun aesGcmDecrypt(key: ByteArray, blob: ByteArray, aad: ByteArray? = null): ByteArray {
-        require(blob.size > GCM_IV_BYTES + GCM_TAG_BITS / 8) { "GCM blob too short" }
+        require(blob.size >= GCM_IV_BYTES + GCM_TAG_BITS / 8) { "GCM blob too short" }
         val iv = blob.copyOfRange(0, GCM_IV_BYTES)
         val body = blob.copyOfRange(GCM_IV_BYTES, blob.size)
         val cipher = javax.crypto.Cipher.getInstance("AES/GCM/NoPadding")
