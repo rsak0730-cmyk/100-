@@ -1,28 +1,19 @@
 package com.aegisvault.app.ui.screens.vault
 
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -30,74 +21,73 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Close
-import androidx.compose.material.icons.outlined.CloudOff
-import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Folder
+import androidx.compose.material.icons.outlined.GridView
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Settings
-import androidx.compose.material.icons.outlined.Sync
 import androidx.compose.material.icons.outlined.ViewList
-import androidx.compose.material.icons.outlined.ViewModule
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.aegisvault.app.domain.model.VaultCategory
 import com.aegisvault.app.domain.model.VaultItem
-import com.aegisvault.app.ui.components.AmbientGlow
-import com.aegisvault.app.ui.components.GlassSurface
 import com.aegisvault.app.ui.components.ItemRow
 import com.aegisvault.app.ui.components.ItemTile
-import com.aegisvault.app.ui.components.NeonButton
-import com.aegisvault.app.ui.components.StatusPill
-import com.aegisvault.app.ui.components.formatBytes
-import com.aegisvault.app.ui.theme.AegisColors
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.setValue
+import com.aegisvault.app.ui.components.NeumButton
+import com.aegisvault.app.ui.components.NeumChip
+import com.aegisvault.app.ui.components.NeumCircleButton
+import com.aegisvault.app.ui.components.NeumInset
+import com.aegisvault.app.ui.components.NeumPill
+import com.aegisvault.app.ui.components.ShimmerText
+import com.aegisvault.app.ui.theme.NeumTheme
 
 /**
- * Main library screen: search, category tabs, folders and a grid/list toggle.
- * Upload progress floats above the list so browsing is never blocked.
+ * The vault hub: search, category filters, folders and the file grid.
+ *
+ * Layout is header → search → filters → grid, all inside one screen with a
+ * fixed header, because the filters must stay reachable while scrolling a long
+ * grid. The grid itself scrolls; everything above it does not.
  */
 @Composable
 fun VaultScreen(
     viewModel: VaultViewModel,
-    onOpenItem: (VaultItem) -> Unit,
+    downloads: com.aegisvault.app.ui.screens.downloads.DownloadViewModel,
+    onOpenItem: (String) -> Unit,
     onPickFiles: () -> Unit,
     onOpenSettings: () -> Unit,
     onLock: () -> Unit,
     onManageFolders: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
+    val palette = NeumTheme.colors
     val items by viewModel.items.collectAsStateWithLifecycle()
     val filters by viewModel.filters.collectAsStateWithLifecycle()
+    val folders by viewModel.folders.collectAsStateWithLifecycle()
     val upload by viewModel.upload.collectAsStateWithLifecycle()
     val backup by viewModel.backup.collectAsStateWithLifecycle()
-    val folders by viewModel.folders.collectAsStateWithLifecycle()
 
     var gridMode by remember { mutableStateOf(true) }
-    var deleteTarget by remember { mutableStateOf<VaultItem?>(null) }
-    var showFolderSheet by remember { mutableStateOf(false) }
-    var tagTarget by remember { mutableStateOf<VaultItem?>(null) }
+    var actionTarget by remember { mutableStateOf<VaultItem?>(null) }
+    var showFolders by remember { mutableStateOf(false) }
     var confirmDelete by remember { mutableStateOf<VaultItem?>(null) }
 
     LaunchedEffect(Unit) {
@@ -105,135 +95,108 @@ fun VaultScreen(
         viewModel.sync()
     }
 
-    Box(
-        modifier = Modifier
+    Column(
+        modifier = modifier
             .fillMaxSize()
-            .background(
-                Brush.verticalGradient(
-                    listOf(AegisColors.Abyss, Color(0xFF060B16), AegisColors.Abyss),
-                ),
-            ),
+            .statusBarsPadding(),
     ) {
-        AmbientGlow(
+        // --- header -------------------------------------------------------
+        Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(300.dp),
-            color = AegisColors.Violet,
-        )
-
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .windowInsetsPadding(WindowInsets.statusBars)
-                .windowInsetsPadding(WindowInsets.navigationBars),
+                .padding(start = 18.dp, end = 14.dp, top = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            VaultHeader(
-                itemCount = items.size,
-                totalBytes = items.sumOf { it.sizeBytes },
-                syncing = backup.syncing,
-                onSync = { viewModel.sync(showToast = true) },
-                onSettings = onOpenSettings,
-                onLock = onLock,
-                onFolders = { showFolderSheet = true },
-            )
+            Column(Modifier.weight(1f)) {
+                Text(
+                    text = "VAULT",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = palette.textTertiary,
+                )
+                ShimmerText(
+                    text = "${items.size} items",
+                    style = MaterialTheme.typography.headlineLarge,
+                )
+            }
 
-            SearchField(
-                query = filters.query,
-                onQueryChange = viewModel::setQuery,
-                onClear = { viewModel.setQuery("") },
-            )
+            NeumCircleButton(diameter = 42.dp, onClick = onOpenSettings) {
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = Icons.Outlined.Settings,
+                        contentDescription = "Settings",
+                        tint = palette.textSecondary,
+                        modifier = Modifier.size(19.dp),
+                    )
+                }
+            }
+            Spacer(Modifier.width(9.dp))
+            NeumCircleButton(diameter = 42.dp, onClick = onLock) {
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = Icons.Outlined.Lock,
+                        contentDescription = "Lock vault",
+                        tint = palette.danger,
+                        modifier = Modifier.size(19.dp),
+                    )
+                }
+            }
+        }
 
-            CategoryTabs(selected = filters.category, onSelect = viewModel::setCategory)
+        Spacer(Modifier.height(12.dp))
 
+        // --- search -------------------------------------------------------
+        NeumInset(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 18.dp),
+            shape = RoundedCornerShape(18.dp),
+            elevation = 7.dp,
+        ) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 20.dp, vertical = 2.dp),
+                    .padding(horizontal = 15.dp, vertical = 14.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                val activeFolder = folders.firstOrNull { it.id == filters.folderId }
-                if (activeFolder != null) {
-                    StatusPill(text = activeFolder.name, color = AegisColors.Violet)
-                    Spacer(Modifier.width(6.dp))
-                    HeaderIcon(
-                        icon = Icons.Outlined.Close,
-                        label = "Clear folder filter",
-                        onClick = { viewModel.setFolder(null) },
-                        size = 30.dp,
-                    )
-                }
-                Spacer(Modifier.weight(1f))
-                HeaderIcon(
-                    icon = if (gridMode) Icons.Outlined.ViewList else Icons.Outlined.ViewModule,
-                    label = "Toggle layout",
-                    onClick = { gridMode = !gridMode },
+                Icon(
+                    imageVector = Icons.Outlined.Search,
+                    contentDescription = null,
+                    tint = palette.textTertiary,
+                    modifier = Modifier.size(18.dp),
                 )
-            }
-
-            AnimatedVisibility(visible = backup.error != null) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 20.dp, vertical = 2.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.CloudOff,
-                        contentDescription = null,
-                        tint = AegisColors.Warning,
-                        modifier = Modifier.size(14.dp),
-                    )
-                    Spacer(Modifier.width(6.dp))
-                    Text(
-                        text = backup.error.orEmpty(),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = AegisColors.Warning,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-            }
-
-            Box(Modifier.weight(1f)) {
-                when {
-                    items.isEmpty() && filters.query.isNotBlank() -> NoMatchesState(filters.query)
-                    items.isEmpty() -> EmptyState(onPickFiles = onPickFiles)
-                    gridMode -> LazyVerticalGrid(
-                        columns = GridCells.Adaptive(minSize = 150.dp),
-                        contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 10.dp, bottom = 120.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        modifier = Modifier.fillMaxSize(),
-                    ) {
-                        items(items, key = { it.id }) { item ->
-                            ItemTile(
-                                item = item,
-                                onClick = { onOpenItem(item) },
-                                onLongClick = { deleteTarget = item },
-                            )
+                Spacer(Modifier.width(10.dp))
+                androidx.compose.foundation.text.BasicTextField(
+                    value = filters.query,
+                    onValueChange = viewModel::setQuery,
+                    singleLine = true,
+                    textStyle = MaterialTheme.typography.bodyLarge.copy(color = palette.textPrimary),
+                    cursorBrush = androidx.compose.ui.graphics.SolidColor(palette.accent),
+                    keyboardOptions = KeyboardOptions(
+                        keyboardType = KeyboardType.Text,
+                        imeAction = ImeAction.Search,
+                    ),
+                    modifier = Modifier.weight(1f),
+                    decorationBox = { inner ->
+                        Box {
+                            if (filters.query.isEmpty()) {
+                                Text(
+                                    text = "Search names, artists, tags…",
+                                    style = MaterialTheme.typography.bodyLarge,
+                                    color = palette.textTertiary,
+                                )
+                            }
+                            inner()
                         }
-                    }
-
-                    else -> LazyColumn(
-                        contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 10.dp, bottom = 120.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
-                        modifier = Modifier.fillMaxSize(),
-                    ) {
-                        items(items, key = { it.id }) { item ->
-                            ItemRow(
-                                item = item,
-                                onClick = { onOpenItem(item) },
-                                onLongClick = { deleteTarget = item },
-                                trailing = {
-                                    HeaderIcon(
-                                        icon = Icons.Outlined.Delete,
-                                        label = "Delete",
-                                        onClick = { deleteTarget = item },
-                                        tint = AegisColors.Danger.copy(alpha = 0.8f),
-                                        size = 34.dp,
-                                        iconSize = 17.dp,
-                                    )
-                                },
+                    },
+                )
+                if (filters.query.isNotEmpty()) {
+                    NeumCircleButton(diameter = 26.dp, onClick = { viewModel.setQuery("") }) {
+                        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Outlined.Close,
+                                contentDescription = "Clear search",
+                                tint = palette.textTertiary,
+                                modifier = Modifier.size(13.dp),
                             )
                         }
                     }
@@ -241,80 +204,185 @@ fun VaultScreen(
             }
         }
 
-        Column(
-            modifier = Modifier
-                .align(Alignment.BottomEnd)
-                .windowInsetsPadding(WindowInsets.navigationBars)
-                .padding(end = 20.dp, bottom = 22.dp),
-            horizontalAlignment = Alignment.End,
+        Spacer(Modifier.height(10.dp))
+
+        // --- category filters ---------------------------------------------
+        LazyRow(
+            contentPadding = PaddingValues(horizontal = 18.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            AnimatedVisibility(
-                visible = upload.active || upload.error != null,
-                enter = fadeIn() + slideInVertically { it / 2 },
-                exit = fadeOut() + slideOutVertically { it / 2 },
-            ) {
-                UploadBanner(
-                    fileName = upload.fileName,
-                    fraction = upload.fraction,
-                    completed = upload.completed,
-                    total = upload.total,
-                    error = upload.error,
+            item {
+                NeumChip(
+                    label = "All",
+                    selected = filters.category == null,
+                    onClick = { viewModel.setCategory(null) },
                 )
             }
-            Spacer(Modifier.height(12.dp))
-            NeonButton(
-                text = "Add",
-                onClick = onPickFiles,
-                icon = Icons.Outlined.Add,
-                modifier = Modifier.width(132.dp),
+            items(VaultCategory.tabOrder) { category ->
+                NeumChip(
+                    label = category.label,
+                    selected = filters.category == category,
+                    onClick = {
+                        viewModel.setCategory(if (filters.category == category) null else category)
+                    },
+                )
+            }
+        }
+
+        // --- folder + layout row ------------------------------------------
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 18.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            val activeFolder = folders.firstOrNull { it.id == filters.folderId }
+            if (activeFolder != null) {
+                NeumChip(
+                    label = activeFolder.name,
+                    selected = true,
+                    onClick = { viewModel.setFolder(null) },
+                )
+            } else {
+                NeumChip(
+                    label = "${folders.size} folders",
+                    selected = false,
+                    onClick = onManageFolders,
+                )
+            }
+
+            Spacer(Modifier.weight(1f))
+
+            if (backup.syncing) {
+                NeumPill(text = "Syncing", color = palette.accent)
+                Spacer(Modifier.width(8.dp))
+            }
+
+            NeumCircleButton(diameter = 34.dp, onClick = { gridMode = !gridMode }) {
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = if (gridMode) Icons.Outlined.ViewList else Icons.Outlined.GridView,
+                        contentDescription = "Toggle layout",
+                        tint = palette.textSecondary,
+                        modifier = Modifier.size(16.dp),
+                    )
+                }
+            }
+        }
+
+        // --- upload banner ------------------------------------------------
+        if (upload.active) {
+            UploadBanner(
+                fileName = upload.fileName,
+                fraction = upload.fraction,
+                completed = upload.completed,
+                total = upload.total,
+                modifier = Modifier.padding(horizontal = 18.dp, vertical = 2.dp),
             )
         }
+
+        if (upload.error != null) {
+            Text(
+                text = upload.error.orEmpty(),
+                style = MaterialTheme.typography.labelSmall,
+                color = palette.danger,
+                modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp),
+            )
+        }
+
+        // --- content ------------------------------------------------------
+        Box(Modifier.weight(1f)) {
+            when {
+                items.isEmpty() && filters.query.isNotBlank() -> NoResults(filters.query)
+                items.isEmpty() -> EmptyVault(onPickFiles = onPickFiles)
+                gridMode -> LazyVerticalGrid(
+                    columns = GridCells.Adaptive(minSize = 148.dp),
+                    contentPadding = PaddingValues(
+                        start = 18.dp,
+                        end = 18.dp,
+                        top = 6.dp,
+                        bottom = 150.dp,
+                    ),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    items(items, key = { it.id }) { item ->
+                        ItemTile(
+                            item = item,
+                            onClick = { onOpenItem(item.id) },
+                            onLongClick = { actionTarget = item },
+                        )
+                    }
+                }
+
+                else -> LazyColumn(
+                    contentPadding = PaddingValues(
+                        start = 18.dp,
+                        end = 18.dp,
+                        top = 6.dp,
+                        bottom = 150.dp,
+                    ),
+                    verticalArrangement = Arrangement.spacedBy(9.dp),
+                ) {
+                    items(items, key = { it.id }) { item ->
+                        ItemRow(
+                            item = item,
+                            onClick = { onOpenItem(item.id) },
+                            onLongClick = { actionTarget = item },
+                        )
+                    }
+                }
+            }
+        }
     }
 
-    if (showFolderSheet) {
-        FolderSheet(
-            folders = folders,
-            selectedId = filters.folderId,
-            onSelect = { folderId ->
-                viewModel.setFolder(folderId)
-                showFolderSheet = false
-            },
-            onOpenItemIntoFolder = { folderId ->
-                viewModel.setFolder(folderId)
-                showFolderSheet = false
-                onPickFiles()
-            },
-            onCreate = { name -> viewModel.createFolder(name) },
-            onDelete = { folder -> viewModel.deleteFolder(folder) },
-            onManage = {
-                showFolderSheet = false
-                onManageFolders()
-            },
-            onDismiss = { showFolderSheet = false },
-        )
+    // --- floating add button ---------------------------------------------
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .navigationBarsPadding(),
+    ) {
+        NeumCircleButton(
+            modifier = Modifier
+                .align(Alignment.BottomEnd)
+                .padding(end = 22.dp, bottom = 104.dp),
+            diameter = 58.dp,
+            onClick = onPickFiles,
+        ) {
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                Icon(
+                    imageVector = Icons.Outlined.Add,
+                    contentDescription = "Add files",
+                    tint = palette.accent,
+                    modifier = Modifier.size(26.dp),
+                )
+            }
+        }
     }
 
-    deleteTarget?.let { item ->
+    // --- dialogs ------------------------------------------------------------
+    actionTarget?.let { item ->
         ItemActionsSheet(
             item = item,
             folders = folders,
             onMove = { folderId ->
                 viewModel.moveToFolder(item, folderId)
-                deleteTarget = null
+                actionTarget = null
             },
-            onEditTags = {
-                tagTarget = item
-                deleteTarget = null
+            onEditTags = { actionTarget = null },
+            onRename = { name ->
+                viewModel.renameItem(item, name)
+                actionTarget = null
             },
-            onRename = { newName ->
-                viewModel.renameItem(item, newName)
-                deleteTarget = null
+            onDownload = {
+                downloads.download(item)
+                actionTarget = null
             },
             onDelete = {
                 confirmDelete = item
-                deleteTarget = null
+                actionTarget = null
             },
-            onDismiss = { deleteTarget = null },
+            onDismiss = { actionTarget = null },
         )
     }
 
@@ -329,169 +397,24 @@ fun VaultScreen(
         )
     }
 
-    tagTarget?.let { item ->
-        TagEditDialog(
-            initial = item.tags,
-            onConfirm = { tags ->
-                viewModel.updateTags(item, tags)
-                tagTarget = null
+    if (showFolders) {
+        FolderSheet(
+            folders = folders,
+            selectedId = filters.folderId,
+            onSelect = { id ->
+                viewModel.setFolder(id)
+                showFolders = false
             },
-            onDismiss = { tagTarget = null },
+            onCreate = viewModel::createFolder,
+            onDelete = viewModel::deleteFolder,
+            onDismiss = { showFolders = false },
         )
     }
 }
 
-@Composable
-private fun VaultHeader(
-    itemCount: Int,
-    totalBytes: Long,
-    syncing: Boolean,
-    onSync: () -> Unit,
-    onSettings: () -> Unit,
-    onLock: () -> Unit,
-    onFolders: () -> Unit,
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 20.dp, vertical = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Column(Modifier.weight(1f)) {
-            Text(
-                text = "AEGISVAULT",
-                style = MaterialTheme.typography.labelMedium,
-                color = AegisColors.Cyan.copy(alpha = 0.8f),
-            )
-            Spacer(Modifier.height(2.dp))
-            Text(
-                text = "$itemCount item${if (itemCount == 1) "" else "s"}  ·  ${formatBytes(totalBytes)}",
-                style = MaterialTheme.typography.headlineMedium,
-                color = AegisColors.TextPrimary,
-            )
-        }
-        HeaderIcon(Icons.Outlined.Folder, "Folders", onFolders)
-        HeaderIcon(
-            icon = Icons.Outlined.Sync,
-            label = if (syncing) "Syncing" else "Sync",
-            onClick = onSync,
-            tint = if (syncing) AegisColors.Violet else AegisColors.TextSecondary,
-        )
-        HeaderIcon(Icons.Outlined.Settings, "Settings", onSettings)
-        HeaderIcon(Icons.Outlined.Lock, "Lock", onLock)
-    }
-}
-
-@Composable
-private fun HeaderIcon(
-    icon: ImageVector,
-    label: String,
-    onClick: () -> Unit,
-    tint: Color = AegisColors.TextSecondary,
-    size: androidx.compose.ui.unit.Dp = 36.dp,
-    iconSize: androidx.compose.ui.unit.Dp = 18.dp,
-) {
-    GlassSurface(
-        modifier = Modifier
-            .padding(start = 6.dp)
-            .size(size),
-        shape = RoundedCornerShape(11.dp),
-        accent = tint,
-        onClick = onClick,
-    ) {
-        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            Icon(
-                imageVector = icon,
-                contentDescription = label,
-                tint = tint,
-                modifier = Modifier.size(iconSize),
-            )
-        }
-    }
-}
-
-@Composable
-private fun SearchField(query: String, onQueryChange: (String) -> Unit, onClear: () -> Unit) {
-    GlassSurface(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 20.dp, vertical = 6.dp)
-            .height(50.dp),
-        shape = RoundedCornerShape(16.dp),
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(horizontal = 14.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Icon(
-                imageVector = Icons.Outlined.Search,
-                contentDescription = null,
-                tint = AegisColors.TextSecondary,
-                modifier = Modifier.size(18.dp),
-            )
-            Spacer(Modifier.width(10.dp))
-            Box(Modifier.weight(1f)) {
-                if (query.isEmpty()) {
-                    Text(
-                        text = "Search names, tags, extensions…",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = AegisColors.TextTertiary,
-                    )
-                }
-                BasicTextField(
-                    value = query,
-                    onValueChange = onQueryChange,
-                    singleLine = true,
-                    textStyle = TextStyle(
-                        color = AegisColors.TextPrimary,
-                        fontSize = MaterialTheme.typography.bodyMedium.fontSize,
-                    ),
-                    cursorBrush = SolidColor(AegisColors.Cyan),
-                    modifier = Modifier.fillMaxWidth(),
-                )
-            }
-            if (query.isNotEmpty()) {
-                HeaderIcon(
-                    icon = Icons.Outlined.Close,
-                    label = "Clear",
-                    onClick = onClear,
-                    size = 26.dp,
-                    iconSize = 14.dp,
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun CategoryTabs(selected: VaultCategory?, onSelect: (VaultCategory?) -> Unit) {
-    val entries: List<VaultCategory?> = listOf<VaultCategory?>(null) + VaultCategory.entries
-    LazyRow(
-        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 6.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        items(entries.size) { index ->
-            val entry = entries[index]
-            val active = entry == selected
-            val accent = entry?.let(AegisColors::categoryAccent) ?: AegisColors.Cyan
-            GlassSurface(
-                shape = RoundedCornerShape(50),
-                accent = accent,
-                fill = if (active) accent.copy(alpha = 0.18f) else AegisColors.GlassFill,
-                onClick = { onSelect(entry) },
-            ) {
-                Text(
-                    text = entry?.label ?: "All",
-                    style = MaterialTheme.typography.labelLarge,
-                    color = if (active) accent else AegisColors.TextSecondary,
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-                )
-            }
-        }
-    }
-}
+// ---------------------------------------------------------------------
+// States
+// ---------------------------------------------------------------------
 
 @Composable
 private fun UploadBanner(
@@ -499,52 +422,44 @@ private fun UploadBanner(
     fraction: Float,
     completed: Int,
     total: Int,
-    error: String?,
+    modifier: Modifier = Modifier,
 ) {
-    val animatedFraction by animateFloatAsState(fraction, label = "uploadFraction")
-    GlassSurface(
-        modifier = Modifier.width(280.dp),
-        shape = RoundedCornerShape(20.dp),
-        accent = if (error != null) AegisColors.Danger else AegisColors.Cyan,
+    val palette = NeumTheme.colors
+    NeumInset(
+        modifier = modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(14.dp),
+        elevation = 5.dp,
     ) {
-        Column(Modifier.padding(16.dp)) {
+        Column(Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
-                    text = if (error != null) "Upload failed" else "Encrypting & uploading",
-                    style = MaterialTheme.typography.labelLarge,
-                    color = if (error != null) AegisColors.Danger else AegisColors.TextPrimary,
+                    text = "Encrypting · $fileName",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = palette.accent,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
                 )
-                Spacer(Modifier.weight(1f))
                 Text(
-                    text = "${(animatedFraction.coerceIn(0f, 1f) * 100).toInt()}%",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = AegisColors.Cyan,
+                    text = "${completed + 1}/$total",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = palette.textTertiary,
                 )
             }
-            Spacer(Modifier.height(4.dp))
-            Text(
-                text = if (error != null) error else "$fileName  ·  $completed/$total",
-                style = MaterialTheme.typography.bodySmall,
-                color = AegisColors.TextSecondary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Spacer(Modifier.height(10.dp))
-            Box(
+            Spacer(Modifier.height(6.dp))
+            androidx.compose.foundation.Canvas(
                 Modifier
                     .fillMaxWidth()
-                    .height(6.dp)
-                    .clip(RoundedCornerShape(50))
-                    .background(AegisColors.GlassFillStrong),
+                    .height(4.dp),
             ) {
-                Box(
-                    Modifier
-                        .fillMaxWidth(animatedFraction.coerceIn(0.02f, 1f))
-                        .height(6.dp)
-                        .clip(RoundedCornerShape(50))
-                        .background(
-                            Brush.horizontalGradient(listOf(AegisColors.Cyan, AegisColors.Violet)),
-                        ),
+                drawRoundRect(
+                    color = palette.shadow,
+                    cornerRadius = androidx.compose.ui.geometry.CornerRadius(2.dp.toPx()),
+                )
+                drawRoundRect(
+                    color = palette.accent,
+                    size = androidx.compose.ui.geometry.Size(size.width * fraction.coerceIn(0f, 1f), size.height),
+                    cornerRadius = androidx.compose.ui.geometry.CornerRadius(2.dp.toPx()),
                 )
             }
         }
@@ -552,67 +467,67 @@ private fun UploadBanner(
 }
 
 @Composable
-private fun EmptyState(onPickFiles: () -> Unit) {
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(horizontal = 40.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center,
-    ) {
-        GlassSurface(
-            modifier = Modifier.size(96.dp),
-            shape = RoundedCornerShape(30.dp),
-            accent = AegisColors.Violet,
+private fun EmptyVault(onPickFiles: () -> Unit) {
+    val palette = NeumTheme.colors
+    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            modifier = Modifier.padding(horizontal = 40.dp),
         ) {
-            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                Icon(
-                    imageVector = Icons.Outlined.Folder,
-                    contentDescription = null,
-                    tint = AegisColors.Violet,
-                    modifier = Modifier.size(36.dp),
-                )
+            NeumInset(
+                modifier = Modifier.size(88.dp),
+                shape = RoundedCornerShape(44.dp),
+                elevation = 8.dp,
+            ) {
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = Icons.Outlined.Folder,
+                        contentDescription = null,
+                        tint = palette.textTertiary,
+                        modifier = Modifier.size(30.dp),
+                    )
+                }
             }
+            Spacer(Modifier.height(16.dp))
+            Text(
+                text = "Nothing here yet",
+                style = MaterialTheme.typography.titleLarge,
+                color = palette.textSecondary,
+            )
+            Spacer(Modifier.height(6.dp))
+            Text(
+                text = "Files you add are encrypted on this device before they are uploaded.",
+                style = MaterialTheme.typography.bodySmall,
+                color = palette.textTertiary,
+                textAlign = TextAlign.Center,
+            )
+            Spacer(Modifier.height(16.dp))
+            NeumButton(
+                text = "Add your first file",
+                icon = Icons.Outlined.Add,
+                onClick = onPickFiles,
+            )
         }
-        Spacer(Modifier.height(20.dp))
-        Text(
-            text = "Your vault is empty",
-            style = MaterialTheme.typography.headlineMedium,
-            color = AegisColors.TextPrimary,
-        )
-        Spacer(Modifier.height(6.dp))
-        Text(
-            text = "Pick files or share them to AegisVault. Everything is encrypted on this device before upload.",
-            style = MaterialTheme.typography.bodyMedium,
-            color = AegisColors.TextSecondary,
-            textAlign = TextAlign.Center,
-        )
-        Spacer(Modifier.height(22.dp))
-        NeonButton(text = "Select files", onClick = onPickFiles, icon = Icons.Outlined.Add)
     }
 }
 
 @Composable
-private fun NoMatchesState(query: String) {
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(horizontal = 40.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center,
-    ) {
-        Icon(
-            imageVector = Icons.Outlined.Search,
-            contentDescription = null,
-            tint = AegisColors.TextTertiary,
-            modifier = Modifier.size(34.dp),
-        )
-        Spacer(Modifier.height(12.dp))
-        Text(
-            text = "No match for \"$query\"",
-            style = MaterialTheme.typography.titleLarge,
-            color = AegisColors.TextSecondary,
-            textAlign = TextAlign.Center,
-        )
+private fun NoResults(query: String) {
+    val palette = NeumTheme.colors
+    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Icon(
+                imageVector = Icons.Outlined.Search,
+                contentDescription = null,
+                tint = palette.textTertiary,
+                modifier = Modifier.size(30.dp),
+            )
+            Spacer(Modifier.height(10.dp))
+            Text(
+                text = "No matches for \"$query\"",
+                style = MaterialTheme.typography.bodyMedium,
+                color = palette.textSecondary,
+            )
+        }
     }
 }

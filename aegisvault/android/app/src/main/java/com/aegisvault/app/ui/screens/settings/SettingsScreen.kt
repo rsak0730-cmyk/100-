@@ -1,389 +1,443 @@
 package com.aegisvault.app.ui.screens.settings
 
-import androidx.compose.foundation.background
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.ArrowBack
-import androidx.compose.material.icons.outlined.Bolt
+import androidx.compose.material.icons.outlined.Check
+import androidx.compose.material.icons.outlined.CloudOff
+import androidx.compose.material.icons.outlined.CloudQueue
 import androidx.compose.material.icons.outlined.Lock
-import androidx.compose.material.icons.outlined.Security
-import androidx.compose.material.icons.outlined.Visibility
-import androidx.compose.material.icons.outlined.VisibilityOff
+import androidx.compose.material.icons.outlined.Palette
+import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material.icons.outlined.Shield
+import androidx.compose.material.icons.outlined.Storage
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
-import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.aegisvault.app.BuildConfig
-import com.aegisvault.app.ui.components.GlassSurface
-import com.aegisvault.app.ui.components.NeonButton
-import com.aegisvault.app.ui.components.StatusPill
-import com.aegisvault.app.ui.theme.AegisColors
-import com.aegisvault.app.ui.theme.MonoStyle
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.setValue
+import com.aegisvault.app.ui.components.NeumButton
+import com.aegisvault.app.ui.components.NeumCircleButton
+import com.aegisvault.app.ui.components.NeumDivider
+import com.aegisvault.app.ui.components.NeumGhostButton
+import com.aegisvault.app.ui.components.NeumInset
+import com.aegisvault.app.ui.components.NeumPill
+import com.aegisvault.app.ui.components.NeumSurface
+import com.aegisvault.app.ui.components.ShimmerText
+import com.aegisvault.app.ui.theme.NeumTheme
+import com.aegisvault.app.ui.theme.ThemeMode
 
 /**
- * Connection + security settings.
+ * Settings: connection, appearance, security and key facts.
  *
- * The API secret is never displayed back in clear: the field starts empty and
- * only a masked fingerprint of the stored value is shown.
+ * The theme selector lives here and writes straight through to DataStore, so the
+ * toggle is genuinely live — the whole app re-themes without a restart because
+ * every colour read goes through `NeumTheme.colors`.
  */
 @Composable
 fun SettingsScreen(
     viewModel: SettingsViewModel,
+    themeMode: ThemeMode,
+    onSelectTheme: (ThemeMode) -> Unit,
     keyFingerprint: String,
     onBack: () -> Unit,
     onLockNow: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
+    val palette = NeumTheme.colors
     val state by viewModel.state.collectAsStateWithLifecycle()
 
     var baseUrl by remember(state.baseUrl) { mutableStateOf(state.baseUrl) }
     var secret by remember { mutableStateOf("") }
-    var secretVisible by remember { mutableStateOf(false) }
+    var showPinSection by remember { mutableStateOf(false) }
     var oldPin by remember { mutableStateOf("") }
     var newPin by remember { mutableStateOf("") }
-    var showPinSection by remember { mutableStateOf(false) }
 
-    LaunchedEffect(state.error) { if (state.error != null) Unit }
-    LaunchedEffect(state.message) { if (state.message != null) Unit }
-
-    Box(
-        modifier = Modifier
+    Column(
+        modifier = modifier
             .fillMaxSize()
-            .background(
-                Brush.verticalGradient(listOf(AegisColors.Abyss, Color(0xFF070E1B))),
-            ),
+            .statusBarsPadding()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 18.dp)
+            .navigationBarsPadding(),
     ) {
-        Column(
+        // --- header -------------------------------------------------------
+        Row(
             modifier = Modifier
-                .fillMaxSize()
-                .windowInsetsPadding(WindowInsets.statusBars)
-                .windowInsetsPadding(WindowInsets.navigationBars)
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 20.dp),
+                .fillMaxWidth()
+                .padding(top = 10.dp, bottom = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                GlassSurface(
-                    modifier = Modifier.size(42.dp),
-                    shape = RoundedCornerShape(13.dp),
-                    onClick = onBack,
-                ) {
-                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        Icon(
-                            imageVector = Icons.Outlined.ArrowBack,
-                            contentDescription = "Back",
-                            tint = AegisColors.TextPrimary,
-                            modifier = Modifier.size(20.dp),
+            NeumCircleButton(diameter = 40.dp, onClick = onBack) {
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = Icons.Outlined.ArrowBack,
+                        contentDescription = "Back",
+                        tint = palette.textSecondary,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+            }
+            Spacer(Modifier.width(12.dp))
+            ShimmerText(
+                text = "Settings",
+                style = MaterialTheme.typography.headlineLarge,
+            )
+        }
+
+        // --- appearance ---------------------------------------------------
+        SectionLabel("APPEARANCE")
+        NeumSurface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(16.dp),
+            elevation = 8.dp,
+        ) {
+            Column(Modifier.padding(16.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(
+                        imageVector = Icons.Outlined.Palette,
+                        contentDescription = null,
+                        tint = palette.accent,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Spacer(Modifier.width(10.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            text = "Neomorphic theme",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = palette.textPrimary,
+                        )
+                        Text(
+                            text = "Switches instantly across the whole app",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = palette.textTertiary,
                         )
                     }
                 }
-                Spacer(Modifier.width(12.dp))
-                Text(
-                    text = "Settings",
-                    style = MaterialTheme.typography.headlineLarge,
-                    color = AegisColors.TextPrimary,
-                )
+                Spacer(Modifier.height(14.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    ThemeMode.entries.forEach { mode ->
+                        ThemeSwatch(
+                            mode = mode,
+                            selected = mode == themeMode,
+                            onClick = { onSelectTheme(mode) },
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                }
             }
+        }
 
-            SectionLabel("CONNECTION")
+        Spacer(Modifier.height(16.dp))
 
-            GlassSurface(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(20.dp)) {
-                Column(Modifier.padding(16.dp)) {
-                    FieldLabel("Backend base URL")
-                    InputField(
+        // --- connection ---------------------------------------------------
+        SectionLabel("CONNECTION")
+        NeumSurface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(16.dp),
+            elevation = 8.dp,
+        ) {
+            Column(Modifier.padding(16.dp)) {
+                FieldLabel("Backend base URL")
+                NeumInset(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(12.dp),
+                    elevation = 5.dp,
+                ) {
+                    androidx.compose.foundation.text.BasicTextField(
                         value = baseUrl,
                         onValueChange = { baseUrl = it },
-                        placeholder = "https://your-service.onrender.com",
-                        keyboardType = KeyboardType.Uri,
+                        singleLine = true,
+                        textStyle = MaterialTheme.typography.bodyMedium.copy(color = palette.textPrimary),
+                        cursorBrush = androidx.compose.ui.graphics.SolidColor(palette.accent),
+                        keyboardOptions = KeyboardOptions(
+                            keyboardType = KeyboardType.Uri,
+                            imeAction = ImeAction.Done,
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 12.dp),
+                        decorationBox = { inner ->
+                            Box {
+                                if (baseUrl.isEmpty()) {
+                                    Text(
+                                        text = "https://your-service.onrender.com",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = palette.textTertiary,
+                                    )
+                                }
+                                inner()
+                            }
+                        },
                     )
-                    Spacer(Modifier.height(10.dp))
-                    NeonButton(
-                        text = "Save URL",
-                        onClick = { viewModel.updateBaseUrl(baseUrl) },
-                        modifier = Modifier.fillMaxWidth(),
-                        enabled = baseUrl != state.baseUrl,
-                    )
+                }
 
-                    Spacer(Modifier.height(18.dp))
-                    FieldLabel("Vault API secret")
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Box(Modifier.weight(1f)) {
-                            InputField(
-                                value = secret,
-                                onValueChange = { secret = it },
-                                placeholder = if (state.hasSecret) state.apiSecretMasked else "Bearer token",
-                                keyboardType = KeyboardType.Password,
-                                visualTransformation = if (secretVisible) {
-                                    VisualTransformation.None
-                                } else {
-                                    PasswordVisualTransformation()
-                                },
+                Spacer(Modifier.height(10.dp))
+                FieldLabel("Vault API secret")
+                NeumInset(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(12.dp),
+                    elevation = 5.dp,
+                ) {
+                    androidx.compose.foundation.text.BasicTextField(
+                        value = secret,
+                        onValueChange = { secret = it },
+                        singleLine = true,
+                        visualTransformation = PasswordVisualTransformation(),
+                        textStyle = MaterialTheme.typography.bodyMedium.copy(color = palette.textPrimary),
+                        cursorBrush = androidx.compose.ui.graphics.SolidColor(palette.accent),
+                        keyboardOptions = KeyboardOptions(
+                            keyboardType = KeyboardType.Password,
+                            imeAction = ImeAction.Done,
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 12.dp),
+                        decorationBox = { inner ->
+                            Box {
+                                if (secret.isEmpty()) {
+                                    Text(
+                                        text = if (state.hasSecret) state.apiSecretMasked else "Bearer token",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = palette.textTertiary,
+                                    )
+                                }
+                                inner()
+                            }
+                        },
+                    )
+                }
+
+                Spacer(Modifier.height(12.dp))
+
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    NeumButton(
+                        text = "Save",
+                        onClick = {
+                            viewModel.updateBaseUrl(baseUrl)
+                            if (secret.isNotBlank()) {
+                                viewModel.updateSecret(secret)
+                                secret = ""
+                            }
+                        },
+                        modifier = Modifier.weight(1f),
+                    )
+                    NeumButton(
+                        text = "Wake",
+                        icon = Icons.Outlined.Refresh,
+                        loading = state.serverStatus == SettingsViewModel.ServerStatus.WAKING,
+                        onClick = viewModel::wakeServer,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+
+                Spacer(Modifier.height(10.dp))
+
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (state.serverStatus == SettingsViewModel.ServerStatus.ONLINE) {
+                        NeumPill(text = "Online", color = palette.success)
+                        Spacer(Modifier.width(8.dp))
+                        state.serverLatencyMs?.let { latency ->
+                            Text(
+                                text = "${latency} ms",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = palette.textTertiary,
                             )
                         }
-                        Spacer(Modifier.width(8.dp))
-                        GlassSurface(
-                            modifier = Modifier.size(44.dp),
-                            shape = RoundedCornerShape(12.dp),
-                            onClick = { secretVisible = !secretVisible },
-                        ) {
-                            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                                Icon(
-                                    imageVector = if (secretVisible) {
-                                        Icons.Outlined.VisibilityOff
-                                    } else {
-                                        Icons.Outlined.Visibility
-                                    },
-                                    contentDescription = "Toggle visibility",
-                                    tint = AegisColors.TextSecondary,
-                                    modifier = Modifier.size(18.dp),
-                                )
-                            }
+                    } else {
+                        NeumPill(
+                            text = when (state.serverStatus) {
+                                SettingsViewModel.ServerStatus.OFFLINE -> "Unreachable"
+                                SettingsViewModel.ServerStatus.WAKING -> "Waking"
+                                else -> "Not checked"
+                            },
+                            color = if (state.serverStatus == SettingsViewModel.ServerStatus.OFFLINE) {
+                                palette.danger
+                            } else {
+                                palette.textTertiary
+                            },
+                        )
+                    }
+                }
+            }
+        }
+
+        Spacer(Modifier.height(16.dp))
+
+        // --- security -----------------------------------------------------
+        SectionLabel("SECURITY")
+        NeumSurface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(16.dp),
+            elevation = 8.dp,
+        ) {
+            Column(Modifier.padding(16.dp)) {
+                ToggleRow(
+                    icon = Icons.Outlined.Lock,
+                    title = "Auto-lock on background",
+                    subtitle = "Wipes keys 30 s after leaving the app",
+                    checked = state.autoLock,
+                    onCheckedChange = viewModel::setAutoLock,
+                )
+                NeumDivider(Modifier.padding(vertical = 12.dp))
+                ToggleRow(
+                    icon = Icons.Outlined.Shield,
+                    title = "Biometric unlock",
+                    subtitle = "Wraps the vault key for fingerprint",
+                    checked = state.biometric,
+                    onCheckedChange = viewModel::setBiometric,
+                )
+                NeumDivider(Modifier.padding(vertical = 12.dp))
+                ToggleRow(
+                    icon = Icons.Outlined.Storage,
+                    title = "Delete originals after upload",
+                    subtitle = "Asks before removing the local copy",
+                    checked = state.deleteOriginals,
+                    onCheckedChange = viewModel::setDeleteOriginals,
+                )
+
+                Spacer(Modifier.height(14.dp))
+                NeumGhostButton(
+                    text = if (showPinSection) "Hide PIN change" else "Change master PIN",
+                    icon = if (showPinSection) Icons.Outlined.CloudOff else Icons.Outlined.CloudQueue,
+                    onClick = { showPinSection = !showPinSection },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+
+                if (showPinSection) {
+                    Spacer(Modifier.height(10.dp))
+                    NeumInset(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(12.dp),
+                        elevation = 5.dp,
+                    ) {
+                        Column(Modifier.padding(horizontal = 12.dp, vertical = 4.dp)) {
+                            PinField(
+                                value = oldPin,
+                                onValueChange = { oldPin = it },
+                                placeholder = "Current PIN",
+                            )
+                            NeumDivider()
+                            PinField(
+                                value = newPin,
+                                onValueChange = { newPin = it },
+                                placeholder = "New PIN (6+ digits)",
+                            )
                         }
                     }
                     Spacer(Modifier.height(10.dp))
-                    NeonButton(
-                        text = "Save secret",
+                    NeumButton(
+                        text = "Update PIN",
+                        enabled = oldPin.length >= 4 && newPin.length >= 6,
+                        loading = state.busy,
                         onClick = {
-                            viewModel.updateSecret(secret)
-                            secret = ""
+                            viewModel.changePin(oldPin, newPin)
+                            oldPin = ""
+                            newPin = ""
                         },
                         modifier = Modifier.fillMaxWidth(),
-                        enabled = secret.length >= 16,
-                    )
-
-                    Spacer(Modifier.height(16.dp))
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(
-                            text = "Server",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = AegisColors.TextSecondary,
-                            modifier = Modifier.weight(1f),
-                        )
-                        when (state.serverStatus) {
-                            SettingsViewModel.ServerStatus.IDLE ->
-                                StatusPill("Not checked", AegisColors.TextTertiary)
-                            SettingsViewModel.ServerStatus.WAKING ->
-                                StatusPill("Waking", AegisColors.Warning)
-                            SettingsViewModel.ServerStatus.ONLINE ->
-                                StatusPill(
-                                    "Online ${state.serverLatencyMs ?: 0} ms",
-                                    AegisColors.Success,
-                                )
-                            SettingsViewModel.ServerStatus.OFFLINE ->
-                                StatusPill("Unreachable", AegisColors.Danger)
-                        }
-                    }
-                    Spacer(Modifier.height(10.dp))
-                    NeonButton(
-                        text = "Wake server",
-                        onClick = viewModel::wakeServer,
-                        icon = Icons.Outlined.Bolt,
-                        modifier = Modifier.fillMaxWidth(),
-                        loading = state.serverStatus == SettingsViewModel.ServerStatus.WAKING,
                     )
                 }
             }
-
-            Spacer(Modifier.height(18.dp))
-            SectionLabel("SECURITY")
-
-            GlassSurface(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(20.dp)) {
-                Column(Modifier.padding(16.dp)) {
-                    ToggleRow(
-                        title = "Auto-lock when backgrounded",
-                        subtitle = "Locks after 30 s in the background",
-                        checked = state.autoLock,
-                        onCheckedChange = viewModel::setAutoLock,
-                    )
-                    Spacer(Modifier.height(12.dp))
-                    ToggleRow(
-                        title = "Biometric unlock",
-                        subtitle = "Requires one PIN unlock per session",
-                        checked = state.biometric,
-                        onCheckedChange = viewModel::setBiometric,
-                    )
-                    Spacer(Modifier.height(12.dp))
-                    ToggleRow(
-                        title = "Delete originals after upload",
-                        subtitle = "Asks Android for permission, then removes local copies",
-                        checked = state.deleteOriginals,
-                        onCheckedChange = viewModel::setDeleteOriginals,
-                    )
-
-                    Spacer(Modifier.height(16.dp))
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(
-                            imageVector = Icons.Outlined.Security,
-                            contentDescription = null,
-                            tint = AegisColors.Violet,
-                            modifier = Modifier.size(16.dp),
-                        )
-                        Spacer(Modifier.width(6.dp))
-                        Text(
-                            text = "Master key",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = AegisColors.TextSecondary,
-                            modifier = Modifier.weight(1f),
-                        )
-                        Text(
-                            text = keyFingerprint,
-                            style = MonoStyle,
-                            color = AegisColors.Cyan,
-                        )
-                    }
-
-                    Spacer(Modifier.height(14.dp))
-                    GlassSurface(
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(14.dp),
-                        onClick = { showPinSection = !showPinSection },
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 13.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Icon(
-                                imageVector = Icons.Outlined.Lock,
-                                contentDescription = null,
-                                tint = AegisColors.Cyan,
-                                modifier = Modifier.size(18.dp),
-                            )
-                            Spacer(Modifier.width(10.dp))
-                            Text(
-                                text = "Change master PIN",
-                                style = MaterialTheme.typography.titleMedium,
-                                color = AegisColors.TextPrimary,
-                            )
-                        }
-                    }
-
-                    if (showPinSection) {
-                        Spacer(Modifier.height(10.dp))
-                        InputField(
-                            value = oldPin,
-                            onValueChange = { oldPin = it.filter(Char::isDigit).take(12) },
-                            placeholder = "Current PIN",
-                            keyboardType = KeyboardType.NumberPassword,
-                            visualTransformation = PasswordVisualTransformation(),
-                        )
-                        Spacer(Modifier.height(8.dp))
-                        InputField(
-                            value = newPin,
-                            onValueChange = { newPin = it.filter(Char::isDigit).take(12) },
-                            placeholder = "New PIN (min. 6 digits)",
-                            keyboardType = KeyboardType.NumberPassword,
-                            visualTransformation = PasswordVisualTransformation(),
-                        )
-                        Spacer(Modifier.height(10.dp))
-                        NeonButton(
-                            text = "Update PIN",
-                            onClick = {
-                                viewModel.changePin(oldPin, newPin)
-                                oldPin = ""
-                                newPin = ""
-                            },
-                            modifier = Modifier.fillMaxWidth(),
-                            enabled = oldPin.length >= 6 && newPin.length >= 6,
-                            loading = state.busy,
-                        )
-                    }
-
-                    Spacer(Modifier.height(14.dp))
-                    NeonButton(
-                        text = "Lock now",
-                        onClick = onLockNow,
-                        colors = listOf(AegisColors.Violet, AegisColors.Magenta),
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                }
-            }
-
-            AnimatedMessage(state.error, isError = true)
-            AnimatedMessage(state.message, isError = false)
-
-            Spacer(Modifier.height(18.dp))
-            SectionLabel("ABOUT")
-            GlassSurface(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(20.dp)) {
-                Column(Modifier.padding(16.dp)) {
-                    InfoRow("App", "AegisVault")
-                    InfoRow("Version", "${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})")
-                    InfoRow("Payload cipher", "AES-256-CTR (seekable)")
-                    InfoRow("Metadata cipher", "AES-256-GCM")
-                    InfoRow("Key derivation", "PBKDF2-HMAC-SHA256 · 210k")
-                    InfoRow("Transport", "Bearer over HTTPS")
-                }
-            }
-
-            Spacer(Modifier.height(30.dp))
         }
+
+        Spacer(Modifier.height(16.dp))
+
+        // --- messages -----------------------------------------------------
+        state.error?.let {
+            Text(
+                text = it,
+                style = MaterialTheme.typography.bodySmall,
+                color = palette.danger,
+                modifier = Modifier.padding(vertical = 6.dp),
+            )
+        }
+        state.message?.let {
+            Text(
+                text = it,
+                style = MaterialTheme.typography.bodySmall,
+                color = palette.success,
+                modifier = Modifier.padding(vertical = 6.dp),
+            )
+        }
+
+        // --- key facts ----------------------------------------------------
+        SectionLabel("VAULT")
+        NeumSurface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(16.dp),
+            elevation = 8.dp,
+        ) {
+            Column(Modifier.padding(16.dp)) {
+                FactRow("Master key", keyFingerprint)
+                NeumDivider(Modifier.padding(vertical = 10.dp))
+                FactRow("Payload cipher", "AES-256-CTR")
+                NeumDivider(Modifier.padding(vertical = 10.dp))
+                FactRow("Key derivation", "PBKDF2-HMAC-SHA256 · 210k")
+                NeumDivider(Modifier.padding(vertical = 10.dp))
+                FactRow("Metadata", "AES-256-GCM")
+                NeumDivider(Modifier.padding(vertical = 10.dp))
+                FactRow("Version", "${com.aegisvault.app.BuildConfig.VERSION_NAME} (${com.aegisvault.app.BuildConfig.VERSION_CODE})")
+            }
+        }
+
+        Spacer(Modifier.height(16.dp))
+
+        NeumButton(
+            text = "Lock vault now",
+            icon = Icons.Outlined.Lock,
+            accent = palette.danger,
+            onClick = onLockNow,
+            modifier = Modifier.fillMaxWidth(),
+        )
+
+        Spacer(Modifier.height(40.dp))
     }
 }
 
-@Composable
-private fun AnimatedMessage(message: String?, isError: Boolean) {
-    if (message == null) return
-    Spacer(Modifier.height(10.dp))
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.Center,
-        modifier = Modifier.fillMaxWidth(),
-    ) {
-        Text(
-            text = message,
-            style = MaterialTheme.typography.bodySmall,
-            color = if (isError) AegisColors.Danger else AegisColors.Success,
-        )
-    }
-}
+// ---------------------------------------------------------------------
+// Pieces
+// ---------------------------------------------------------------------
 
 @Composable
 private fun SectionLabel(text: String) {
     Text(
         text = text,
         style = MaterialTheme.typography.labelMedium,
-        color = AegisColors.TextTertiary,
-        modifier = Modifier.padding(start = 4.dp, bottom = 8.dp),
+        color = NeumTheme.colors.textTertiary,
+        modifier = Modifier.padding(start = 4.dp, top = 6.dp, bottom = 8.dp),
     )
 }
 
@@ -391,105 +445,207 @@ private fun SectionLabel(text: String) {
 private fun FieldLabel(text: String) {
     Text(
         text = text,
-        style = MaterialTheme.typography.labelLarge,
-        color = AegisColors.TextSecondary,
-        modifier = Modifier.padding(bottom = 6.dp),
+        style = MaterialTheme.typography.labelSmall,
+        color = NeumTheme.colors.textTertiary,
+        modifier = Modifier.padding(start = 2.dp, bottom = 6.dp),
     )
 }
 
+/**
+ * A miniature of each theme rendered in that theme's own colours, so the choice
+ * is visible before it is applied.
+ */
 @Composable
-private fun InputField(
-    value: String,
-    onValueChange: (String) -> Unit,
-    placeholder: String,
-    keyboardType: KeyboardType = KeyboardType.Text,
-    visualTransformation: VisualTransformation = VisualTransformation.None,
+private fun ThemeSwatch(
+    mode: ThemeMode,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
-    GlassSurface(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(48.dp),
-        shape = RoundedCornerShape(12.dp),
+    val palette = mode.palette
+    NeumSurface(
+        modifier = modifier.height(84.dp),
+        shape = RoundedCornerShape(14.dp),
+        elevation = if (selected) 3.dp else 7.dp,
+        backgroundColor = palette.base,
+        state = if (selected) com.aegisvault.app.ui.theme.NeumState.Inset else null,
+        onClick = onClick,
     ) {
-        Box(
+        Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(horizontal = 12.dp),
-            contentAlignment = Alignment.CenterStart,
+                .padding(10.dp),
+            verticalArrangement = Arrangement.SpaceBetween,
         ) {
-            if (value.isEmpty()) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Canvas(Modifier.size(14.dp)) {
+                    drawCircle(color = palette.accent)
+                }
+                Spacer(Modifier.weight(1f))
+                if (selected) {
+                    Icon(
+                        imageVector = Icons.Outlined.Check,
+                        contentDescription = null,
+                        tint = palette.accent,
+                        modifier = Modifier.size(14.dp),
+                    )
+                }
+            }
+            Column {
                 Text(
-                    text = placeholder,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = AegisColors.TextTertiary,
+                    text = mode.label,
+                    style = MaterialTheme.typography.labelLarge,
+                    color = palette.textPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = if (palette.isLight) "Light" else "Dark",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = palette.textTertiary,
                 )
             }
-            BasicTextField(
-                value = value,
-                onValueChange = onValueChange,
-                singleLine = true,
-                keyboardOptions = KeyboardOptions(keyboardType = keyboardType),
-                visualTransformation = visualTransformation,
-                textStyle = TextStyle(color = AegisColors.TextPrimary, fontSize = 14.sp),
-                cursorBrush = SolidColor(AegisColors.Cyan),
-                modifier = Modifier.fillMaxWidth(),
-            )
         }
     }
 }
 
 @Composable
 private fun ToggleRow(
+    icon: ImageVector,
     title: String,
     subtitle: String,
     checked: Boolean,
     onCheckedChange: (Boolean) -> Unit,
 ) {
-    Row(verticalAlignment = Alignment.CenterVertically) {
+    val palette = NeumTheme.colors
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = if (checked) palette.accent else palette.textTertiary,
+            modifier = Modifier.size(18.dp),
+        )
+        Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
             Text(
                 text = title,
-                style = MaterialTheme.typography.titleMedium,
-                color = AegisColors.TextPrimary,
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.Medium,
+                color = palette.textPrimary,
             )
             Text(
                 text = subtitle,
-                style = MaterialTheme.typography.bodySmall,
-                color = AegisColors.TextTertiary,
+                style = MaterialTheme.typography.labelSmall,
+                color = palette.textTertiary,
             )
         }
-        Switch(
-            checked = checked,
-            onCheckedChange = onCheckedChange,
-            colors = SwitchDefaults.colors(
-                checkedThumbColor = AegisColors.Abyss,
-                checkedTrackColor = AegisColors.Cyan,
-                uncheckedThumbColor = AegisColors.TextTertiary,
-                uncheckedTrackColor = AegisColors.AbyssCard,
-                uncheckedBorderColor = AegisColors.GlassFillStrong,
-            ),
-        )
+        NeumSwitch(checked = checked, onCheckedChange = onCheckedChange)
+    }
+}
+
+/**
+ * A neomorphic switch: the knob is a raised disc inside a recessed track, so the
+ * "on" state reads as the knob having slid into the lit end.
+ */
+@Composable
+private fun NeumSwitch(checked: Boolean, onCheckedChange: (Boolean) -> Unit) {
+    val palette = NeumTheme.colors
+    NeumInset(
+        modifier = Modifier
+            .width(52.dp)
+            .height(30.dp),
+        shape = RoundedCornerShape(15.dp),
+        elevation = 4.dp,
+    ) {
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.CenterStart) {
+            Row(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(3.dp)
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                    ) { onCheckedChange(!checked) },
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = if (checked) Arrangement.End else Arrangement.Start,
+            ) {
+                NeumSurface(
+                    modifier = Modifier.size(24.dp),
+                    shape = RoundedCornerShape(12.dp),
+                    elevation = 5.dp,
+                    backgroundColor = if (checked) palette.accentSoft else palette.surface,
+                ) {
+                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        Canvas(Modifier.size(8.dp)) {
+                            drawCircle(color = if (checked) palette.accent else palette.textTertiary)
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 
 @Composable
-private fun InfoRow(label: String, value: String) {
-    Row(
+private fun PinField(
+    value: String,
+    onValueChange: (String) -> Unit,
+    placeholder: String,
+) {
+    val palette = NeumTheme.colors
+    androidx.compose.foundation.text.BasicTextField(
+        value = value,
+        onValueChange = { input ->
+            if (input.length <= 12 && input.all(Char::isDigit)) onValueChange(input)
+        },
+        singleLine = true,
+        visualTransformation = PasswordVisualTransformation(),
+        textStyle = MaterialTheme.typography.bodyMedium.copy(color = palette.textPrimary),
+        cursorBrush = androidx.compose.ui.graphics.SolidColor(palette.accent),
+        keyboardOptions = KeyboardOptions(
+            keyboardType = KeyboardType.NumberPassword,
+            imeAction = ImeAction.Done,
+        ),
         modifier = Modifier
             .fillMaxWidth()
-            .padding(vertical = 5.dp),
+            .padding(vertical = 12.dp),
+        decorationBox = { inner ->
+            Box {
+                if (value.isEmpty()) {
+                    Text(
+                        text = placeholder,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = palette.textTertiary,
+                    )
+                }
+                inner()
+            }
+        },
+    )
+}
+
+@Composable
+private fun FactRow(label: String, value: String) {
+    val palette = NeumTheme.colors
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(
             text = label,
-            style = MaterialTheme.typography.bodyMedium,
-            color = AegisColors.TextSecondary,
-            modifier = Modifier.weight(1f),
+            style = MaterialTheme.typography.labelSmall,
+            color = palette.textTertiary,
         )
         Text(
             text = value,
-            style = MonoStyle.copy(fontSize = 11.sp),
-            color = AegisColors.TextPrimary,
+            style = MaterialTheme.typography.labelSmall,
+            color = palette.textSecondary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
         )
     }
 }

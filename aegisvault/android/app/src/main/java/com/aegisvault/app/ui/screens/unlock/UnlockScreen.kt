@@ -1,364 +1,380 @@
 package com.aegisvault.app.ui.screens.unlock
 
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInVertically
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Backspace
-import androidx.compose.material.icons.outlined.Fingerprint
 import androidx.compose.material.icons.outlined.Lock
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.aegisvault.app.ui.components.AmbientGlow
+import androidx.compose.ui.unit.sp
 import com.aegisvault.app.ui.components.BiometricRing
-import com.aegisvault.app.ui.components.GlassSurface
-import com.aegisvault.app.ui.components.NeonButton
-import com.aegisvault.app.ui.theme.AegisColors
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.setValue
+import com.aegisvault.app.ui.components.NeumButton
+import com.aegisvault.app.ui.components.NeumInset
+import com.aegisvault.app.ui.components.NeumSurface
+import com.aegisvault.app.ui.components.ShimmerText
+import com.aegisvault.app.ui.components.VaultDial
+import com.aegisvault.app.ui.theme.NeumTheme
+import kotlinx.coroutines.launch
 
 /**
- * Frosted full-screen unlock / first-run setup.
+ * First-run setup and unlock.
  *
- * The PIN is entered on a custom keypad instead of a text field: no keyboard
- * IME buffer, no autofill, and no text-selection surface that an overlay could
- * read.
+ * One screen handles both states because the only difference is copy and which
+ * action the primary button calls — and keeping it as one composable means the
+ * dial, the PIN field and the biometric ring animate identically during the
+ * transition from "create" to "unlock".
+ *
+ * The PIN field is a real `BasicTextField`-based inset well rather than a
+ * row of dots: it gets the platform's PIN keyboard, supports paste, and remains
+ * accessible to screen readers.
  */
 @Composable
 fun UnlockScreen(
-    viewModel: UnlockViewModel,
-    onUnlocked: () -> Unit,
-    onBiometricRequested: () -> Unit,
-) {
-    val state by viewModel.state.collectAsStateWithLifecycle()
-    var pin by remember { mutableStateOf("") }
-    var confirmPin by remember { mutableStateOf("") }
-    var confirming by remember { mutableStateOf(false) }
-    val shake = remember { Animatable(0f) }
-
-    LaunchedEffect(state.unlocked) {
-        if (state.unlocked) onUnlocked()
-    }
-
-    LaunchedEffect(state.error) {
-        if (state.error != null) {
-            shake.animateTo(1f, tween(60))
-            shake.animateTo(-1f, tween(60))
-            shake.animateTo(0f, tween(60))
-            pin = ""
-            confirmPin = ""
-            confirming = false
-            viewModel.clearError()
-        }
-    }
-
-    LaunchedEffect(state.biometricAvailable, state.biometricEnrolled, state.needsSetup) {
-        if (!state.needsSetup && state.biometricAvailable && state.biometricEnrolled && !state.isBusy) {
-            onBiometricRequested()
-        }
-    }
-
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(
-                Brush.verticalGradient(
-                    listOf(AegisColors.Abyss, Color(0xFF07101F), AegisColors.Abyss),
-                ),
-            ),
-    ) {
-        AmbientGlow(
-            modifier = Modifier
-                .align(Alignment.TopCenter)
-                .fillMaxWidth()
-                .height(420.dp),
-            color = AegisColors.Cyan,
-        )
-
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .windowInsetsPadding(WindowInsets.navigationBars)
-                .padding(horizontal = 28.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-            Spacer(Modifier.height(64.dp))
-
-            Text(
-                text = "AEGISVAULT",
-                style = MaterialTheme.typography.labelMedium,
-                color = AegisColors.Cyan.copy(alpha = 0.85f),
-            )
-            Spacer(Modifier.height(10.dp))
-            Text(
-                text = if (state.needsSetup) "Create your key" else "Welcome back",
-                style = MaterialTheme.typography.headlineLarge,
-                color = AegisColors.TextPrimary,
-            )
-            Spacer(Modifier.height(6.dp))
-            Text(
-                text = if (state.needsSetup) {
-                    "Your PIN wraps a random 256-bit vault key. It never leaves this device."
-                } else {
-                    "Unlock to decrypt your library."
-                },
-                style = MaterialTheme.typography.bodyMedium,
-                color = AegisColors.TextSecondary,
-                textAlign = TextAlign.Center,
-            )
-
-            Spacer(Modifier.height(26.dp))
-
-            if (!state.needsSetup) {
-                BiometricRing(active = !state.isBusy)
-            } else {
-                GlassSurface(
-                    modifier = Modifier.size(124.dp),
-                    shape = RoundedCornerShape(36.dp),
-                    accent = AegisColors.Violet,
-                ) {
-                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        Icon(
-                            imageVector = Icons.Outlined.Lock,
-                            contentDescription = null,
-                            tint = AegisColors.Violet,
-                            modifier = Modifier.size(44.dp),
-                        )
-                    }
-                }
-            }
-
-            Spacer(Modifier.height(26.dp))
-
-            PinDots(
-                count = if (confirming) confirmPin.length else pin.length,
-                max = MAX_PIN_LENGTH,
-                accent = if (confirming) AegisColors.Violet else AegisColors.Cyan,
-                modifier = Modifier.graphicsLayer { translationX = shake.value * 10f },
-            )
-
-            Spacer(Modifier.height(8.dp))
-
-            AnimatedVisibility(
-                visible = state.needsSetup && confirming,
-                enter = fadeIn() + slideInVertically(),
-                exit = fadeOut(),
-            ) {
-                Text(
-                    text = "Confirm your PIN",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = AegisColors.Violet,
-                )
-            }
-
-            AnimatedVisibility(visible = state.error != null) {
-                Text(
-                    text = state.error.orEmpty(),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = AegisColors.Danger,
-                )
-            }
-
-            Spacer(Modifier.weight(1f))
-
-            NumberPad(
-                enabled = !state.isBusy,
-                onDigit = { digit ->
-                    if (confirming) {
-                        if (confirmPin.length < MAX_PIN_LENGTH) confirmPin += digit
-                    } else if (pin.length < MAX_PIN_LENGTH) {
-                        pin += digit
-                    }
-                },
-                onBackspace = {
-                    if (confirming) {
-                        if (confirmPin.isNotEmpty()) confirmPin = confirmPin.dropLast(1)
-                        else if (pin.isNotEmpty()) pin = pin.dropLast(1)
-                    } else if (pin.isNotEmpty()) {
-                        pin = pin.dropLast(1)
-                    }
-                },
-            )
-
-            Spacer(Modifier.height(14.dp))
-
-            NeonButton(
-                text = when {
-                    state.isBusy -> "Working…"
-                    state.needsSetup && !confirming -> "Continue"
-                    state.needsSetup && confirming -> "Create vault"
-                    else -> "Unlock"
-                },
-                modifier = Modifier.fillMaxWidth(),
-                enabled = when {
-                    state.isBusy -> false
-                    state.needsSetup && !confirming -> pin.length >= 6
-                    state.needsSetup && confirming -> confirmPin.length >= 6
-                    else -> pin.length >= 6
-                },
-                loading = state.isBusy,
-                onClick = {
-                    if (!state.needsSetup) {
-                        viewModel.unlockWithPin(pin)
-                        return@NeonButton
-                    }
-                    if (!confirming) {
-                        confirming = true
-                    } else if (pin == confirmPin) {
-                        viewModel.createVault(pin)
-                    } else {
-                        viewModel.showError("PINs do not match")
-                    }
-                },
-            )
-
-            if (!state.needsSetup && state.biometricAvailable) {
-                Spacer(Modifier.height(10.dp))
-                GlassSurface(
-                    shape = RoundedCornerShape(50),
-                    accent = AegisColors.Violet,
-                    onClick = { if (!state.isBusy) onBiometricRequested() },
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 9.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Icon(
-                            imageVector = Icons.Outlined.Fingerprint,
-                            contentDescription = null,
-                            tint = AegisColors.Violet,
-                            modifier = Modifier.size(16.dp),
-                        )
-                        Spacer(Modifier.width(8.dp))
-                        Text(
-                            text = "Use biometrics",
-                            style = MaterialTheme.typography.labelLarge,
-                            color = AegisColors.TextPrimary,
-                        )
-                    }
-                }
-            }
-
-            Spacer(Modifier.height(24.dp))
-        }
-    }
-}
-
-@Composable
-private fun PinDots(
-    count: Int,
-    max: Int,
-    accent: Color,
+    state: UnlockViewModel.UiState,
+    onSubmitPin: (String) -> Unit,
+    onConfirmSetup: (String, String) -> Unit,
+    onBiometric: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    Row(
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-        modifier = modifier,
-    ) {
-        repeat(max) { index ->
-            val filled = index < count
-            Box(
-                modifier = Modifier
-                    .size(if (filled) 13.dp else 11.dp)
-                    .clip(RoundedCornerShape(50))
-                    .background(if (filled) accent else AegisColors.GlassFillStrong),
+    val palette = NeumTheme.colors
+    val scope = rememberCoroutineScope()
+
+    var pin by remember { mutableStateOf("") }
+    var confirmPin by remember { mutableStateOf("") }
+
+    // Horizontal offset driven to a decaying keyframe sequence on error. A single
+    // Float is enough: the whole wobble is one animation, so there is no state to
+    // keep in sync and nothing to reset.
+    val shakeOffset = remember { Animatable(0f) }
+
+    val settingUp = state.needsSetup
+    val busy = state.isBusy
+
+    // Shake on error: a short, decaying horizontal wobble reads as "rejected"
+    // without a dialog the user has to dismiss.
+    LaunchedEffect(state.error) {
+        if (state.error != null) {
+            shakeOffset.animateTo(
+                targetValue = 0f,
+                animationSpec = androidx.compose.animation.core.keyframes {
+                    durationMillis = 380
+                    0f at 0
+                    -22f at 55
+                    18f at 120
+                    -12f at 190
+                    8f at 260
+                    -4f at 320
+                    0f at 380
+                },
             )
         }
     }
-}
 
-@Composable
-private fun NumberPad(
-    enabled: Boolean,
-    onDigit: (String) -> Unit,
-    onBackspace: () -> Unit,
-) {
-    val rows = listOf(
-        listOf("1", "2", "3"),
-        listOf("4", "5", "6"),
-        listOf("7", "8", "9"),
-        listOf("", "0", "\u232B"),
-    )
-    Column(
-        verticalArrangement = Arrangement.spacedBy(10.dp),
-        modifier = Modifier.fillMaxWidth(),
-    ) {
-        for (row in rows) {
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                for (key in row) {
-                    if (key.isEmpty()) {
-                        Spacer(Modifier.weight(1f))
-                        continue
+    fun submit() {
+        if (settingUp) {
+            when {
+                pin.length < 6 -> return
+                pin != confirmPin -> {
+                    scope.launch {
+                        shakeOffset.animateTo(
+                            targetValue = 0f,
+                            animationSpec = androidx.compose.animation.core.keyframes {
+                                durationMillis = 380
+                                0f at 0
+                                -22f at 55
+                                18f at 120
+                                -12f at 190
+                                8f at 260
+                                0f at 380
+                            },
+                        )
                     }
-                    val isBackspace = key == "\u232B"
-                    GlassSurface(
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(58.dp),
-                        shape = RoundedCornerShape(18.dp),
-                        accent = if (isBackspace) AegisColors.Violet else AegisColors.Cyan,
-                        onClick = {
-                            if (!enabled) return@GlassSurface
-                            if (isBackspace) onBackspace() else onDigit(key)
-                        },
-                    ) {
-                        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                            if (isBackspace) {
-                                Icon(
-                                    imageVector = Icons.Outlined.Backspace,
-                                    contentDescription = "Delete",
-                                    tint = AegisColors.TextSecondary,
-                                    modifier = Modifier.size(22.dp),
+                    return
+                }
+
+                else -> {
+                    onConfirmSetup(pin, confirmPin)
+                    pin = ""
+                    confirmPin = ""
+                }
+            }
+        } else {
+            if (pin.length < 4) return
+            onSubmitPin(pin)
+            // Keep the PIN if wrong so the user can correct one digit; the
+            // ViewModel reports the error and the shake fires from the effect.
+            if (state.error == null) pin = ""
+        }
+    }
+
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .statusBarsPadding()
+            .imePadding()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 26.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Spacer(Modifier.height(34.dp))
+
+        Text(
+            text = "AEGIS VAULT",
+            style = MaterialTheme.typography.labelMedium,
+            color = palette.textTertiary,
+        )
+
+        Spacer(Modifier.height(10.dp))
+
+        ShimmerText(
+            text = if (settingUp) "Create your vault" else "Welcome back",
+            style = MaterialTheme.typography.headlineLarge,
+            modifier = Modifier.fillMaxWidth(),
+        )
+
+        Text(
+            text = if (settingUp) {
+                "Choose a PIN. It wraps a 256-bit key that never leaves this phone."
+            } else {
+                "Enter your PIN to decrypt the vault."
+            },
+            style = MaterialTheme.typography.bodyMedium,
+            color = palette.textSecondary,
+            textAlign = TextAlign.Center,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = 8.dp, start = 8.dp, end = 8.dp),
+        )
+
+        Spacer(Modifier.height(26.dp))
+
+        // The sculpted dial: fills as the PIN approaches its minimum length.
+        VaultDial(
+            progress = (pin.length / 6f).coerceIn(0f, 1f),
+            busy = busy,
+            diameter = 158.dp,
+            modifier = Modifier,
+        )
+
+        Spacer(Modifier.height(24.dp))
+
+        // --- PIN well ----------------------------------------------------
+        NeumInset(
+            modifier = Modifier
+                .fillMaxWidth()
+                .graphicsLayer { translationX = shakeOffset.value },
+            shape = RoundedCornerShape(18.dp),
+            elevation = 8.dp,
+        ) {
+            androidx.compose.foundation.text.BasicTextField(
+                value = pin,
+                onValueChange = { input ->
+                    if (input.length <= MAX_PIN && input.all(Char::isDigit)) pin = input
+                },
+                singleLine = true,
+                enabled = !busy,
+                textStyle = MaterialTheme.typography.headlineMedium.copy(
+                    color = palette.textPrimary,
+                    textAlign = TextAlign.Center,
+                    letterSpacing = 10.sp,
+                    fontWeight = FontWeight.SemiBold,
+                ),
+                cursorBrush = androidx.compose.ui.graphics.SolidColor(palette.accent),
+                visualTransformation = PasswordVisualTransformation(maskCharacter = '●'),
+                keyboardOptions = KeyboardOptions(
+                    keyboardType = KeyboardType.NumberPassword,
+                    imeAction = ImeAction.Done,
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp, vertical = 20.dp),
+                decorationBox = { inner ->
+                    Box(contentAlignment = Alignment.Center) {
+                        if (pin.isEmpty()) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                androidx.compose.material3.Icon(
+                                    imageVector = Icons.Outlined.Lock,
+                                    contentDescription = null,
+                                    tint = palette.textTertiary,
+                                    modifier = Modifier.size(16.dp),
                                 )
-                            } else {
+                                Spacer(Modifier.width(8.dp))
                                 Text(
-                                    text = key,
-                                    style = MaterialTheme.typography.headlineMedium,
-                                    color = AegisColors.TextPrimary,
+                                    text = if (settingUp) "Choose a 6+ digit PIN" else "Enter PIN",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = palette.textTertiary,
                                 )
                             }
                         }
+                        inner()
                     }
-                }
+                },
+            )
+        }
+
+        if (settingUp) {
+            Spacer(Modifier.height(12.dp))
+            NeumInset(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(18.dp),
+                elevation = 8.dp,
+            ) {
+                androidx.compose.foundation.text.BasicTextField(
+                    value = confirmPin,
+                    onValueChange = { input ->
+                        if (input.length <= MAX_PIN && input.all(Char::isDigit)) confirmPin = input
+                    },
+                    singleLine = true,
+                    enabled = !busy,
+                    textStyle = MaterialTheme.typography.headlineMedium.copy(
+                        color = palette.textPrimary,
+                        textAlign = TextAlign.Center,
+                        letterSpacing = 10.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    ),
+                    cursorBrush = androidx.compose.ui.graphics.SolidColor(palette.accent),
+                    visualTransformation = PasswordVisualTransformation(maskCharacter = '●'),
+                    keyboardOptions = KeyboardOptions(
+                        keyboardType = KeyboardType.NumberPassword,
+                        imeAction = ImeAction.Done,
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp, vertical = 20.dp),
+                    decorationBox = { inner ->
+                        Box(contentAlignment = Alignment.Center) {
+                            if (confirmPin.isEmpty()) {
+                                Text(
+                                    text = "Repeat the PIN",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = palette.textTertiary,
+                                )
+                            }
+                            inner()
+                        }
+                    },
+                )
             }
         }
+
+        // --- error --------------------------------------------------------
+        val error = state.error
+        if (error != null) {
+            Spacer(Modifier.height(12.dp))
+            Text(
+                text = error,
+                style = MaterialTheme.typography.bodySmall,
+                color = palette.danger,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+
+        Spacer(Modifier.height(20.dp))
+
+        NeumButton(
+            text = if (settingUp) "Create vault" else "Unlock",
+            loading = busy,
+            enabled = if (settingUp) {
+                pin.length >= 6 && confirmPin.length >= 6
+            } else {
+                pin.length >= 4
+            },
+            onClick = ::submit,
+            modifier = Modifier.fillMaxWidth(),
+        )
+
+        Spacer(Modifier.height(22.dp))
+
+        // --- biometrics ---------------------------------------------------
+        if (!settingUp && state.biometricAvailable && state.biometricEnrolled) {
+            BiometricRing(
+                enabled = !busy,
+                onClick = onBiometric,
+                pulsing = busy,
+                diameter = 68.dp,
+            )
+            Spacer(Modifier.height(8.dp))
+            Text(
+                text = "Use fingerprint",
+                style = MaterialTheme.typography.labelSmall,
+                color = palette.textTertiary,
+            )
+        }
+
+        Spacer(Modifier.height(20.dp))
+
+        // --- key facts ----------------------------------------------------
+        NeumSurface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(16.dp),
+            elevation = 6.dp,
+            backgroundColor = palette.base,
+        ) {
+            Column(Modifier.padding(14.dp)) {
+                KeyFact("Payload", "AES-256-CTR")
+                Spacer(Modifier.height(6.dp))
+                KeyFact("Key wrap", "PBKDF2 · 210k rounds")
+                Spacer(Modifier.height(6.dp))
+                KeyFact("Recovery", "None — PIN is the only key")
+            }
+        }
+
+        Spacer(Modifier.height(36.dp))
     }
 }
 
-private const val MAX_PIN_LENGTH = 8
+@Composable
+private fun KeyFact(label: String, value: String) {
+    val palette = NeumTheme.colors
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            color = palette.textTertiary,
+        )
+        Text(
+            text = value,
+            style = MaterialTheme.typography.labelSmall,
+            color = palette.textSecondary,
+        )
+    }
+}
+
+private const val MAX_PIN = 12

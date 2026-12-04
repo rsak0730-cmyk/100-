@@ -1,8 +1,8 @@
 package com.aegisvault.app
 
-import android.app.Activity.RESULT_OK
 import android.content.Intent
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.util.Log
 import androidx.activity.compose.setContent
@@ -13,88 +13,167 @@ import androidx.appcompat.app.AppCompatActivity
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.viewmodel.compose.viewModel
 import com.aegisvault.app.core.security.AutoLockController
 import com.aegisvault.app.core.security.BiometricGate
 import com.aegisvault.app.core.security.ScreenGuard
-import com.aegisvault.app.domain.usecase.DeleteOriginalUseCase
 import com.aegisvault.app.ui.navigation.AegisNavHost
 import com.aegisvault.app.ui.screens.unlock.UnlockViewModel
-import com.aegisvault.app.ui.theme.AegisColors
 import com.aegisvault.app.ui.theme.AegisVaultTheme
-import kotlinx.coroutines.Dispatchers
+import com.aegisvault.app.ui.theme.ThemeMode
+import com.aegisvault.app.ui.theme.NeumTheme
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.setValue
 
 /**
- * Single activity host.
+ * The single Activity.
  *
- * Things that must live in the Activity rather than Compose:
- *  - `FLAG_SECURE` (screenshot / recents blocking) set before the first frame
- *  - auto-lock on background via [AutoLockController]
- *  - `BiometricPrompt` (needs a FragmentActivity)
- *  - photo picker + document picker launchers
- *  - `ACTION_SEND` / `ACTION_SEND_MULTIPLE` share-sheet intake
- *  - MediaStore delete consent for "delete originals after upload"
+ * Responsibilities that must live here rather than in Compose:
+ *  - `FLAG_SECURE` before the first frame,
+ *  - the biometric prompt (needs a `FragmentActivity` + a stable prompt handle),
+ *  - `ActivityResult` pickers and the share-sheet intake,
+ *  - auto-lock timing (it tracks window lifecycle, which Compose does not own),
+ *  - collecting the persisted theme before the first composition.
  */
 class MainActivity : AppCompatActivity() {
 
-    private lateinit var unlockViewModel: UnlockViewModel
     private lateinit var biometricGate: BiometricGate
     private lateinit var autoLock: AutoLockController
-
-    private val container get() = (application as AegisVaultApplication).container
-
-    /** URIs handed to the app by the share sheet, consumed by the Vault screen. */
-    private var sharedUris by mutableStateOf<List<String>>(emptyList())
+    private lateinit var unlockViewModel: UnlockViewModel
 
     private lateinit var photoPicker: ActivityResultLauncher<PickVisualMediaRequest>
     private lateinit var documentPicker: ActivityResultLauncher<Array<String>>
-    private lateinit var deleteConsentLauncher: ActivityResultLauncher<android.content.IntentSender>
+
+    /** URIs handed over by the share sheet, in the order the user shared them. */
+    private var sharedUris by mutableStateOf<List<String>>(emptyList())
+
+    /** The active neomorphic theme; null until DataStore answers (one frame). */
+    private var themeMode by mutableStateOf<ThemeMode?>(null)
+
+    private val container get() = (application as AegisVaultApplication).container
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
-        // Must run before setContent(): the window is secure from the first frame.
+        // The window must be secure before any content is measured, otherwise the
+        // recents thumbnail captures the first frame.
         ScreenGuard.enable(this)
 
         biometricGate = BiometricGate(this)
         autoLock = AutoLockController()
 
-        unlockViewModel = ViewModelProvider(
-            this,
-            object : ViewModelProvider.Factory {
-                @Suppress("UNCHECKED_CAST")
-                override fun <T : androidx.lifecycle.ViewModel> create(modelClass: Class<T>): T =
-                    UnlockViewModel(container) as T
+        unlockViewModel = viewModel(
+            factory = androidx.lifecycle.ViewModelProvider.Factory {
+                UnlockViewModel(container)
             },
-        )[UnlockViewModel::class.java]
-
+        )
         unlockViewModel.setBiometricAvailability(biometricGate.canAuthenticate())
+
         registerLaunchers()
 
-        sharedUris = extractSharedUris(intent)
-
-        setContent {
-            AegisVaultTheme {
-                Box(Modifier.fillMaxSize().background(AegisColors.Abyss)) {
-                    AegisNavHost(
-                        container = container,
-                        unlockViewModel = unlockViewModel,
-                        onBiometricRequest = ::promptBiometrics,
-                        onRequestPickFiles = ::openPicker,
-                        sharedUris = sharedUris,
-                        onConsumeSharedUris = { sharedUris = emptyList() },
-                    )
+        // Hold the first frame until DataStore answers, so the app does not flash
+        // the default palette and then re-theme (which reads as a glitch on cold
+        // start). `setContent` runs exactly once; afterwards the theme is a
+        // Compose state read.
+        lifecycleScope.launch {
+            val first = container.themePreferences.themeMode.first()
+            themeMode = first
+            setContent {
+                val active = themeMode ?: ThemeMode.default
+                AegisVaultTheme(mode = active) {
+                    Box(
+                        Modifier
+                            .fillMaxSize()
+                            .background(NeumTheme.colors.base),
+                    ) {
+                        AegisNavHost(
+                            container = container,
+                            unlockViewModel = unlockViewModel,
+                            themeMode = active,
+                            onSelectTheme = ::selectTheme,
+                            onBiometricRequest = ::promptBiometrics,
+                            onRequestPickFiles = ::openDocumentPicker,
+                            sharedUris = sharedUris,
+                            onConsumeSharedUris = { sharedUris = emptyList() },
+                        )
+                    }
                 }
             }
+            // Keep following changes from here on (the theme picker writes them).
+            container.themePreferences.themeMode.collectLatest { mode ->
+                if (mode != themeMode) themeMode = mode
+            }
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        // A second share while the app is already open must not be dropped.
+        val incoming = extractSharedUris(intent)
+        if (incoming.isNotEmpty()) sharedUris = incoming
+    }
+
+    // ------------------------------------------------------------------
+    // Theme
+    // ------------------------------------------------------------------
+
+    private fun selectTheme(mode: ThemeMode) {
+        lifecycleScope.launch { container.themePreferences.setThemeMode(mode) }
+    }
+
+    // ------------------------------------------------------------------
+    // Launchers
+    // ------------------------------------------------------------------
+
+    private fun registerLaunchers() {
+        // Modern photo picker: no permission needed on API 33+, and it survives
+        // the Android 14 partial-access change.
+        photoPicker = registerForActivityResult(
+            ActivityResultContracts.PickMultipleVisualMedia(MAX_PICK),
+        ) { uris ->
+            if (uris.isNotEmpty()) {
+                sharedUris = uris.map(Uri::toString)
+            } else {
+                openDocumentPicker()
+            }
+        }
+
+        documentPicker = registerForActivityResult(
+            ActivityResultContracts.OpenMultipleDocuments(),
+        ) { uris ->
+            if (uris.isNotEmpty()) sharedUris = uris.map(Uri::toString)
+        }
+    }
+
+    /** Opens the photo picker first, falling back to the document picker. */
+    private fun openDocumentPicker() {
+        runCatching {
+            photoPicker.launch(
+                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo),
+            )
+        }.onFailure {
+            documentPicker.launch(arrayOf("*/*"))
+        }
+    }
+
+    private fun promptBiometrics() {
+        if (!biometricGate.canAuthenticate()) {
+            unlockViewModel.showError("No biometric hardware enrolled")
+            return
+        }
+        biometricGate.authenticate(
+            title = "Unlock AegisVault",
+            subtitle = "Confirm it is you",
+            onSuccess = { unlockViewModel.unlockWithBiometrics() },
+            onError = { message -> unlockViewModel.showError(message) },
+        )
     }
 
     // ------------------------------------------------------------------
@@ -103,165 +182,51 @@ class MainActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
-        val elapsedTooLong = autoLock.onForeground()
-        if (elapsedTooLong && container.settings.autoLockEnabled && container.session.isUnlocked) {
-            Log.i(TAG, "auto-locking after background grace period")
-            unlockViewModel.lock()
-            recreate()
+        autoLock.onForeground()
+        if (sharedUris.isEmpty()) {
+            sharedUris = extractSharedUris(intent)
         }
-    }
-
-    override fun onPause() {
-        super.onPause()
-        if (container.settings.autoLockEnabled) autoLock.onBackground()
     }
 
     override fun onStop() {
         super.onStop()
-        // Only a genuine background (not a rotation or dialog) starts the timer.
-        if (container.settings.autoLockEnabled && lifecycle.currentState == Lifecycle.State.CREATED) {
-            autoLock.onBackground()
+        val locked = autoLock.onBackground()
+        if (locked && container.settings.autoLockEnabled) {
+            Log.i(TAG, "auto-locking after background grace period")
+            lockVault()
         }
-    }
-
-    override fun onNewIntent(intent: Intent) {
-        super.onNewIntent(intent)
-        setIntent(intent)
-        val incoming = extractSharedUris(intent)
-        if (incoming.isNotEmpty()) sharedUris = incoming
     }
 
     override fun onDestroy() {
+        // The service outlives the Activity while music plays, so the controller
+        // must not be released here; it is released with the process.
         super.onDestroy()
-        if (isFinishing) container.session.lock()
+    }
+
+    /**
+     * Locks the vault.
+     *
+     * Playback is stopped deliberately: the media service's data source decrypts
+     * with the in-memory vault key, so leaving it playing after lock would mean
+     * the app keeps a decryption oracle alive while locked. Music resuming after
+     * unlock is a small price for that guarantee.
+     */
+    private fun lockVault() {
+        container.playback.stop()
+        unlockViewModel.lock()
+        container.artworkCache.clear()
     }
 
     // ------------------------------------------------------------------
-    // Launchers
+    // Share sheet
     // ------------------------------------------------------------------
-
-    private fun registerLaunchers() {
-        photoPicker = registerForActivityResult(
-            ActivityResultContracts.PickMultipleVisualMedia(MAX_PICK),
-        ) { uris -> if (uris.isNotEmpty()) handlePickedUris(uris) }
-
-        documentPicker = registerForActivityResult(
-            ActivityResultContracts.OpenMultipleDocuments(),
-        ) { uris -> if (uris.isNotEmpty()) handlePickedUris(uris) }
-
-        deleteConsentLauncher = registerForActivityResult(
-            ActivityResultContracts.StartIntentSenderForResult(),
-        ) { result ->
-            val uris = DeleteOriginalUseCase.pendingDeletion.getAndSet(emptyList())
-            if (result.resultCode == RESULT_OK && uris.isNotEmpty()) {
-                lifecycleScope.launch(Dispatchers.IO) {
-                    val deleted = container.deleteOriginalUseCase.deleteDirect(uris)
-                    Log.i(TAG, "deleted $deleted originals after upload")
-                }
-            }
-        }
-    }
-
-    private fun openPicker() {
-        if (!container.session.isUnlocked) {
-            unlockViewModel.showError("Unlock the vault first")
-            return
-        }
-        // Photo picker first (no storage permission needed on API 33+); fall
-        // back to the document picker if the OEM image picker is unavailable.
-        runCatching {
-            photoPicker.launch(
-                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo),
-            )
-        }.onFailure { error ->
-            Log.w(TAG, "photo picker unavailable, using documents", error)
-            documentPicker.launch(arrayOf("*/*"))
-        }
-    }
-
-    private fun handlePickedUris(uris: List<Uri>) {
-        sharedUris = uris.map(Uri::toString)
-        if (container.settings.deleteOriginalsAfterUpload) {
-            offerDeleteOriginals(uris)
-        }
-    }
-
-    private fun offerDeleteOriginals(uris: List<Uri>) {
-        lifecycleScope.launch {
-            val plan = withContext(Dispatchers.IO) { container.deleteOriginalUseCase.prepare(uris) }
-            when (plan.mode) {
-                DeleteOriginalUseCase.Plan.Mode.CONSENT -> {
-                    val sender = plan.consent
-                    if (sender != null) {
-                        DeleteOriginalUseCase.pendingDeletion.set(plan.uris)
-                        runCatching { deleteConsentLauncher.launch(sender) }
-                            .onFailure {
-                                DeleteOriginalUseCase.pendingDeletion.set(emptyList())
-                                Log.w(TAG, "delete consent unavailable", it)
-                            }
-                    }
-                }
-
-                DeleteOriginalUseCase.Plan.Mode.DIRECT ->
-                    withContext(Dispatchers.IO) { container.deleteOriginalUseCase.deleteDirect(plan.uris) }
-
-                DeleteOriginalUseCase.Plan.Mode.UNSUPPORTED -> Unit
-            }
-        }
-    }
-
-    // ------------------------------------------------------------------
-    // Biometrics
-    // ------------------------------------------------------------------
-
-    private fun promptBiometrics() {
-        if (!container.settings.biometricUnlock) return
-        if (!biometricGate.canAuthenticate()) {
-            unlockViewModel.setBiometricAvailability(false)
-            return
-        }
-        unlockViewModel.setBiometricAvailability(true)
-        biometricGate.authenticate(
-            title = "Unlock AegisVault",
-            subtitle = "Confirm it's you to decrypt your library",
-        ) { result ->
-            when (result) {
-                is BiometricGate.Result.Success -> unlockViewModel.unlockWithBiometrics()
-                is BiometricGate.Result.Unavailable ->
-                    unlockViewModel.setBiometricAvailability(false)
-                is BiometricGate.Result.Failed ->
-                    Log.w(TAG, "biometric failure ${result.code}: ${result.message}")
-                is BiometricGate.Result.Cancelled -> Unit
-            }
-        }
-    }
-
-    // ------------------------------------------------------------------
-    // Share-sheet intake
-    // ------------------------------------------------------------------
-
-    private fun extractSharedUris(intent: Intent?): List<String> {
-        if (intent == null) return emptyList()
-        return when (intent.action) {
-            Intent.ACTION_SEND ->
-                listOfNotNull(parcelable<Uri>(intent, Intent.EXTRA_STREAM))
-                    .map(Uri::toString)
-
-            Intent.ACTION_SEND_MULTIPLE ->
-                parcelableList<Uri>(intent, Intent.EXTRA_STREAM)?.map(Uri::toString).orEmpty()
-
-            Intent.ACTION_VIEW -> listOfNotNull(intent.data).map(Uri::toString)
-
-            else -> emptyList()
-        }
-    }
 
     @Suppress("DEPRECATION")
     private inline fun <reified T : android.os.Parcelable> parcelable(
         intent: Intent,
         key: String,
     ): T? =
-        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             intent.getParcelableExtra(key, T::class.java)
         } else {
             intent.getParcelableExtra(key) as? T
@@ -272,11 +237,47 @@ class MainActivity : AppCompatActivity() {
         intent: Intent,
         key: String,
     ): ArrayList<T>? =
-        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             intent.getParcelableArrayListExtra(key, T::class.java)
         } else {
             intent.getParcelableArrayListExtra<T>(key)
         }
+
+    /** Normalises the three inbound intents that can carry files into a list. */
+    private fun extractSharedUris(intent: Intent?): List<String> {
+        if (intent == null) return emptyList()
+        return when (intent.action) {
+            Intent.ACTION_SEND -> {
+                val single = parcelable<Uri>(intent, Intent.EXTRA_STREAM)
+                listOfNotNull(single).map(Uri::toString)
+            }
+
+            Intent.ACTION_SEND_MULTIPLE -> {
+                parcelableList<Uri>(intent, Intent.EXTRA_STREAM)
+                    ?.map(Uri::toString)
+                    .orEmpty()
+            }
+
+            // "Open with" from a file manager arrives as VIEW, often with a
+            // clipData only.
+            Intent.ACTION_VIEW -> {
+                val data = intent.data
+                when {
+                    data != null -> listOf(data.toString())
+                    intent.clipData != null -> {
+                        val clip = intent.clipData!!
+                        (0 until clip.itemCount).mapNotNull { index ->
+                            clip.getItemAt(index).uri?.toString()
+                        }
+                    }
+
+                    else -> emptyList()
+                }
+            }
+
+            else -> emptyList()
+        }
+    }
 
     private companion object {
         const val TAG = "MainActivity"
