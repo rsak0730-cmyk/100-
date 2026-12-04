@@ -36,6 +36,7 @@ import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.GridView
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.Sort
 import androidx.compose.material.icons.outlined.SelectAll
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.ViewList
@@ -361,6 +362,30 @@ fun VaultScreen(
                 }
                 Spacer(Modifier.width(8.dp))
             }
+
+            // Sort cycles in place rather than opening a menu: the row already
+            // holds folder, sync and download buttons, and four states fit a
+            // single tap. `Filters.Sort` and `setSort()` existed but had no UI,
+            // so every library was permanently newest-first.
+            val isDefaultSort = filters.sort == VaultViewModel.Filters.Sort.NEWEST
+            NeumCircleButton(
+                diameter = 34.dp,
+                onClick = {
+                    val order = VaultViewModel.Filters.Sort.entries
+                    val next = order[(filters.sort.ordinal + 1) % order.size]
+                    viewModel.setSort(next)
+                },
+            ) {
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = Icons.Outlined.Sort,
+                        contentDescription = "Sort: ${filters.sort.label()}",
+                        tint = if (isDefaultSort) palette.textSecondary else palette.accent,
+                        modifier = Modifier.size(16.dp),
+                    )
+                }
+            }
+            Spacer(Modifier.width(8.dp))
 
             NeumCircleButton(diameter = 34.dp, onClick = { gridMode = !gridMode }) {
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -993,4 +1018,12 @@ private fun NoResults(query: String) {
             )
         }
     }
+}
+
+/** Human-readable name for the sort order, used as the button's description. */
+private fun VaultViewModel.Filters.Sort.label(): String = when (this) {
+    VaultViewModel.Filters.Sort.NEWEST -> "Newest first"
+    VaultViewModel.Filters.Sort.OLDEST -> "Oldest first"
+    VaultViewModel.Filters.Sort.NAME -> "Name A–Z"
+    VaultViewModel.Filters.Sort.SIZE -> "Largest first"
 }
