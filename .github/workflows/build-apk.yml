@@ -73,23 +73,20 @@ jobs:
 
       # The raw log is the ground truth and the API cannot serve it to every
       # client, so commit it where it can be fetched with plain git.
-      - name: Commit build log
+      # Failure logs are published two other ways: compiler errors as check-run
+      # annotations above, and the full Gradle log as a step artifact. Pushing
+      # them back to the branch (the old approach) raced the developer's own
+      # push and left stale logs that read like current failures.
+      - name: Upload build logs on failure
         if: failure()
         continue-on-error: true
-        run: |
-          # The workflow has `contents: write`, but the checkout is a detached
-          # HEAD on a pull_request event, so push back to the real branch.
-          OUT="$GITHUB_WORKSPACE/ci-logs"
-          mkdir -p "$OUT"
-          cat "$HOME"/gradle-*.log > "$OUT/last-build.log" 2>/dev/null || true
-          [ -s "$OUT/last-build.log" ] || echo "no log captured" > "$OUT/last-build.log"
-          # JUnit XML carries the assertion messages the console log truncates.
-          find app/build/test-results -name "*.xml" -exec cat {} \; 2>/dev/null > "$OUT/last-tests.xml" || true
-          git config user.name  "aegisvault-ci"
-          git config user.email "ci@aegisvault.local"
-          git add -f "$OUT/last-build.log" "$OUT/last-tests.xml"
-          git commit -m "ci: record last failed build log [skip ci]" || echo "nothing to commit"
-          git push origin "HEAD:${GITHUB_REF_NAME}" || echo "push failed (detached head or protected branch)"
+        uses: actions/upload-artifact@v4
+        with:
+          name: aegisvault-build-logs
+          path: |
+            ~/gradle-*.log
+            app/build/test-results/**/*.xml
+          retention-days: 7
 
       - name: Assemble debug APK
         run: |
