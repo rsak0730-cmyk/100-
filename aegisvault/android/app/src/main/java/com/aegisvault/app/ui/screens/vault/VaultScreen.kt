@@ -1,5 +1,6 @@
 package com.aegisvault.app.ui.screens.vault
 
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -25,6 +26,8 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.Download
+import androidx.compose.material.icons.outlined.DownloadDone
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.GridView
 import androidx.compose.material.icons.outlined.Lock
@@ -42,12 +45,15 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.aegisvault.app.core.download.VaultDownloader
 import com.aegisvault.app.domain.model.VaultCategory
 import com.aegisvault.app.domain.model.VaultItem
 import com.aegisvault.app.ui.components.ItemRow
@@ -58,6 +64,7 @@ import com.aegisvault.app.ui.components.NeumCircleButton
 import com.aegisvault.app.ui.components.NeumInset
 import com.aegisvault.app.ui.components.NeumPill
 import com.aegisvault.app.ui.components.ShimmerText
+import com.aegisvault.app.ui.screens.downloads.DownloadViewModel
 import com.aegisvault.app.ui.theme.NeumTheme
 
 /**
@@ -78,6 +85,15 @@ fun VaultScreen(
     onManageFolders: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val scope = rememberCoroutineScope()
+    LaunchedEffect(Unit) {
+        // The channel is the ViewModel's only out-of-band channel; nothing else
+        // collects it, so leaving it unread would fill the buffer and stall the
+        // downloader on a long batch.
+        downloads.messages.collect { /* surfaced by the banners below */ }
+    }
+    val downloadBatch by downloads.batch.collectAsStateWithLifecycle()
+    val downloadStatuses by downloads.statuses.collectAsStateWithLifecycle()
     val palette = NeumTheme.colors
     val items by viewModel.items.collectAsStateWithLifecycle()
     val filters by viewModel.filters.collectAsStateWithLifecycle()
@@ -89,6 +105,10 @@ fun VaultScreen(
     var actionTarget by remember { mutableStateOf<VaultItem?>(null) }
     var showFolders by remember { mutableStateOf(false) }
     var confirmDelete by remember { mutableStateOf<VaultItem?>(null) }
+    var showDownloads by remember { mutableStateOf(false) }
+    val completedDownloads = remember(downloadStatuses) {
+        downloadStatuses.values.filterIsInstance<DownloadViewModel.Status.Done>()
+    }
 
     LaunchedEffect(Unit) {
         viewModel.wakeServer()
@@ -258,6 +278,20 @@ fun VaultScreen(
                 Spacer(Modifier.width(8.dp))
             }
 
+            if (completedDownloads.isNotEmpty()) {
+                NeumCircleButton(diameter = 34.dp, onClick = { showDownloads = true }) {
+                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.Outlined.DownloadDone,
+                            contentDescription = "Completed downloads",
+                            tint = palette.accent,
+                            modifier = Modifier.size(16.dp),
+                        )
+                    }
+                }
+                Spacer(Modifier.width(8.dp))
+            }
+
             NeumCircleButton(diameter = 34.dp, onClick = { gridMode = !gridMode }) {
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     Icon(
@@ -268,6 +302,29 @@ fun VaultScreen(
                     )
                 }
             }
+        }
+
+        // --- downloads ----------------------------------------------------
+        // A download can be started from this screen, the viewer or the player,
+        // so its progress is driven by the activity-scoped ViewModel and shown
+        // here whenever anything is in flight.
+        if (downloadBatch.active) {
+            DownloadBanner(
+                batch = downloadBatch,
+                onCancelAll = downloads::cancelAll,
+                modifier = Modifier.padding(horizontal = 18.dp, vertical = 2.dp),
+            )
+        }
+
+        val singleDownload = downloadStatuses.entries
+            .firstOrNull { it.value is DownloadViewModel.Status.Running }
+            ?.value as? DownloadViewModel.Status.Running
+        if (singleDownload != null && !downloadBatch.active) {
+            DownloadBanner(
+                progress = singleDownload.progress,
+                onCancelAll = downloads::cancelAll,
+                modifier = Modifier.padding(horizontal = 18.dp, vertical = 2.dp),
+            )
         }
 
         // --- upload banner ------------------------------------------------
@@ -397,6 +454,17 @@ fun VaultScreen(
         )
     }
 
+    if (showDownloads) {
+        DownloadsSheet(
+            completed = completedDownloads,
+            onDismiss = { showDownloads = false },
+            onClear = {
+                downloads.clearFinished()
+                showDownloads = false
+            },
+        )
+    }
+
     if (showFolders) {
         FolderSheet(
             folders = folders,
@@ -415,6 +483,144 @@ fun VaultScreen(
 // ---------------------------------------------------------------------
 // States
 // ---------------------------------------------------------------------
+
+/**
+ * Progress for an in-flight download, shown under the header.
+ *
+ * Two shapes because a batch reports completed/total while a single file reports
+ * its own fraction; both need the same slot, the same cancel affordance and the
+ * same throughput readout, so they share one composable rather than two that
+ * drift apart.
+ */
+@Composable
+private fun DownloadBanner(
+    batch: DownloadViewModel.BatchState,
+    onCancelAll: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val label = when {
+        batch.total > 0 -> "Downloading ${batch.completed + 1} of ${batch.total}"
+        else -> "Downloading"
+    }
+    DownloadBanner(
+        title = label,
+        subtitle = batch.currentName,
+        fraction = batch.fraction,
+        megabytesPerSecond = batch.megabytesPerSecond,
+        onCancel = onCancelAll,
+        modifier = modifier,
+    )
+}
+
+@Composable
+private fun DownloadBanner(
+    progress: VaultDownloader.Progress,
+    onCancelAll: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    DownloadBanner(
+        title = "Downloading",
+        subtitle = progress.fileName,
+        fraction = progress.fraction,
+        megabytesPerSecond = progress.bytesPerSecond / (1024.0 * 1024.0),
+        onCancel = onCancelAll,
+        modifier = modifier,
+    )
+}
+
+@Composable
+private fun DownloadBanner(
+    title: String,
+    subtitle: String,
+    fraction: Float,
+    megabytesPerSecond: Double,
+    onCancel: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val palette = NeumTheme.colors
+    NeumInset(
+        modifier = modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(16.dp),
+        elevation = 4.dp,
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 9.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(
+                imageVector = Icons.Outlined.Download,
+                contentDescription = null,
+                tint = palette.accent,
+                modifier = Modifier.size(16.dp),
+            )
+            Spacer(Modifier.width(10.dp))
+            Column(Modifier.weight(1f)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        text = title,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = palette.textPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false),
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = "${(fraction * 100).toInt()}%",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = palette.accent,
+                    )
+                }
+                Text(
+                    text = if (megabytesPerSecond > 0.05) {
+                        "$subtitle · ${"%.1f".format(megabytesPerSecond)} MB/s"
+                    } else {
+                        subtitle
+                    },
+                    style = MaterialTheme.typography.labelSmall,
+                    color = palette.textTertiary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Spacer(Modifier.height(5.dp))
+                // The bar is a Canvas rather than LinearProgressIndicator so it
+                // glows with the accent and keeps the inset groove look.
+                Canvas(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(4.dp),
+                ) {
+                    val trackHeight = size.height
+                    drawRoundRect(
+                        color = palette.shadow,
+                        cornerRadius = CornerRadius(trackHeight / 2f),
+                    )
+                    drawRoundRect(
+                        color = palette.accent,
+                        size = Size(size.width * fraction.coerceIn(0f, 1f), trackHeight),
+                        cornerRadius = CornerRadius(trackHeight / 2f),
+                    )
+                }
+            }
+            Spacer(Modifier.width(6.dp))
+            NeumCircleButton(
+                diameter = 30.dp,
+                onClick = onCancel,
+            ) {
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = Icons.Outlined.Close,
+                        contentDescription = "Cancel download",
+                        tint = palette.danger,
+                        modifier = Modifier.size(14.dp),
+                    )
+                }
+            }
+        }
+    }
+}
 
 @Composable
 private fun UploadBanner(

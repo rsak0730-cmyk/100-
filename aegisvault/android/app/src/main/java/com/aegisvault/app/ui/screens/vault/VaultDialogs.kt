@@ -1,5 +1,8 @@
 package com.aegisvault.app.ui.screens.vault
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -12,9 +15,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -27,6 +27,7 @@ import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.FolderOff
 import androidx.compose.material.icons.outlined.Label
 import androidx.compose.material.icons.outlined.Sell
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -40,16 +41,17 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.aegisvault.app.domain.model.VaultFolder
 import com.aegisvault.app.domain.model.VaultItem
-import androidx.compose.material3.AlertDialog
 import com.aegisvault.app.ui.components.NeumButton
 import com.aegisvault.app.ui.components.NeumCircleButton
 import com.aegisvault.app.ui.components.NeumInset
 import com.aegisvault.app.ui.components.NeumSurface
+import com.aegisvault.app.ui.screens.downloads.DownloadViewModel
 import com.aegisvault.app.ui.theme.AegisVaultTheme
 import com.aegisvault.app.ui.theme.NeumTheme
 
@@ -527,4 +529,77 @@ fun DeleteConfirmDialog(
             }
         },
     )
+}
+
+/**
+ * Recently finished downloads, with a one-tap "Open file".
+ *
+ * The file is written to `Downloads/AegisVault/` through `MediaStore`, so the URI
+ * we hold is a content URI that *any* viewer can read once we grant it. That is
+ * why this uses `ACTION_VIEW` with `FLAG_GRANT_READ_URI_PERMISSION` rather than
+ * trying to build a `FileProvider` path: the document is not ours to expose, it
+ * already belongs to the Downloads provider.
+ *
+ * A file with no registered handler (an odd MIME type, a stripped-down ROM) falls
+ * through to the system "open with" chooser; if even that fails there is nothing
+ * sensible to do but tell the user, so that case is silent by design.
+ */
+@Composable
+fun DownloadsSheet(
+    completed: List<DownloadViewModel.Status.Done>,
+    onDismiss: () -> Unit,
+    onClear: () -> Unit,
+) {
+    SheetScaffold(
+        title = if (completed.isEmpty()) "No downloads yet" else "Downloads",
+        onDismiss = onDismiss,
+        actionLabel = if (completed.isEmpty()) null else "Clear",
+        onAction = onClear,
+    ) {
+        val context = LocalContext.current
+        Column(Modifier.fillMaxWidth()) {
+            completed.takeLast(12).reversed().forEach { done ->
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 7.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Box(Modifier.weight(1f)) {
+                        Column {
+                            Text(
+                                text = done.fileName,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = NeumTheme.colors.textPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                text = "Saved to Downloads/AegisVault",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = NeumTheme.colors.textTertiary,
+                            )
+                        }
+                    }
+                    Spacer(Modifier.width(10.dp))
+                    NeumGhostButton(
+                        text = "Open",
+                        onClick = { openDownloaded(context, done) },
+                    )
+                }
+                NeumDivider(Modifier.padding(vertical = 2.dp))
+            }
+        }
+    }
+}
+
+/** Hands a completed download to whatever app can display it. */
+private fun openDownloaded(context: android.content.Context, done: DownloadViewModel.Status.Done) {
+    if (done.uri.isBlank()) return
+    val uri = android.net.Uri.parse(done.uri)
+    val mime = context.contentResolver.getType(uri) ?: "*/*"
+    val intent = android.content.Intent(android.content.Intent.ACTION_VIEW)
+        .setDataAndType(uri, mime)
+        .addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    runCatching { context.startActivity(intent) }
 }

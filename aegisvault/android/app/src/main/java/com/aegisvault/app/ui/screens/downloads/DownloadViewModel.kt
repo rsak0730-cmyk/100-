@@ -117,7 +117,7 @@ class DownloadViewModel(private val container: AppContainer) : ViewModel() {
                     fraction = completed.toFloat() / items.size,
                 )
                 try {
-                    container.downloader.download(
+                    val result = container.downloader.download(
                         messageId = item.tgMessageId,
                         ivHex = item.ivHex,
                         aesKey = keys.aesKey,
@@ -143,7 +143,10 @@ class DownloadViewModel(private val container: AppContainer) : ViewModel() {
                             )
                         },
                     )
-                    update(item.id, Status.Done(item.displayName, ""))
+                    // Keep the real MediaStore URI: "Open file" after a batch
+                    // download needs it, and an empty string there produced a
+                    // button that did nothing.
+                    update(item.id, Status.Done(result.fileName, result.uri.toString()))
                     completed++
                 } catch (cancelled: kotlinx.coroutines.CancellationException) {
                     update(item.id, Status.Idle)
