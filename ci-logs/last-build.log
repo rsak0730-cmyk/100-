@@ -21,16 +21,16 @@ Daemon will be stopped at the end of the build
 > Task :app:mapDebugSourceSetPaths
 > Task :app:generateDebugResources
 > Task :app:packageDebugResources
-> Task :app:mergeDebugResources
 > Task :app:createDebugCompatibleScreenManifests
 > Task :app:extractDeepLinksDebug
 > Task :app:parseDebugLocalResources
+> Task :app:mergeDebugResources
 > Task :app:processDebugMainManifest
 > Task :app:processDebugManifest
-> Task :app:processDebugManifestForPackage
-> Task :app:javaPreCompileDebug
 > Task :app:preDebugUnitTestBuild UP-TO-DATE
 > Task :app:javaPreCompileDebugUnitTest
+> Task :app:processDebugManifestForPackage
+> Task :app:javaPreCompileDebug
 > Task :app:processDebugResources
 
 > Task :app:kspDebugKotlin
@@ -51,9 +51,9 @@ w: file:///home/runner/work/100-/100-/aegisvault/android/app/src/main/java/com/a
 w: file:///home/runner/work/100-/100-/aegisvault/android/app/src/main/java/com/aegisvault/app/ui/screens/viewer/MediaViewerScreen.kt:97:54 'val Icons.Outlined.ArrowBack: ImageVector' is deprecated. Use the AutoMirrored version at Icons.AutoMirrored.Outlined.ArrowBack.
 
 > Task :app:compileDebugJavaWithJavac
-> Task :app:bundleDebugClassesToCompileJar
 > Task :app:processDebugJavaRes
 > Task :app:bundleDebugClassesToRuntimeJar
+> Task :app:bundleDebugClassesToCompileJar
 
 > Task :app:kspDebugUnitTestKotlin
 w: Class androidx.media3.common.util.UnstableApi is not an opt-in requirement marker
@@ -66,25 +66,13 @@ w: Class androidx.media3.common.util.UnstableApi is not an opt-in requirement ma
 
 > Task :app:testDebugUnitTest
 
-AudioMetadataTest > file metadata round trips tags and folder FAILED
-    java.lang.NullPointerException at AudioMetadataTest.kt:86
-
-AudioMetadataTest > art is preserved through the metadata codec FAILED
-    java.lang.NullPointerException at AudioMetadataTest.kt:59
-
-AudioMetadataTest > tampered metadata does not decrypt FAILED
-    java.lang.NullPointerException at AudioMetadataTest.kt:104
-
-AudioMetadataTest > non-audio metadata has null tags FAILED
-    java.lang.NullPointerException at AudioMetadataTest.kt:73
-
 VaultCryptoEngineTest > gcm wrap and unwrap round trip FAILED
     javax.crypto.AEADBadTagException at VaultCryptoEngineTest.kt:59
 
-40 tests completed, 5 failed
+40 tests completed, 1 failed
 
 > Task :app:testDebugUnitTest FAILED
-gradle/actions: Writing build results to /home/runner/work/_temp/.gradle-actions/build-results/__run_2-1796379278285.json
+gradle/actions: Writing build results to /home/runner/work/_temp/.gradle-actions/build-results/__run_2-1796379489547.json
 
 FAILURE: Build failed with an exception.
 
@@ -95,5 +83,5 @@ Execution failed for task ':app:testDebugUnitTest'.
 * Try:
 > Run with --scan to get full insights.
 
-BUILD FAILED in 2m 24s
+BUILD FAILED in 2m 10s
 26 actionable tasks: 26 executed
