@@ -108,7 +108,10 @@ class UnlockViewModel(private val container: AppContainer) : ViewModel() {
                 failedAttempts = 0
                 session.unlock(decoyKey)
                 decoyKey.fill(0)
-                bindRepository()
+                // bindDecoy, not bindCodec: the decoy's metadata key cannot
+                // decrypt any real row, and reading the index at all would show
+                // the real library's ciphertext. The decoy opens empty.
+                session.keysOrNull()?.metaKey?.let(container.repository::bindDecoy)
                 _state.value = _state.value.copy(isBusy = false, unlocked = true, error = null)
                 return@launch
             }
@@ -127,6 +130,10 @@ class UnlockViewModel(private val container: AppContainer) : ViewModel() {
             failedAttempts = 0
             session.unlock(vaultKey)
             vaultKey.fill(0)
+            bindRepository()
+            // Lock overwrites the plaintext projection; rebuild it from the
+            // ciphertext so the gallery is not title-less on the second unlock.
+            withContext(Dispatchers.IO) { runCatching { container.repository.restoreNames() } }
             if (container.settings.biometricUnlock) {
                 session.keysOrNull()?.vaultKey?.let(keyStore::cacheForBiometrics)
             }
@@ -142,6 +149,10 @@ class UnlockViewModel(private val container: AppContainer) : ViewModel() {
         }
         session.unlock(vaultKey)
         vaultKey.fill(0)
+        bindRepository()
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching { container.repository.restoreNames() }
+        }
         _state.value = _state.value.copy(unlocked = true, error = null)
     }
 
@@ -173,6 +184,11 @@ class UnlockViewModel(private val container: AppContainer) : ViewModel() {
         session.lock()
         if (!container.settings.biometricUnlock) keyStore.clearBiometricKey()
         container.repository.unbind()
+        // Order matters: the purge needs the codec gone first so a concurrent
+        // read cannot re-populate a title after the UPDATE lands.
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching { container.repository.purgePlaintext() }
+        }
         _state.value = _state.value.copy(unlocked = false)
     }
 

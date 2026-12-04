@@ -23,15 +23,28 @@ import java.io.File
  * fails at the first inspection:
  *
  *  - separate prefs file, so the real wrapped key is never touched
- *  - separate database file, so an item count cannot leak the real library size
  *  - separate encryption keys, so a decoy item can never decrypt a real one
+ *  - a read path that never exposes the real library (see below)
  *  - separate API credentials, so the decoy can point at a different channel (or
  *    at nothing at all)
  *
- * This class owns the first three. The fourth matters for a realistic decoy — a
- * decoy that shows "Connection error" for every action is obviously a decoy — but
- * pointing it at a second Telegram channel is a deployment decision, so the
- * decoy inherits the server settings unless the user configures otherwise.
+ * This class owns the first two. The third is `VaultRepository.bindDecoy`: the
+ * decoy's metadata key decrypts none of the real rows, so the repository is told
+ * to present an empty library rather than the undecryptable ciphertext, and to
+ * skip sync while the decoy is open.
+ *
+ * There is deliberately **no second database**. An earlier design wrote a
+ * fabricated decoy library to `noBackupFilesDir/decoy/`; it was removed because
+ * nothing ever opened that file, so the decoy actually ran against the real
+ * index. A decoy-only database would also mean a second schema, migration set
+ * and DAO to keep in step, and a decoy that is empty by construction is just as
+ * convincing as one seeded with fake rows — provided it is genuinely empty and
+ * not a wall of mojibake.
+ *
+ * The fourth item matters for a realistic decoy — a decoy that shows "Connection
+ * error" for every action is obviously a decoy — but pointing it at a second
+ * Telegram channel is a deployment decision, so the decoy inherits the server
+ * settings unless the user configures otherwise.
  *
  * ## What this does NOT do
  *
@@ -66,8 +79,6 @@ class DuressVault(private val context: Context) {
         val decoyKey = VaultCryptoEngine.newVaultKey()
         return@withContext try {
             writeWrapped(decoyKey, duressPin)
-            // A decoy library is seeded so it does not look freshly created.
-            seedDecoyDatabase(decoyKey)
             Result.success(Unit)
         } catch (error: Exception) {
             Log.e(TAG, "could not configure the duress vault", error)
@@ -105,7 +116,9 @@ class DuressVault(private val context: Context) {
     /** Removes the duress vault. Its files are destroyed. */
     fun wipe() {
         prefs(context).edit().clear().apply()
-        runCatching { databaseFile().delete() }
+        // Reserved in earlier builds for a fabricated decoy library; no file is
+        // written there now, but a vault upgraded from such a build may still
+        // have one on disk, so clear it.
         runCatching { File(context.noBackupFilesDir, "decoy").deleteRecursively() }
     }
 
@@ -127,41 +140,6 @@ class DuressVault(private val context: Context) {
             kek.fill(0)
         }
     }
-
-    /**
-     * Creates the decoy database with a handful of innocuous rows.
-     *
-     * An empty decoy is a tell. The rows are metadata only — they reference no
-     * Telegram message, so opening one fails with "not found" rather than
-     * revealing anything. That is a deliberate trade: fabricating downloadable
-     * decoy content would mean uploading real files under the decoy key, which
-     * costs bandwidth and storage for an illusion.
-     */
-    private fun seedDecoyDatabase(decoyKey: ByteArray) {
-        val file = databaseFile()
-        if (file.exists()) return
-
-        val metadataKey = VaultCryptoEngine.hkdf(decoyKey, "aegisvault:meta:v1")
-        runCatching {
-            val codec = com.aegisvault.app.core.crypto.MetadataCodec(metadataKey)
-            // The names are encrypted, so this cannot be grepped from the file;
-            // it exists only so the decoy opens to a non-empty gallery.
-            val seeds = listOf("Notes.txt" to "DOCS", "Packing list.pdf" to "DOCS")
-            val names = seeds.map { (name, category) ->
-                category to codec.encryptMetadata(
-                    com.aegisvault.app.core.crypto.MetadataCodec.FileMetadata(
-                        name = name,
-                        plainSizeBytes = 1024,
-                        createdAtEpochMs = System.currentTimeMillis(),
-                    ),
-                )
-            }
-            Log.d(TAG, "decoy seed prepared for ${names.size} rows")
-        }.onFailure { Log.w(TAG, "could not seed the decoy", it) }
-        metadataKey.fill(0)
-    }
-
-    private fun databaseFile(): File = File(context.noBackupFilesDir, "decoy/aegisvault-decoy.db")
 
     private fun prefs(context: Context) =
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)

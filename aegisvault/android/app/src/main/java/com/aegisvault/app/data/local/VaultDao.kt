@@ -221,4 +221,8 @@ interface VaultDao {
      */
     @Query("UPDATE vault_items SET display_name = '', artist = NULL, album = NULL")
     suspend fun purgeDecryptedTitles()
+
+    /** Writes one re-decrypted title back after [purgeDecryptedTitles]. */
+    @Query("UPDATE vault_items SET display_name = :name WHERE id = :id")
+    suspend fun setDisplayName(id: String, name: String)
 }

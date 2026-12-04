@@ -39,6 +39,7 @@ import com.aegisvault.app.ui.screens.unlock.UnlockViewModel
 import com.aegisvault.app.ui.theme.AegisVaultTheme
 import com.aegisvault.app.ui.theme.ThemeMode
 import com.aegisvault.app.ui.theme.NeumTheme
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 
@@ -369,8 +370,19 @@ class MainActivity : AppCompatActivity() {
         // decide whether the disguise still applies, so the order is load-bearing.
         container.session.unlock(vaultKey)
         vaultKey.fill(0)
-        container.session.keysOrNull()?.metaKey?.let(container.repository::bindCodec)
-        if (decoy) Log.i(TAG, "duress PIN accepted; opening the decoy vault")
+        val metaKey = container.session.keysOrNull()?.metaKey
+        if (decoy) {
+            // A decoy must never read the real index: its metadata key decrypts
+            // nothing, so every row would render as base64 ciphertext.
+            metaKey?.let(container.repository::bindDecoy)
+            Log.i(TAG, "duress PIN accepted; opening the decoy vault")
+        } else {
+            metaKey?.let(container.repository::bindCodec)
+            // Rebuild titles that lockVault() overwrote.
+            lifecycleScope.launch(Dispatchers.IO) {
+                runCatching { container.repository.restoreNames() }
+            }
+        }
         decoyActive = decoy
         recreate()
     }
@@ -416,6 +428,9 @@ class MainActivity : AppCompatActivity() {
         container.playback.stop()
         unlockViewModel.lock()
         container.artworkCache.clear()
+        decoyActive = false
+        // `unlockViewModel.lock()` already schedules the purge; doing it here as
+        // well would race the same UPDATE from two coroutines.
     }
 
     // ------------------------------------------------------------------

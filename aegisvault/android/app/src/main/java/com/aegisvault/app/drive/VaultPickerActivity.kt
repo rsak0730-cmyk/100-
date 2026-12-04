@@ -101,6 +101,8 @@ class VaultPickerActivity : ComponentActivity() {
             container.session.unlock(vaultKey)
             vaultKey.fill(0)
             container.session.keysOrNull()?.metaKey?.let(container.repository::bindCodec)
+            // Same rehydrate as the main unlock path: lock() wipes titles.
+            runCatching { container.repository.restoreNames() }
             loadItems()
         }
     }

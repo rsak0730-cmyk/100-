@@ -35,7 +35,8 @@ import kotlin.jvm.Volatile
  * path. Names and tags are decrypted in memory when mapping DTOs/rows, and the
  * decrypted projection is never written back to disk unencrypted... except for
  * the `display_name` column, which exists purely so search feels instant while
- * the app is unlocked. Wiping that column is part of [purgeLocalPlaintext].
+ * the app is unlocked. [purgePlaintext] overwrites it on lock, and [restoreNames]
+ * rebuilds it from the ciphertext on the next unlock.
  */
 class VaultRepository(
     private val dao: VaultDao,
@@ -50,17 +51,69 @@ class VaultRepository(
     @Volatile
     private var codec: MetadataCodec? = null
 
+    /** True while the decoy vault is open; see [bindDecoy]. */
+    @Volatile
+    private var decoy: Boolean = false
+
     fun bindCodec(metadataKey: ByteArray) {
         codec = MetadataCodec(metadataKey)
     }
 
     fun unbind() {
         codec = null
+        decoy = false
+    }
+
+    /**
+     * Switches the read path into decoy mode.
+     *
+     * The decoy vault is not a second database: the wrapped decoy key derives a
+     * *different* metadata key, so every `encrypted_name` row fails to decrypt.
+     * Without this flag those rows fall back to their raw base64 ciphertext,
+     * which makes the decoy look like a wall of gibberish — an immediate tell.
+     * In decoy mode the local index is simply not read at all, so the decoy
+     * opens to an empty gallery and stays empty even if the real vault syncs.
+     */
+    fun bindDecoy(metadataKey: ByteArray) {
+        codec = MetadataCodec(metadataKey)
+        decoy = true
+    }
+
+    /**
+     * Destroys the plaintext projection of every title. Call on lock.
+     *
+     * The ciphertext columns are untouched, so [restoreNames] can rebuild this
+     * from the same rows without a network round-trip.
+     */
+    suspend fun purgePlaintext() {
+        dao.purgeDecryptedTitles()
+    }
+
+    /**
+     * Re-decrypts [VaultItemEntity.encryptedName] into `display_name`.
+     *
+     * Best-effort per row: a row that fails to decrypt keeps the empty title
+     * rather than leaking ciphertext into the UI.
+     *
+     * @return how many rows were rehydrated
+     */
+    suspend fun restoreNames(): Int = withContext(Dispatchers.Default) {
+        val codecRef = codec ?: return@withContext 0
+        if (decoy) return@withContext 0
+        var restored = 0
+        for (entity in dao.getAll()) {
+            val name = codecRef.tryDecryptName(entity.encryptedName)
+            if (name.isEmpty() || name == entity.encryptedName) continue
+            if (name == entity.displayName) continue
+            dao.setDisplayName(entity.id, name)
+            restored++
+        }
+        restored
     }
 
     val items: Flow<List<VaultItem>> =
         dao.observeAll()
-            .map { rows -> rows.mapNotNull(::toDomain) }
+            .map { rows -> if (decoy) emptyList() else rows.mapNotNull(::toDomain) }
             .flowOn(Dispatchers.Default)
 
     val folders: Flow<List<VaultFolder>> =
@@ -96,6 +149,9 @@ class VaultRepository(
 
     /** Pulls the server snapshot into Room; safe to call when offline. */
     suspend fun sync(): ApiResult<Int> = withContext(Dispatchers.IO) {
+        // A decoy must not pull the real library into the local index: even with
+        // reads filtered, the rows would sit on disk under the real vault's names.
+        if (decoy) return@withContext ApiResult.Success(0)
         safeApiCall {
             api.items(bearerProvider()).toApiResult { response ->
                 val rows = response.items.mapNotNull(::dtoToEntity)
