@@ -75,12 +75,10 @@ fun NowPlayingScreen(
     lyrics: LrcParser.Lyrics? = null,
     /** Position driver for the lyric highlight, in milliseconds. */
     positionMs: Long = 0L,
-    /** True when the audio effects are attached to the live session. */
-    effectsAvailable: Boolean = false,
-    onSetBand: (Int, Int) -> Unit = { _, _ -> },
-    onSetBass: (Int) -> Unit = {},
-    onSetWidener: (Int) -> Unit = {},
-    onSetPreset: (AudioEffects.Preset) -> Unit = {},
+    /** Live effects controller, or null until the service publishes a session. */
+    effects: AudioEffects? = null,
+    /** What the FX sheet renders; "unsupported" until a session exists. */
+    effectsState: AudioEffects.State = AudioEffects.State(supported = false),
 ) {
     val palette = NeumTheme.colors
     var showFx by remember { mutableStateOf(false) }

@@ -165,13 +165,15 @@ fun AegisNavHost(
      * but parsing it on every position update (four times a second) would be
      * wasteful, so this only re-parses when the track changes.
      */
+    val items by container.repository.items.collectAsStateWithLifecycle(emptyList())
+
     val lyrics: LrcParser.Lyrics? by produceState<LrcParser.Lyrics?>(
         initialValue = null,
         key1 = playbackState.currentMediaId,
     ) {
         value = withContext(Dispatchers.IO) {
             val id = playbackState.currentMediaId ?: return@withContext null
-            val track = vaultItems.firstOrNull { it.id == id } ?: return@withContext null
+            val track = items.firstOrNull { it.id == id } ?: return@withContext null
             // Lyrics are only available for tracks the user has downloaded; a
             // stream has no companion file to read.
             val cached = container.mediaCache.cachedFileFor(track.id) ?: return@withContext null
@@ -465,8 +467,10 @@ fun AegisNavHost(
                 val downloads: DownloadViewModel = viewModel(factory = containerFactory(container) { DownloadViewModel(it) })
                 val statuses by downloads.statuses.collectAsStateWithLifecycle()
 
-                val vaultItems by container.repository.items
-                    .collectAsStateWithLifecycle(initialValue = emptyList())
+                // Shares the graph-scope collection rather than subscribing a
+                // second time: two collectors of the same Room flow is two queries
+                // per change for identical data.
+                val vaultItems = items
                 val currentId = playbackState.currentMediaId
                 val current = currentId?.let { id -> vaultItems.firstOrNull { it.id == id } }
                 val status = currentId?.let(statuses::get) ?: DownloadViewModel.Status.Idle
