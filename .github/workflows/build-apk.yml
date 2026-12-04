@@ -77,15 +77,15 @@ jobs:
         run: |
           # The workflow has `contents: write`, but the checkout is a detached
           # HEAD on a pull_request event, so push back to the real branch.
-          mkdir -p ci-logs
-          cat "$HOME"/gradle-*.log > ci-logs/last-build.log 2>/dev/null || true
-          [ -s ci-logs/last-build.log ] || echo "no log captured" > ci-logs/last-build.log
-          # JUnit XML contains the assertion messages, which the console log
-          # truncates. Copy them too.
-          find app/build/test-results -name "*.xml" -exec cat {} \; 2>/dev/null > ci-logs/last-tests.xml || true
+          OUT="$GITHUB_WORKSPACE/ci-logs"
+          mkdir -p "$OUT"
+          cat "$HOME"/gradle-*.log > "$OUT/last-build.log" 2>/dev/null || true
+          [ -s "$OUT/last-build.log" ] || echo "no log captured" > "$OUT/last-build.log"
+          # JUnit XML carries the assertion messages the console log truncates.
+          find app/build/test-results -name "*.xml" -exec cat {} \; 2>/dev/null > "$OUT/last-tests.xml" || true
           git config user.name  "aegisvault-ci"
           git config user.email "ci@aegisvault.local"
-          git add -f ci-logs/last-build.log ci-logs/last-tests.xml
+          git add -f "$OUT/last-build.log" "$OUT/last-tests.xml"
           git commit -m "ci: record last failed build log [skip ci]" || echo "nothing to commit"
           git push origin "HEAD:${GITHUB_REF_NAME}" || echo "push failed (detached head or protected branch)"
 

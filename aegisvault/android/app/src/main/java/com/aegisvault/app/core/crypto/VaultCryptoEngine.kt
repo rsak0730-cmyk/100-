@@ -56,8 +56,18 @@ object VaultCryptoEngine {
     }
 
     /** HKDF-SHA256 (RFC 5869) used to split the vault key into purpose keys. */
-    fun hkdf(vaultKey: ByteArray, info: String, length: Int = KEY_BYTES, salt: ByteArray = ByteArray(0)): ByteArray {
-        val prk = hmac(salt, vaultKey)
+    fun hkdf(
+        vaultKey: ByteArray,
+        info: String,
+        length: Int = KEY_BYTES,
+        salt: ByteArray = ByteArray(0),
+    ): ByteArray {
+        // RFC 5869: when no salt is supplied, a zero-filled string of HashLen
+        // bytes is used as the HMAC key. This is not cosmetic — Mac.init rejects
+        // a zero-length key outright, so an empty default made every
+        // purpose-key derivation throw "Empty key".
+        val effectiveSalt = if (salt.isEmpty()) ByteArray(32) else salt
+        val prk = hmac(effectiveSalt, vaultKey)
         val infoBytes = info.toByteArray(Charsets.UTF_8)
         val okm = ByteArray(length)
         var previous = ByteArray(0)
@@ -145,10 +155,19 @@ object VaultCryptoEngine {
     }
 
     /** Wraps the vault key with the PIN-derived key. */
+    /**
+     * Wraps the vault key with a PIN-derived key.
+     *
+     * No AAD: [aesGcmEncrypt] returns `iv || ciphertext || tag`, and
+     * [unwrapVaultKey] recovers the IV from the front of that blob. GCM binds
+     * the AAD into the tag without storing it, so passing AAD here and reading
+     * the IV positionally there would authenticate against a value the decrypt
+     * side never supplies — producing a guaranteed Tag mismatch.
+     */
     fun wrapVaultKey(pin: CharArray, salt: ByteArray, vaultKey: ByteArray): ByteArray {
         val kek = deriveKeyFromPin(pin, salt)
         return try {
-            aesGcmEncrypt(kek, vaultKey, "aegisvault-keywrap-v1".toByteArray())
+            aesGcmEncrypt(kek, vaultKey)
         } finally {
             kek.fill(0)
         }
@@ -158,7 +177,7 @@ object VaultCryptoEngine {
     fun unwrapVaultKey(pin: CharArray, salt: ByteArray, wrapped: ByteArray): ByteArray {
         val kek = deriveKeyFromPin(pin, salt)
         return try {
-            aesGcmDecrypt(kek, wrapped, "aegisvault-keywrap-v1".toByteArray())
+            aesGcmDecrypt(kek, wrapped)
         } finally {
             kek.fill(0)
         }

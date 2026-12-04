@@ -23,3 +23,6 @@ e2e/showroom-report.json
 e2e/flagship-report.json
 
 e2e/additional-cars-report.json
+
+# CI failure diagnostics, rewritten on every failing run.
+/ci-logs/
