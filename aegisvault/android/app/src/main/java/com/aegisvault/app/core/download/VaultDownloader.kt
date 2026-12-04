@@ -122,6 +122,11 @@ class VaultDownloader(
                 .header("Accept-Encoding", "identity")
                 .build()
 
+            // Hoisted out of the `use` block: the byte count has to survive the
+            // response being closed, because it is what we report to MediaStore.
+            var writtenBytes = 0L
+            var expectedBytes = totalBytes
+
             val response = httpClient.newCall(request).execute()
             response.use { resp ->
                 if (!resp.isSuccessful) {
@@ -129,14 +134,28 @@ class VaultDownloader(
                 }
                 val body = resp.body ?: throw IOException("Empty response body")
                 val contentLength = body.contentLength().takeIf { it > 0 } ?: totalBytes
+                expectedBytes = contentLength
                 val output = openOutputStream(uri)
                     ?: throw IOException("Could not open $uri for writing")
 
-                output.use { out -> pump(cipher, body.byteStream(), out, contentLength, safeName, onProgress) }
+                writtenBytes = output.use { out ->
+                    pump(cipher, body.byteStream(), out, contentLength, safeName, onProgress)
+                }
             }
 
-            finishEntry(uri, safeName, mimeType, totalBytes)
-            Result(uri, safeName, totalBytes, mimeType)
+            // A short read means the connection dropped mid-body. Succeeding here
+            // would hand the user a file whose length does not match its size and,
+            // because CTR is a stream cipher, whose tail is simply missing — it
+            // would parse as corrupt media with no explanation. The check only
+            // runs when the server actually declared a length.
+            if (expectedBytes > 0 && writtenBytes != expectedBytes) {
+                throw IOException(
+                    "Truncated download: got $writtenBytes of $expectedBytes bytes",
+                )
+            }
+
+            finishEntry(uri, safeName, mimeType, writtenBytes)
+            Result(uri, safeName, writtenBytes, mimeType)
         } catch (t: Throwable) {
             // Never leave a half-written file in the user's Downloads folder.
             runCatching { context.contentResolver.delete(uri, null, null) }
@@ -147,6 +166,7 @@ class VaultDownloader(
     }
 
     /** The decrypt loop; kept separate so the happy path reads linearly. */
+    /** Streams `input` through `cipher` into `output`; returns plaintext bytes written. */
     private suspend fun pump(
         cipher: Cipher,
         input: java.io.InputStream,
@@ -154,7 +174,7 @@ class VaultDownloader(
         totalBytes: Long,
         fileName: String,
         onProgress: (Progress) -> Unit,
-    ) {
+    ): Long {
         val buffer = ByteArray(CHUNK)
         var written = 0L
         var windowStart = System.currentTimeMillis()
@@ -213,6 +233,7 @@ class VaultDownloader(
                 fileName = fileName,
             ),
         )
+        written
     }
 
     // ------------------------------------------------------------------
