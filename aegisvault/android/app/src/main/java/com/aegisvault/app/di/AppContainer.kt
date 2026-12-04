@@ -1,0 +1,88 @@
+package com.aegisvault.app.di
+
+import android.content.Context
+import com.aegisvault.app.core.player.RemoteImageLoader
+import com.aegisvault.app.core.security.VaultKeyStore
+import com.aegisvault.app.core.security.VaultSession
+import com.aegisvault.app.data.local.AegisDatabase
+import com.aegisvault.app.core.download.VaultDownloader
+import com.aegisvault.app.data.prefs.SecureSettings
+import com.aegisvault.app.data.prefs.ThemePreferences
+import com.aegisvault.app.playback.ArtworkCache
+import com.aegisvault.app.playback.PlaybackController
+import com.aegisvault.app.data.remote.NetworkModule
+import com.aegisvault.app.data.remote.VaultApi
+import com.aegisvault.app.data.repository.VaultRepository
+import com.aegisvault.app.domain.usecase.DeleteOriginalUseCase
+import com.aegisvault.app.domain.usecase.UploadFileUseCase
+import okhttp3.OkHttpClient
+
+/**
+ * Hand-rolled dependency container.
+ *
+ * A DI framework (Hilt) would add a KSP processor and ~2 s of build time for a
+ * single-module app; explicit construction keeps the graph obvious and the
+ * 45 MB APK small.
+ */
+class AppContainer(context: Context) {
+
+    private val appContext = context.applicationContext
+
+    val settings: SecureSettings by lazy { SecureSettings(appContext) }
+    val themePreferences: ThemePreferences by lazy { ThemePreferences(appContext) }
+    val keyStore: VaultKeyStore by lazy { VaultKeyStore(appContext) }
+    val session: VaultSession by lazy { VaultSession() }
+    val database: AegisDatabase by lazy { AegisDatabase.build(appContext) }
+    val network: NetworkModule by lazy { NetworkModule(settings) }
+    val api: VaultApi by lazy { network.api() }
+    val httpClient: OkHttpClient by lazy { network.client() }
+
+    val repository: VaultRepository by lazy {
+        VaultRepository(
+            dao = database.vaultDao(),
+            api = api,
+            settings = settings,
+            bearerProvider = { "Bearer ${settings.apiSecret}" },
+        )
+    }
+
+    val uploadUseCase: UploadFileUseCase by lazy {
+        UploadFileUseCase(appContext, api) { "Bearer ${settings.apiSecret}" }
+    }
+
+    val deleteOriginalUseCase: DeleteOriginalUseCase by lazy { DeleteOriginalUseCase(appContext) }
+
+    val imageLoader: RemoteImageLoader by lazy {
+        RemoteImageLoader(appContext, httpClient, "Bearer ${settings.apiSecret}") {
+            settings.normalizedBaseUrl()
+        }
+    }
+
+    /** Chunked, decrypt-as-you-download writer into Downloads/AegisVault. */
+    val downloader: VaultDownloader by lazy { VaultDownloader(appContext, httpClient) }
+
+    /**
+     * Decrypted cover art cache used by the media notification. Cleared on lock.
+     */
+    val artworkCache: ArtworkCache by lazy { ArtworkCache(appContext, imageLoader) }
+
+    /**
+     * Single process-wide bridge to the music service.
+     *
+     * The thumb key is resolved through the session on demand so artwork stops
+     * resolving the moment the vault locks, without rebuilding the controller.
+     */
+    val playback: PlaybackController by lazy {
+        PlaybackController(
+            context = appContext,
+            artworkCache = artworkCache,
+            thumbKeyProvider = { session.keysOrNull()?.aesKey },
+        )
+    }
+
+    /** Rebuilds Retrofit after the base URL changes; returns the fresh API. */
+    fun refreshNetwork(): VaultApi {
+        network.invalidate()
+        return network.api()
+    }
+}

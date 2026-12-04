@@ -1,0 +1,140 @@
+package com.aegisvault.app.ui.components
+
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import com.aegisvault.app.ui.theme.NeumState
+import com.aegisvault.app.ui.theme.NeumTheme
+import com.aegisvault.app.ui.theme.neumorphic
+import com.aegisvault.app.ui.theme.neumorphicSheen
+
+/**
+ * The workhorse surface of the app.
+ *
+ * A neomorphic card is a filled shape plus two offset shadows, so this composable
+ * owns three things the raw [neumorphic] modifier cannot:
+ *  - press feedback: it shrinks slightly and switches to the Pressed shadow,
+ *  - clipping: children cannot paint over the shadow fringes,
+ *  - an optional interior sheen for large panels.
+ *
+ * @param state forces a visual state; null means "derive it from press".
+ * @param onClick when non-null the surface becomes a button and animates.
+ * @param onLongClick enables long-press; used by item grids for action sheets.
+ */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+fun NeumSurface(
+    modifier: Modifier = Modifier,
+    shape: Shape = RoundedCornerShape(20.dp),
+    elevation: Dp = 8.dp,
+    backgroundColor: Color = Color.Unspecified,
+    state: NeumState? = null,
+    sheen: Boolean = false,
+    onClick: (() -> Unit)? = null,
+    onLongClick: (() -> Unit)? = null,
+    content: @Composable BoxScope.() -> Unit,
+) {
+    val palette = NeumTheme.colors
+    val fill = if (backgroundColor == Color.Unspecified) palette.surface else backgroundColor
+
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val animatedScale by animateFloatAsState(
+        targetValue = if (pressed) 0.978f else 1f,
+        animationSpec = tween(durationMillis = 110),
+        label = "neumPress",
+    )
+
+    val effectiveState = state ?: if (pressed) NeumState.Pressed else NeumState.Raised
+    val interactive = onClick != null || onLongClick != null
+
+    Box(
+        modifier = modifier
+            .scale(animatedScale)
+            .clip(shape)
+            .neumorphic(
+                state = effectiveState,
+                palette = palette,
+                shape = shape,
+                elevation = elevation,
+                backgroundColor = fill,
+            )
+            .then(if (sheen) Modifier.neumorphicSheen(palette) else Modifier)
+            .then(
+                if (interactive) {
+                    Modifier.combinedClickable(
+                        interactionSource = interaction,
+                        indication = null,
+                        onClick = { onClick?.invoke() },
+                        onLongClick = onLongClick,
+                    )
+                } else {
+                    Modifier
+                },
+            ),
+        content = content,
+    )
+}
+
+/**
+ * A recessed container: search fields, pill rows, progress tracks and the
+ * category tabs all sit *inside* the page rather than on top of it.
+ */
+@Composable
+fun NeumInset(
+    modifier: Modifier = Modifier,
+    shape: Shape = RoundedCornerShape(16.dp),
+    elevation: Dp = 6.dp,
+    backgroundColor: Color = Color.Unspecified,
+    content: @Composable BoxScope.() -> Unit,
+) {
+    val palette = NeumTheme.colors
+    Box(
+        modifier = modifier.neumorphic(
+            state = NeumState.Inset,
+            palette = palette,
+            shape = shape,
+            elevation = elevation,
+            backgroundColor = if (backgroundColor == Color.Unspecified) palette.base else backgroundColor,
+        ),
+        content = content,
+    )
+}
+
+/** A raised circular control: transport buttons, dial keys, header icons. */
+@Composable
+fun NeumCircleButton(
+    modifier: Modifier = Modifier,
+    diameter: Dp = 48.dp,
+    state: NeumState? = null,
+    background: Color = Color.Unspecified,
+    onClick: () -> Unit,
+    content: @Composable BoxScope.() -> Unit,
+) {
+    NeumSurface(
+        modifier = modifier.size(diameter),
+        shape = androidx.compose.foundation.shape.CircleShape,
+        elevation = diameter / 8,
+        backgroundColor = background,
+        state = state,
+        onClick = onClick,
+        content = content,
+    )
+}

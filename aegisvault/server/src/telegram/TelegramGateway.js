@@ -1,0 +1,306 @@
+/**
+ * Thin, testable wrapper around a teleproto MTProto client.
+ *
+ * Responsibilities:
+ *  - lazily connect (with a single in-flight connect promise)
+ *  - upload encrypted blobs as *documents* (forceDocument) with no compression
+ *  - download a byte range of a stored document chunk-by-chunk
+ *  - delete both the payload and the thumbnail messages
+ *
+ * The class takes an injected client factory so unit tests can run without
+ * touching the network.
+ */
+import { logger, errorContext } from '../lib/logger.js';
+import { upstream } from '../lib/errors.js';
+
+const log = logger.child({ mod: 'telegram' });
+
+/** Telegram requires every offset to be a multiple of 4 KiB. */
+export const MIN_CHUNK_SIZE = 4096;
+/** Whole-megabyte chunking keeps every request "aligned" in teleproto. */
+export const STREAM_CHUNK_SIZE = 1024 * 1024;
+
+export function isRpcError(error) {
+  return Boolean(
+    error &&
+      typeof error === 'object' &&
+      (typeof error.errorMessage === 'string' || 'errorCode' in error),
+  );
+}
+
+export function isFloodWait(error) {
+  return isRpcError(error) && /^FLOOD_WAIT_\d+$/.test(error.errorMessage || '');
+}
+
+export function isFileReferenceExpired(error) {
+  const message = error?.errorMessage || error?.message || '';
+  return typeof message === 'string' && message.includes('FILE_REFERENCE_EXPIRED');
+}
+
+export class TelegramGateway {
+  /**
+   * @param {object} options
+   * @param {object | null} [options.client] ready-made teleproto client (tests)
+   * @param {() => Promise<object>} [options.clientFactory] lazy client factory
+   * @param {{ value: unknown, display: string }} options.channel
+   * @param {number} [options.chunkSize]
+   */
+  constructor({ client = null, clientFactory = null, channel, chunkSize = STREAM_CHUNK_SIZE }) {
+    if (!client && !clientFactory) {
+      throw new Error('TelegramGateway requires either `client` or `clientFactory`');
+    }
+    if (!channel) throw new Error('TelegramGateway requires a channel reference');
+    this._client = client;
+    this.clientFactory = clientFactory;
+    this.channel = channel;
+    this.chunkSize = chunkSize;
+    this.connectPromise = null;
+  }
+
+  get client() {
+    if (!this._client) {
+      throw new Error('Telegram client is not initialised; call ensureConnected() first');
+    }
+    return this._client;
+  }
+
+  get isReady() {
+    return Boolean(this._client?.connected);
+  }
+
+  /** Builds the client once (if a factory was supplied) and connects once. */
+  async ensureConnected() {
+    if (this.connectPromise) {
+      await this.connectPromise;
+      return;
+    }
+    if (this._client?.connected) return;
+
+    this.connectPromise = (async () => {
+      if (!this._client) {
+        log.info('creating Telegram client');
+        this._client = await this.clientFactory();
+      }
+      log.info('connecting to Telegram');
+      await this._client.connect();
+      if (!(await this._client.checkAuthorization())) {
+        throw new Error(
+          'Telegram session is not authorised. Regenerate TG_SESSION_STRING with `npm run generate-session`.',
+        );
+      }
+      log.info('Telegram connected', { channel: this.channel.display });
+    })().finally(() => {
+      this.connectPromise = null;
+    });
+
+    await this.connectPromise;
+  }
+
+  /** Downloads messages by id, preserving order, dropping empties. */
+  async getMessagesByIds(ids) {
+    const wanted = ids.filter((id) => Number.isInteger(id) && id > 0);
+    if (wanted.length === 0) return [];
+    await this.ensureConnected();
+    const messages = await this.client.getMessages(this.channel.value, { ids: wanted });
+    return messages.filter(Boolean);
+  }
+
+  async getMessageById(id) {
+    const [message] = await this.getMessagesByIds([id]);
+    if (!message) {
+      throw upstream(`Telegram message ${id} not found in ${this.channel.display}`, {
+        tgMessageId: id,
+      });
+    }
+    return message;
+  }
+
+  /**
+   * Uploads a file already spooled to disk as an uncompressed document.
+   *
+   * @param {object} options
+   * @param {string} options.path absolute path of the file on disk
+   * @param {string} options.fileName sanitised display name
+   * @param {number} options.size exact byte size
+   * @param {string} [options.mimeType]
+   * @param {string} [options.caption]
+   * @returns {Promise<{messageId: number, size: number}>}
+   */
+  async uploadDocument({ path, fileName, size, mimeType, caption }) {
+    await this.ensureConnected();
+    const { CustomFile } = await import('teleproto/client/uploads');
+    const file = new CustomFile(fileName, size, path);
+
+    const message = await this.client.sendFile(this.channel.value, {
+      file,
+      caption: caption ?? '',
+      // Never let Telegram transcode/re-compress ciphertext, and never let it
+      // treat a blob as a photo/video based on its extension.
+      forceDocument: true,
+      // Explicit size avoids an extra stat and keeps the >10 MB path happy.
+      fileSize: size,
+      // AES-CBC ciphertext has no meaningful extension; the filename attribute
+      // we pass via forceDocument keeps the original (encrypted) name visible.
+      workers: 4,
+    });
+
+    if (!message || typeof message.id !== 'number') {
+      throw upstream('Telegram accepted the upload but returned no message id');
+    }
+
+    const uploaded = message.document ?? message.media?.document;
+    const storedSize = uploaded ? Number(uploaded.size) : size;
+    log.info('uploaded document', {
+      messageId: message.id,
+      bytes: storedSize,
+      mimeType: mimeType ?? 'n/a',
+    });
+    return { messageId: message.id, size: storedSize, message };
+  }
+
+  /**
+   * Loads the InputDocumentFileLocation for a stored document.
+   * Re-fetching the message first guarantees a fresh `fileReference`.
+   */
+  async getDocumentLocation(messageId) {
+    const message = await this.getMessageById(messageId);
+    const document = message.document ?? message.media?.document;
+    if (!document) {
+      throw upstream(`Telegram message ${messageId} does not contain a document`, {
+        tgMessageId: messageId,
+      });
+    }
+    const { Api } = await import('teleproto');
+    const location = new Api.InputDocumentFileLocation({
+      id: document.id,
+      accessHash: document.accessHash,
+      fileReference: document.fileReference,
+      thumbSize: '',
+    });
+    return { document, location, message };
+  }
+
+  /**
+   * Streams `[start, end)` of a document (end exclusive) as async chunks.
+   *
+   * Telegram's offsets must be 4 KiB aligned, so the download is started at
+   * the aligned floor and the leading bytes are trimmed here. Chunks are
+   * never larger than `chunkSize`, so peak RAM stays bounded regardless of
+   * the requested range length.
+   *
+   * @param {{ location: unknown, size: number, messageId: number } | number} target
+   *   A document handle from getDocumentLocation(), or a bare Telegram message id
+   * @param {number} start inclusive byte offset
+   * @param {number} end exclusive byte offset
+   * @param {{ signal?: AbortSignal }} [options]
+   */
+  async *iterRange(target, start, end, { signal } = {}) {
+    if (!Number.isInteger(start) || !Number.isInteger(end) || start < 0 || end <= start) {
+      throw new RangeError(`Invalid byte range ${start}-${end}`);
+    }
+    const resolved =
+      typeof target === 'number' || typeof target === 'string'
+        ? await this.getDocumentLocation(Number(target))
+        : target;
+    const { location, document } = resolved;
+    const totalSize =
+      resolved.size ??
+      Number(document?.size ?? (await this.getMessageById(resolved.messageId)).document?.size);
+    if (end > totalSize) {
+      throw new RangeError(
+        `Range end ${end} exceeds Telegram document size ${totalSize} for message ${resolved.messageId}`,
+      );
+    }
+
+    const alignedStart = start - (start % MIN_CHUNK_SIZE);
+    let skip = start - alignedStart;
+    let cursor = alignedStart;
+
+    const iterator = this.client.iterDownload(location, {
+      offset: alignedStart,
+      limit: end - alignedStart,
+      requestSize: this.chunkSize,
+      ...(document?.dcId ? { dcId: document.dcId } : {}),
+      ...(signal ? { signal } : {}),
+    });
+
+    try {
+      for await (const rawChunk of iterator) {
+        if (signal?.aborted) return;
+        let chunk = rawChunk;
+        if (skip > 0) {
+          if (chunk.length <= skip) {
+            skip -= chunk.length;
+            continue;
+          }
+          chunk = chunk.subarray(skip);
+          skip = 0;
+        }
+        // Never emit bytes past the requested end.
+        const remaining = end - cursor;
+        if (remaining <= 0) return;
+        if (chunk.length > remaining) chunk = chunk.subarray(0, remaining);
+        cursor += chunk.length;
+        if (chunk.length > 0) yield chunk;
+        if (cursor >= end) return;
+      }
+    } finally {
+      if (typeof iterator.return === 'function') {
+        await iterator.return().catch(() => {});
+      }
+    }
+  }
+
+  /** Fetches an entire document into memory (thumbnails only: keep them small). */
+  async downloadBuffer(messageId, { maxBytes = 512 * 1024 } = {}) {
+    const { document } = await this.getDocumentLocation(messageId);
+    const size = Number(document.size);
+    if (size > maxBytes) {
+      throw upstream(`Thumbnail message ${messageId} is unexpectedly large (${size} bytes)`);
+    }
+    const parts = [];
+    for await (const chunk of this.iterRange(messageId, 0, size)) parts.push(chunk);
+    return Buffer.concat(parts);
+  }
+
+  /** Deletes messages in the channel, ignoring already-deleted ids. */
+  async deleteMessages(ids) {
+    const wanted = ids.filter((id) => Number.isInteger(id) && id > 0);
+    if (wanted.length === 0) return { deleted: [] };
+    await this.ensureConnected();
+    try {
+      await this.client.deleteMessages(this.channel.value, wanted, { revoke: true });
+      log.info('deleted Telegram messages', { ids: wanted });
+      return { deleted: wanted };
+    } catch (error) {
+      if (isRpcError(error) && /MESSAGE_ID_INVALID|MESSAGE_DELETE_FORBIDDEN/.test(error.errorMessage)) {
+        log.warn('Telegram reported missing messages during delete', {
+          ids: wanted,
+          ...errorContext(error),
+        });
+        return { deleted: [], skipped: wanted };
+      }
+      throw upstream('Telegram delete failed', errorContext(error));
+    }
+  }
+
+  /** Best-effort connectivity probe used by /ping when ?deep=1. */
+  async probe() {
+    await this.ensureConnected();
+    const startedAt = Date.now();
+    await this.client.getMe();
+    return { latencyMs: Date.now() - startedAt };
+  }
+
+  /** Snapshot used by /health without forcing a connection. */
+  status() {
+    return {
+      connected: Boolean(this._client?.connected),
+      channel: this.channel.display,
+    };
+  }
+
+  async close() {
+    if (this._client?.connected) await this._client.disconnect();
+  }
+}

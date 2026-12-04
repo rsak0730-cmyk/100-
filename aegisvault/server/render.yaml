@@ -1,0 +1,38 @@
+# Render blueprint. Point Render at the repository root; it will pick up this
+# file automatically when you create the service from a Blueprint.
+services:
+  - type: web
+    name: aegisvault-bridge
+    runtime: node
+    plan: free
+    region: oregon
+    rootDir: aegisvault/server
+    buildCommand: npm ci --omit=dev
+    startCommand: npm start
+    healthCheckPath: /ping
+    autoDeploy: true
+    envVars:
+      - key: NODE_VERSION
+        value: "22"
+      - key: MAX_UPLOAD_MB
+        value: "1900"
+      - key: MAX_CONCURRENT_STREAMS
+        value: "4"
+      - key: LOG_LEVEL
+        value: info
+      # Secrets are set once in the Render dashboard (sync: false keeps them
+      # out of git).
+      - key: VAULT_API_SECRET
+        sync: false
+      - key: TG_API_ID
+        sync: false
+      - key: TG_API_HASH
+        sync: false
+      - key: TG_SESSION_STRING
+        sync: false
+      - key: TG_CHANNEL_ID
+        sync: false
+      - key: SUPABASE_URL
+        sync: false
+      - key: SUPABASE_SERVICE_ROLE_KEY
+        sync: false

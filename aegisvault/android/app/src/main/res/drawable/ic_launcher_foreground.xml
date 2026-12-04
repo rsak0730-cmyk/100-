@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Shield -->
+    <path
+        android:fillColor="#35E6D0"
+        android:fillAlpha="0.16"
+        android:pathData="M54,26 L76,34 L76,54 C76,66 66,76 54,82 C42,76 32,66 32,54 L32,34 Z" />
+    <path
+        android:strokeColor="#35E6D0"
+        android:strokeWidth="2.4"
+        android:pathData="M54,26 L76,34 L76,54 C76,66 66,76 54,82 C42,76 32,66 32,54 L32,34 Z" />
+    <!-- Keyhole -->
+    <path
+        android:fillColor="#8B6CFF"
+        android:pathData="M54,44 m-5,0 a5,5 0 1,0 10,0 a5,5 0 1,0 -10,0" />
+    <path
+        android:fillColor="#8B6CFF"
+        android:pathData="M51.6,48.5 L56.4,48.5 L57.6,62 L50.4,62 Z" />
+    <!-- Orbit accent -->
+    <path
+        android:strokeColor="#8B6CFF"
+        android:strokeWidth="1.6"
+        android:strokeAlpha="0.75"
+        android:pathData="M30,66 C42,88 66,88 78,66" />
+</vector>

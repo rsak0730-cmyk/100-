@@ -1,0 +1,176 @@
+import 'dotenv/config';
+
+/**
+ * Central configuration loader.
+ *
+ * Every value is read once at boot so that a missing secret fails fast and
+ * loudly instead of producing a half-working deployment on Render.
+ */
+
+const DEFAULTS = {
+  PORT: '3000',
+  MAX_UPLOAD_MB: '1900',
+  MAX_CONCURRENT_STREAMS: '4',
+  STREAM_QUEUE_TIMEOUT_MS: '30000',
+  TEMP_DIR_TTL_MS: '900000',
+  LOG_LEVEL: 'info',
+  CORS_ORIGIN: '*',
+};
+
+function readString(name, { required = true, fallback } = {}) {
+  const raw = process.env[name];
+  const value = raw === undefined || raw === null ? '' : String(raw).trim();
+  if (value.length > 0) return value;
+  if (required) {
+    throw new Error(
+      `Missing required environment variable ${name}. ` +
+        'Copy .env.example to .env and fill it in (see README).',
+    );
+  }
+  return fallback ?? '';
+}
+
+function readInt(name, { required = false, fallback, min, max } = {}) {
+  const raw = process.env[name] ?? (required ? undefined : (fallback ?? DEFAULTS[name]));
+  if (raw === undefined || raw === '') {
+    if (required) throw new Error(`Missing required environment variable ${name}`);
+    return fallback;
+  }
+  const value = Number.parseInt(String(raw).trim(), 10);
+  if (!Number.isFinite(value)) {
+    throw new Error(`Environment variable ${name} must be an integer, got "${raw}"`);
+  }
+  if (min !== undefined && value < min) {
+    throw new Error(`Environment variable ${name} must be >= ${min}, got ${value}`);
+  }
+  if (max !== undefined && value > max) {
+    throw new Error(`Environment variable ${name} must be <= ${max}, got ${value}`);
+  }
+  return value;
+}
+
+function parseChannelId(raw) {
+  if (!raw) throw new Error('TG_CHANNEL_ID is required');
+  const trimmed = raw.trim();
+  // Public channels may be addressed by @username, private ones by their
+  // marked numeric id (-100xxxxxxxxxx).
+  if (trimmed.startsWith('@')) return { kind: 'username', value: trimmed };
+  if (/^-?\d+$/.test(trimmed)) {
+    const numeric = Number(trimmed);
+    if (!Number.isSafeInteger(numeric)) {
+      throw new Error('TG_CHANNEL_ID numeric value is too large to be a Telegram id');
+    }
+    if (numeric >= 0) {
+      throw new Error(
+        'TG_CHANNEL_ID for a channel must be negative (-100...). Users and groups are not supported.',
+      );
+    }
+    return { kind: 'id', value: numeric, raw: trimmed };
+  }
+  throw new Error(
+    `TG_CHANNEL_ID must be a -100... numeric id or an @username, got "${trimmed}"`,
+  );
+}
+
+/**
+ * Builds the immutable config object. Exported as a factory so that tests can
+ * inject a custom environment.
+ */
+export function loadConfig(env = process.env) {
+  const previous = { ...process.env };
+  if (env !== process.env) Object.assign(process.env, env);
+  try {
+    const port = Number.parseInt(process.env.PORT ?? DEFAULTS.PORT, 10);
+    if (!Number.isInteger(port) || port <= 0 || port > 65535) {
+      throw new Error(`PORT must be a valid TCP port, got "${process.env.PORT}"`);
+    }
+
+    const apiIdRaw = readString('TG_API_ID');
+    const apiId = Number.parseInt(apiIdRaw, 10);
+    if (!Number.isInteger(apiId) || apiId <= 0) {
+      throw new Error(`TG_API_ID must be a positive integer, got "${apiIdRaw}"`);
+    }
+
+    const vaultSecret = readString('VAULT_API_SECRET');
+    if (vaultSecret.length < 16) {
+      throw new Error(
+        'VAULT_API_SECRET must be at least 16 characters; generate one with ' +
+          '`node -e "console.log(crypto.randomBytes(32).toString(\'hex\'))"`',
+      );
+    }
+
+    // Supabase is optional in development (the in-memory store takes over) but
+    // mandatory in production, where losing metadata across restarts matters.
+    const isProduction = (process.env.NODE_ENV ?? 'development') === 'production';
+    const supabaseUrl = readString('SUPABASE_URL', { required: isProduction });
+    const supabaseKey = readString('SUPABASE_SERVICE_ROLE_KEY', {
+      required: isProduction && supabaseUrl.length > 0,
+    });
+    if (supabaseUrl && !/^https?:\/\//.test(supabaseUrl)) {
+      throw new Error('SUPABASE_URL must start with http:// or https://');
+    }
+    if (Boolean(supabaseUrl) !== Boolean(supabaseKey)) {
+      throw new Error('SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY must be set together');
+    }
+
+    const maxUploadMb = readInt('MAX_UPLOAD_MB', { fallback: Number(DEFAULTS.MAX_UPLOAD_MB), min: 1, max: 4000 });
+
+    return Object.freeze({
+      port,
+      apiBasePath: '/',
+      vaultSecret,
+      corsOrigin: readString('CORS_ORIGIN', { required: false, fallback: DEFAULTS.CORS_ORIGIN }),
+      telegram: Object.freeze({
+        apiId,
+        apiHash: readString('TG_API_HASH'),
+        session: readString('TG_SESSION_STRING'),
+        channel: Object.freeze(parseChannelId(readString('TG_CHANNEL_ID'))),
+      }),
+      supabase: Object.freeze({
+        url: supabaseUrl.replace(/\/+$/, ''),
+        serviceRoleKey: supabaseKey,
+      }),
+      limits: Object.freeze({
+        maxUploadBytes: maxUploadMb * 1024 * 1024,
+        maxUploadMb,
+        maxConcurrentStreams: readInt('MAX_CONCURRENT_STREAMS', {
+          fallback: Number(DEFAULTS.MAX_CONCURRENT_STREAMS),
+          min: 1,
+          max: 32,
+        }),
+        streamQueueTimeoutMs: readInt('STREAM_QUEUE_TIMEOUT_MS', {
+          fallback: Number(DEFAULTS.STREAM_QUEUE_TIMEOUT_MS),
+          min: 1000,
+          max: 300000,
+        }),
+        tempDirTtlMs: readInt('TEMP_DIR_TTL_MS', {
+          fallback: Number(DEFAULTS.TEMP_DIR_TTL_MS),
+          min: 60000,
+          max: 86400000,
+        }),
+      }),
+      logLevel: readString('LOG_LEVEL', { required: false, fallback: DEFAULTS.LOG_LEVEL }),
+      nodeEnv: process.env.NODE_ENV ?? 'development',
+    });
+  } finally {
+    if (env !== process.env) {
+      for (const key of Object.keys(process.env)) {
+        if (!(key in previous)) delete process.env[key];
+      }
+      Object.assign(process.env, previous);
+    }
+  }
+}
+
+let cached = null;
+
+/** Returns the process-wide config, loading it on first use. */
+export function getConfig() {
+  if (!cached) cached = loadConfig();
+  return cached;
+}
+
+/** Test helper: forget the cached config. */
+export function resetConfig() {
+  cached = null;
+}

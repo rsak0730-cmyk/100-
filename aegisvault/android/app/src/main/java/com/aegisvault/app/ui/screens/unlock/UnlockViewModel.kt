@@ -1,0 +1,146 @@
+package com.aegisvault.app.ui.screens.unlock
+
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.aegisvault.app.core.crypto.VaultCryptoEngine
+import com.aegisvault.app.core.security.VaultSession
+import com.aegisvault.app.di.AppContainer
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+/**
+ * Drives first-run setup and unlock.
+ *
+ * Security-relevant choices:
+ *  - PBKDF2 runs on Dispatchers.Default (CPU bound, ~1 s at 210k iterations)
+ *  - the PIN CharArray is wiped after derivation
+ *  - the vault key is handed to [VaultSession] which owns its lifetime
+ */
+class UnlockViewModel(private val container: AppContainer) : ViewModel() {
+
+    data class UiState(
+        val needsSetup: Boolean = false,
+        val isBusy: Boolean = false,
+        val error: String? = null,
+        val biometricAvailable: Boolean = false,
+        val biometricEnrolled: Boolean = false,
+        val unlocked: Boolean = false,
+    )
+
+    private val session: VaultSession = container.session
+    private val keyStore = container.keyStore
+
+    private val _state = MutableStateFlow(UiState())
+    val state: StateFlow<UiState> = _state.asStateFlow()
+
+    init {
+        _state.value = UiState(
+            needsSetup = !keyStore.isInitialised,
+            biometricAvailable = false,
+            biometricEnrolled = keyStore.hasBiometricCache(),
+        )
+    }
+
+    fun setBiometricAvailability(available: Boolean) {
+        _state.value = _state.value.copy(biometricAvailable = available)
+    }
+
+    /** First launch: create a brand new random vault key wrapped by the PIN. */
+    fun createVault(pin: String) {
+        if (pin.length < 6) {
+            _state.value = _state.value.copy(error = "Use at least 6 digits")
+            return
+        }
+        performBusy {
+            val vaultKey = VaultCryptoEngine.newVaultKey()
+            val chars = pin.toCharArray()
+            try {
+                withContext(Dispatchers.Default) {
+                    keyStore.saveVault(chars, vaultKey)
+                }
+                session.unlock(vaultKey)
+            } finally {
+                chars.fill('\u0000')
+            }
+        }
+    }
+
+    fun unlockWithPin(pin: String) {
+        if (pin.isBlank()) return
+        _state.value = _state.value.copy(isBusy = true, error = null)
+        viewModelScope.launch {
+            val chars = pin.toCharArray()
+            val vaultKey = try {
+                withContext(Dispatchers.Default) { keyStore.unlock(chars) }
+            } finally {
+                chars.fill('\u0000')
+            }
+            if (vaultKey == null) {
+                _state.value = _state.value.copy(isBusy = false, error = "Wrong PIN")
+                return@launch
+            }
+            session.unlock(vaultKey)
+            vaultKey.fill(0)
+            if (container.settings.biometricUnlock) {
+                session.keysOrNull()?.vaultKey?.let(keyStore::cacheForBiometrics)
+            }
+            _state.value = _state.value.copy(isBusy = false, unlocked = true, error = null)
+        }
+    }
+
+    /** Biometric path: only available after at least one successful PIN unlock. */
+    fun unlockWithBiometrics() {
+        val vaultKey = keyStore.biometricCachedKey() ?: run {
+            _state.value = _state.value.copy(error = "Enter your PIN once to enable biometrics")
+            return
+        }
+        session.unlock(vaultKey)
+        vaultKey.fill(0)
+        _state.value = _state.value.copy(unlocked = true, error = null)
+    }
+
+    fun lock() {
+        session.lock()
+        if (!container.settings.biometricUnlock) keyStore.clearBiometricKey()
+        container.repository.unbind()
+        _state.value = _state.value.copy(unlocked = false)
+    }
+
+    fun clearError() {
+        _state.value = _state.value.copy(error = null)
+    }
+
+    /** Surfaces a UI-level validation error (PIN mismatch, etc.). */
+    fun showError(message: String) {
+        _state.value = _state.value.copy(error = message)
+    }
+
+    /** Wipes the vault: removes the wrapped key. Files become unreadable. */
+    fun resetVault() {
+        keyStore.wipe()
+        session.lock()
+        container.repository.unbind()
+        _state.value = UiState(needsSetup = true)
+    }
+
+    private fun performBusy(block: suspend () -> Unit) {
+        _state.value = _state.value.copy(isBusy = true, error = null)
+        viewModelScope.launch {
+            try {
+                block()
+                bindRepository()
+                _state.value = _state.value.copy(isBusy = false, unlocked = true)
+            } catch (t: Throwable) {
+                _state.value = _state.value.copy(isBusy = false, error = t.message ?: "Failed")
+            }
+        }
+    }
+
+    private fun bindRepository() {
+        session.keysOrNull()?.metaKey?.let(container.repository::bindCodec)
+    }
+}

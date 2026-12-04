@@ -1,0 +1,104 @@
+package com.aegisvault.app.data.remote
+
+import com.aegisvault.app.data.remote.dto.DeleteResponse
+import com.aegisvault.app.data.remote.dto.HealthResponse
+import com.aegisvault.app.data.remote.dto.ItemResponse
+import com.aegisvault.app.data.remote.dto.ItemsResponse
+import com.aegisvault.app.data.remote.dto.PatchItemRequest
+import com.aegisvault.app.data.remote.dto.PingResponse
+import okhttp3.MultipartBody
+import okhttp3.RequestBody
+import okhttp3.ResponseBody
+import retrofit2.Response
+import retrofit2.http.Body
+import retrofit2.http.DELETE
+import retrofit2.http.GET
+import retrofit2.http.Header
+import retrofit2.http.Multipart
+import retrofit2.http.PATCH
+import retrofit2.http.POST
+import retrofit2.http.Part
+import retrofit2.http.Path
+import retrofit2.http.Query
+import retrofit2.http.Streaming
+
+/**
+ * Retrofit contract for the AegisVault Bridge.
+ *
+ * `@Streaming` is mandatory for `/stream/:id`: without it Retrofit buffers the
+ * whole body before returning, which defeats byte-range video playback.
+ */
+interface VaultApi {
+
+    @GET("ping")
+    suspend fun ping(): Response<PingResponse>
+
+    @GET("health")
+    suspend fun health(@Header("Authorization") bearer: String): Response<HealthResponse>
+
+    @GET("items")
+    suspend fun items(
+        @Header("Authorization") bearer: String,
+        @Query("category") category: String? = null,
+        @Query("folder_id") folderId: String? = null,
+        @Query("tag") tag: String? = null,
+        @Query("limit") limit: Int = 500,
+        @Query("offset") offset: Int = 0,
+    ): Response<ItemsResponse>
+
+    @GET("items/{id}")
+    suspend fun item(
+        @Header("Authorization") bearer: String,
+        @Path("id") id: String,
+    ): Response<ItemResponse>
+
+    @PATCH("items/{id}")
+    suspend fun patchItem(
+        @Header("Authorization") bearer: String,
+        @Path("id") id: String,
+        @Body body: PatchItemRequest,
+    ): Response<ItemResponse>
+
+    @DELETE("items/{id}")
+    suspend fun deleteItem(
+        @Header("Authorization") bearer: String,
+        @Path("id") id: String,
+    ): Response<DeleteResponse>
+
+    @Multipart
+    @POST("upload")
+    suspend fun upload(
+        @Header("Authorization") bearer: String,
+        @Part file: MultipartBody.Part,
+        @Part thumbnail: MultipartBody.Part?,
+        @Part("encrypted_name") encryptedName: RequestBody,
+        @Part("category") category: RequestBody,
+        @Part("folder_id") folderId: RequestBody?,
+        @Part("tags") tags: RequestBody,
+        @Part("mime_type") mimeType: RequestBody,
+        @Part("size_bytes") sizeBytes: RequestBody,
+        @Part("iv_hex") ivHex: RequestBody,
+        @Part("thumb_iv_hex") thumbIvHex: RequestBody?,
+    ): Response<ItemResponse>
+
+    /** Range-capable ciphertext stream; used by the custom ExoPlayer source. */
+    @Streaming
+    @GET("stream/{messageId}")
+    suspend fun stream(
+        @Header("Authorization") bearer: String,
+        @Path("messageId") messageId: Long,
+        @Header("Range") range: String? = null,
+    ): Response<ResponseBody>
+
+    /** Debug helper: how the server resolves a Range header. */
+    @GET("stream/{messageId}/describe")
+    suspend fun describeRange(
+        @Header("Authorization") bearer: String,
+        @Path("messageId") messageId: Long,
+        @Header("Range") range: String? = null,
+    ): Response<ResponseBody>
+
+    companion object {
+        fun bearer(secret: String): String = "Bearer $secret"
+    }
+}

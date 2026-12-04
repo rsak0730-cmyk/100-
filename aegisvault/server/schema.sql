@@ -1,0 +1,78 @@
+-- ---------------------------------------------------------------------------
+-- AegisVault Bridge - Supabase schema
+-- Run this in the Supabase SQL editor (Dashboard -> SQL -> New query).
+-- The service uses the service_role key, which bypasses RLS. RLS is enabled
+-- with no policies so that the anon/public key can never read vault metadata.
+-- ---------------------------------------------------------------------------
+
+create extension if not exists "pgcrypto";
+
+create table if not exists public.vault_items (
+    id                uuid primary key default gen_random_uuid(),
+    -- AES-GCM ciphertext of the real filename, produced on the device.
+    -- Format is opaque to the server: v1:<iv-b64>:<ciphertext-b64>
+    encrypted_name    text        not null,
+    -- PHOTOS | VIDEOS | DOCS | APKS | AUDIO | OTHER
+    category          text        not null default 'OTHER',
+    -- Virtual folder identifier. NULL means "Unsorted".
+    folder_id         text,
+    -- Opaque, client-encrypted tag strings.
+    tags              text[]      not null default '{}',
+    -- Original (plaintext) mime type, used to choose the in-app viewer.
+    mime_type         text        not null default 'application/octet-stream',
+    -- Size of the *ciphertext* in bytes. AES-CTR keeps this equal to the
+    -- plaintext length, which lets HTTP ranges map 1:1 to the local file.
+    size_bytes        bigint      not null check (size_bytes >= 0),
+    -- 16 byte AES-CTR IV (hex) for the payload.
+    iv_hex            text        not null,
+    -- 12 byte AES-GCM IV (hex) for the encrypted thumbnail, if any.
+    thumb_iv_hex      text,
+    -- Telegram message ids inside TG_CHANNEL_ID.
+    tg_message_id     bigint      not null,
+    thumb_message_id  bigint,
+    created_at        timestamptz not null default now(),
+    updated_at        timestamptz not null default now()
+);
+
+comment on table public.vault_items is
+    'Metadata index for encrypted blobs stored in a private Telegram channel.';
+
+create index if not exists vault_items_category_created_idx
+    on public.vault_items (category, created_at desc);
+
+create index if not exists vault_items_folder_idx
+    on public.vault_items (folder_id);
+
+create index if not exists vault_items_created_idx
+    on public.vault_items (created_at desc);
+
+create index if not exists vault_items_tags_idx
+    on public.vault_items using gin (tags);
+
+create index if not exists vault_items_updated_idx
+    on public.vault_items (updated_at);
+
+-- Keep updated_at honest even when a client forgets to send it.
+create or replace function public.vault_items_touch_updated_at()
+returns trigger
+language plpgsql
+as $$
+begin
+    new.updated_at := now();
+    return new;
+end;
+$$;
+
+drop trigger if exists vault_items_touch_updated_at on public.vault_items;
+
+create trigger vault_items_touch_updated_at
+    before update on public.vault_items
+    for each row
+    execute function public.vault_items_touch_updated_at();
+
+-- Lock the table down: only the service role (used by this server) may touch it.
+alter table public.vault_items enable row level security;
+
+revoke all on public.vault_items from anon;
+revoke all on public.vault_items from authenticated;
+grant all on public.vault_items to service_role;
