@@ -100,7 +100,13 @@ class MainActivity : AppCompatActivity() {
 
     private val duress by lazy { com.aegisvault.app.core.security.DuressVault(this) }
 
-    /** True when the open vault is the decoy. Surfaced so Settings can badge it. */
+    /**
+     * True when the open vault is the decoy.
+     *
+     * Settings reads `repository.decoyActive` rather than this field — it has the
+     * container, not the Activity — but this copy keeps the Activity's own
+     * decisions (e.g. suppressing a real-vault prompt) from needing a lookup.
+     */
     @Volatile
     var decoyActive: Boolean = false
         private set

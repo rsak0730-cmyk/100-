@@ -395,6 +395,17 @@ fun SettingsScreen(
 
         Spacer(Modifier.height(16.dp))
 
+        // --- decoy banner --------------------------------------------------
+        if (state.decoyActive) {
+            // Without this the user cannot tell which vault they are editing,
+            // and would set a real PIN or server URL inside the decoy.
+            Text(
+                text = "Decoy vault open — settings changed here do not affect your real vault.",
+                style = MaterialTheme.typography.bodySmall,
+                color = palette.danger,
+                modifier = Modifier.padding(vertical = 6.dp),
+            )
+        }
         // --- messages -----------------------------------------------------
         state.error?.let {
             Text(

@@ -37,6 +37,8 @@ class SettingsViewModel(private val container: AppContainer) : ViewModel() {
         val intruderAlerts: Boolean = false,
         val virtualDrive: Boolean = true,
         val duressBusy: Boolean = false,
+        /** True when the open vault is the decoy; changes here are not the real ones. */
+        val decoyActive: Boolean = false,
         val serverStatus: ServerStatus = ServerStatus.IDLE,
         val serverLatencyMs: Long? = null,
         val error: String? = null,
@@ -68,6 +70,13 @@ class SettingsViewModel(private val container: AppContainer) : ViewModel() {
     }
 
     private val _state = MutableStateFlow(fromSettings())
+
+    init {
+        // `bindDecoy` runs before this ViewModel exists, so a single read here is
+        // enough; the vault cannot change identity while Settings is open.
+        _state.value = _state.value.copy(decoyActive = container.repository.decoyActive)
+    }
+
     val state: StateFlow<UiState> = _state.asStateFlow()
 
     private fun fromSettings(): UiState {

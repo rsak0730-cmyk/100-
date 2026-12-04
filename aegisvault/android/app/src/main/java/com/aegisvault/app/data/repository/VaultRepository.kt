@@ -55,6 +55,15 @@ class VaultRepository(
     @Volatile
     private var decoy: Boolean = false
 
+    /**
+     * Whether the decoy vault is currently open.
+     *
+     * Settings needs this to warn that changes made now edit the decoy's
+     * configuration, not the real vault's. Read from here rather than the
+     * Activity: the ViewModel has the container, not the Activity.
+     */
+    val decoyActive: Boolean get() = decoy
+
     fun bindCodec(metadataKey: ByteArray) {
         codec = MetadataCodec(metadataKey)
     }
