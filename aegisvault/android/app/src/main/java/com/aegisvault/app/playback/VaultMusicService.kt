@@ -35,12 +35,11 @@ import com.aegisvault.app.di.AppContainer
  *
  * ## Locking while playing
  *
- * `AutoLockController` deliberately does not stop playback: audio continuing
- * with the screen off is the whole point of the service. What it does do is wipe
- * the *in-memory* keys on lock, which stops new seeks from decrypting. The
- * currently buffered window keeps playing, then the player is stopped by
- * [onLocked]. That is the compromise between "music keeps playing" and "locking
- * actually locks".
+ * Locking clears the in-memory vault key, and `MainActivity.lockVault()` stops
+ * playback at the same time: the data source needs the key to serve *any* byte,
+ * so a locked player would either stall or return garbage. Failing closed is the
+ * only defensible behaviour for a vault. Music therefore stops on lock and
+ * resumes after the next unlock, which is also what the mini player shows.
  */
 class VaultMusicService : MediaSessionService() {
 
@@ -59,9 +58,13 @@ class VaultMusicService : MediaSessionService() {
                     DefaultDataSource.Factory(
                         this,
                         EncryptedStreamDataSource.Factory(
+                            // All three are providers, not captured values: the
+                            // service outlives Settings edits and locks, and a
+                            // key captured at onCreate would silently decrypt
+                            // with the wrong bytes after the vault was re-keyed.
                             httpClient = container.httpClient,
-                            bearer = "Bearer ${container.settings.apiSecret}",
-                            aesKey = currentKeyOrPlaceholder(),
+                            bearer = { "Bearer ${container.settings.apiSecret}" },
+                            aesKey = { container.session.keysOrNull()?.aesKey ?: ByteArray(32) },
                             baseUrl = { container.settings.normalizedBaseUrl() },
                         ),
                     ),
@@ -133,16 +136,6 @@ class VaultMusicService : MediaSessionService() {
         mediaSession = null
         super.onDestroy()
     }
-
-    /**
-     * Resolves the payload key, falling back to a zero key when locked.
-     *
-     * A zero key cannot decrypt anything, which is exactly right: if the service
-     * is somehow recreated while locked, playback fails closed rather than
-     * serving garbage that looks like media corruption to the user.
-     */
-    private fun currentKeyOrPlaceholder(): ByteArray =
-        container.session.keysOrNull()?.aesKey ?: ByteArray(32)
 
     companion object {
         private const val TAG = "VaultMusicService"

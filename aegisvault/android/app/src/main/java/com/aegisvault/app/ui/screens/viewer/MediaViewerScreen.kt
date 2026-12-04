@@ -324,8 +324,10 @@ private fun ExoVideoSurface(
     val player = remember(item.id, keys) {
         val dataSourceFactory = com.aegisvault.app.core.player.EncryptedStreamDataSource.Factory(
             httpClient = container.httpClient,
-            bearer = "Bearer ${container.settings.apiSecret}",
-            aesKey = keys.aesKey,
+            // Providers, matching the service: the viewer can outlive a Settings
+            // edit, and lambda capture keeps the current secret without a rebuild.
+            bearer = { "Bearer ${container.settings.apiSecret}" },
+            aesKey = { keys.aesKey },
             baseUrl = { container.settings.normalizedBaseUrl() },
         )
         androidx.media3.exoplayer.ExoPlayer.Builder(context)

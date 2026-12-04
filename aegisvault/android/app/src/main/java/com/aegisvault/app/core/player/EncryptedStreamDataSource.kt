@@ -37,8 +37,14 @@ import javax.crypto.spec.SecretKeySpec
  */
 class EncryptedStreamDataSource(
     private val httpClient: OkHttpClient,
-    private val bearer: String,
-    private val aesKey: ByteArray,
+    /** Resolved per request so a Settings change takes effect without a restart. */
+    private val bearer: () -> String,
+    /**
+     * Resolved on every open, never captured once: the service can outlive a
+     * lock, and a stale key would decrypt ciphertext into garbage that looks
+     * like a corrupt file.
+     */
+    private val aesKey: () -> ByteArray,
     private val baseUrl: () -> String,
 ) : BaseDataSource(true) {
 
@@ -90,7 +96,7 @@ class EncryptedStreamDataSource(
 
         val request = Request.Builder()
             .url("${baseUrl().trimEnd('/')}/stream/$messageId")
-            .header("Authorization", bearer)
+            .header("Authorization", bearer())
             .header("Range", rangeHeader)
             .header("Accept-Encoding", "identity")
             .build()
@@ -161,7 +167,7 @@ class EncryptedStreamDataSource(
         cipher = Cipher.getInstance("AES/CTR/NoPadding").apply {
             init(
                 Cipher.DECRYPT_MODE,
-                SecretKeySpec(aesKey, "AES"),
+                SecretKeySpec(aesKey(), "AES"),
                 IvParameterSpec(AesCtrEngine.ivForBlock(iv, blockIndex)),
             )
         }
@@ -236,8 +242,14 @@ class EncryptedStreamDataSource(
     /** Creates data sources for one item; the key stays out of the URI. */
     class Factory(
         private val httpClient: OkHttpClient,
-        private val bearer: String,
-        private val aesKey: ByteArray,
+        /** Resolved per request so a Settings change takes effect without a restart. */
+    private val bearer: () -> String,
+        /**
+     * Resolved on every open, never captured once: the service can outlive a
+     * lock, and a stale key would decrypt ciphertext into garbage that looks
+     * like a corrupt file.
+     */
+    private val aesKey: () -> ByteArray,
         private val baseUrl: () -> String,
     ) : androidx.media3.datasource.DataSource.Factory {
 
