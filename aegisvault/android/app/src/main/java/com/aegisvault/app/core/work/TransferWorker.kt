@@ -8,7 +8,7 @@ import androidx.work.ForegroundInfo
 import androidx.work.WorkerParameters
 import androidx.work.workDataOf
 import com.aegisvault.app.core.download.VaultDownloader
-import com.aegisvault.app.core.network.NetworkModule
+import com.aegisvault.app.AegisVaultApplication
 import com.aegisvault.app.core.security.VaultSession
 import com.aegisvault.app.data.local.AegisDatabase
 import com.aegisvault.app.data.prefs.SecureSettings
@@ -54,9 +54,12 @@ class TransferWorker(
         val settings = SecureSettings(applicationContext)
         if (!settings.state.value.isConfigured) return@withContext Result.failure()
 
-        // The key cannot be recovered in a fresh process; a retry would only
-        // fail again, so this is permanent.
-        val keys = VaultSession.keysOrNull() ?: return@withContext Result.failure(
+        // The key cannot be recovered in a fresh process, and a retry would only
+        // fail again, so this failure is permanent. The session lives in the
+        // application container: a worker that starts a new process gets a new
+        // container whose session is locked, which is exactly what we refuse.
+        val container = (applicationContext as AegisVaultApplication).container
+        val keys = container.session.keysOrNull() ?: return@withContext Result.failure(
             workDataOf(KEY_ERROR to "The vault was locked before the download finished."),
         )
 
@@ -67,7 +70,6 @@ class TransferWorker(
 
         setForeground(createForegroundInfo(progress = 0f))
 
-        val api: VaultApi = NetworkModule(settings).api()
         val downloader = VaultDownloader(applicationContext)
 
         try {
@@ -80,10 +82,12 @@ class TransferWorker(
                 mimeType = entity.mimeType,
                 bearerProvider = { VaultApi.bearer(settings.apiSecret) },
                 baseUrlProvider = { settings.normalizedBaseUrl() },
+                // `onProgress` is a plain lambda, not a coroutine body, so
+                // setForeground (suspend) cannot be called here. setProgress is
+                // the supported update; the foreground notification shows a
+                // spinner rather than a frozen percentage.
                 onProgress = { progress ->
-                    // WorkManager coalesces setProgress; no need to throttle.
                     setProgress(workDataOf(KEY_PROGRESS to progress.fraction))
-                    runCatching { setForeground(createForegroundInfo(progress.fraction)) }
                 },
             )
             Result.success(workDataOf(KEY_URI to result.uri.toString()))
