@@ -159,6 +159,11 @@ fun AegisNavHost(
     var playlistPendingFor by remember { mutableStateOf<VaultItem?>(null) }
     var renameTargetId by remember { mutableStateOf<String?>(null) }
 
+    // Which name prompt is open. One state instead of a boolean per prompt:
+    // "new playlist" and "rename playlist" share a dialog and can never
+    // legitimately be open at the same time.
+    var createPrompt by remember { mutableStateOf<CreatePrompt?>(null) }
+
     // The controller's timeline is a plain list, so joining it against the
     // domain map is cheap enough to do on every playback emission.
     val queueDomain by container.playback.queueItems.collectAsStateWithLifecycle()
