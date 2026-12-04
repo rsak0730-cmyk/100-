@@ -29,24 +29,17 @@ Daemon will be stopped at the end of the build
 > Task :app:processDebugManifest
 > Task :app:preDebugUnitTestBuild UP-TO-DATE
 > Task :app:javaPreCompileDebugUnitTest
-> Task :app:processDebugManifestForPackage
 > Task :app:javaPreCompileDebug
+> Task :app:processDebugManifestForPackage
 > Task :app:processDebugResources
 
 > Task :app:kspDebugKotlin
 w: Class androidx.media3.common.util.UnstableApi is not an opt-in requirement marker
 
 > Task :app:compileDebugKotlin FAILED
-e: file:///home/runner/work/100-/100-/aegisvault/android/app/src/main/java/com/aegisvault/app/ui/navigation/AegisNavHost.kt:288:42 Unresolved reference 'createPrompt'.
-e: file:///home/runner/work/100-/100-/aegisvault/android/app/src/main/java/com/aegisvault/app/ui/navigation/AegisNavHost.kt:307:29 Unresolved reference 'createPrompt'.
-e: file:///home/runner/work/100-/100-/aegisvault/android/app/src/main/java/com/aegisvault/app/ui/navigation/AegisNavHost.kt:487:21 Unresolved reference 'createPrompt'.
-e: file:///home/runner/work/100-/100-/aegisvault/android/app/src/main/java/com/aegisvault/app/ui/navigation/AegisNavHost.kt:492:15 Unresolved reference 'createPrompt'.
-e: file:///home/runner/work/100-/100-/aegisvault/android/app/src/main/java/com/aegisvault/app/ui/navigation/AegisNavHost.kt:509:21 Unresolved reference 'createPrompt'.
-e: file:///home/runner/work/100-/100-/aegisvault/android/app/src/main/java/com/aegisvault/app/ui/navigation/AegisNavHost.kt:513:21 Unresolved reference 'createPrompt'.
-e: file:///home/runner/work/100-/100-/aegisvault/android/app/src/main/java/com/aegisvault/app/ui/navigation/AegisNavHost.kt:520:21 Unresolved reference 'createPrompt'.
-e: file:///home/runner/work/100-/100-/aegisvault/android/app/src/main/java/com/aegisvault/app/ui/navigation/AegisNavHost.kt:529:29 Unresolved reference 'createPrompt'.
-e: file:///home/runner/work/100-/100-/aegisvault/android/app/src/main/java/com/aegisvault/app/ui/navigation/AegisNavHost.kt:531:39 Unresolved reference 'createPrompt'.
-gradle/actions: Writing build results to /home/runner/work/_temp/.gradle-actions/build-results/__run_2-1796381714534.json
+e: file:///home/runner/work/100-/100-/aegisvault/android/app/src/main/java/com/aegisvault/app/core/work/TransferWorker.kt:73:42 No value passed for parameter 'httpClient'.
+e: file:///home/runner/work/100-/100-/aegisvault/android/app/src/main/java/com/aegisvault/app/core/work/TransferWorker.kt:90:21 Suspension functions can only be called within coroutine body.
+gradle/actions: Writing build results to /home/runner/work/_temp/.gradle-actions/build-results/__run_2-1796394316982.json
 
 FAILURE: Build failed with an exception.
 
@@ -61,5 +54,5 @@ Execution failed for task ':app:compileDebugKotlin'.
 > Run with --scan to get full insights.
 > Get more help at https://help.gradle.org.
 
-BUILD FAILED in 1m 59s
+BUILD FAILED in 1m 27s
 18 actionable tasks: 18 executed
