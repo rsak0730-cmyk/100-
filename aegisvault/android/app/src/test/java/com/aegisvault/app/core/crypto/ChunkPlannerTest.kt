@@ -44,8 +44,12 @@ class ChunkPlannerTest {
         val parts = ChunkPlanner.plan(size)
         assertEquals(2, parts.size)
         assertTrue(ChunkPlanner.requiresSplit(size))
-        // Evenly divided, so the second part is not a 1-byte runt.
-        assertTrue("second part must be substantial", parts[1].length > ChunkPlanner.MAX_SINGLE_PART_BYTES / 2)
+        // Evenly divided, so neither part is a 1-byte runt. The bound is >=, not
+        // >: an odd cap splits into ceil/floor halves and the floor half is
+        // exactly cap/2.
+        val half = ChunkPlanner.MAX_SINGLE_PART_BYTES / 2
+        assertTrue("first part must be substantial", parts[0].length >= half)
+        assertTrue("second part must be substantial", parts[1].length >= half)
     }
 
     @Test
@@ -76,9 +80,9 @@ class ChunkPlannerTest {
     }
 
     @Test
-    fun `a 1_9 GB file needs exactly two parts`() {
-        // 1.9 GB is the cap, so 1.9 GB + 1 is the smallest split; verify the
-        // count arithmetic rather than the boundary itself.
+    fun `a 2 GB file needs exactly two parts`() {
+        // 1.9 GB is the cap, so 2 GB is the smallest realistic split; the
+        // boundary itself is covered by the test above.
         val parts = ChunkPlanner.plan(2 * gb)
         assertEquals(2, parts.size)
     }
@@ -117,7 +121,10 @@ class ChunkPlannerTest {
 
     @Test
     fun `labels are one-based for humans`() {
-        val parts = ChunkPlanner.plan(3 * gb)
+        // 4.2e9 needs ceil(4.2/1.9) = 3 parts, so the last index is really the
+        // third one.
+        val parts = ChunkPlanner.plan(4_200_000_000L)
+        assertEquals(3, parts.size)
         assertEquals("part 1/3", ChunkPlanner.label(parts[0], parts.size))
         assertEquals("part 3/3", ChunkPlanner.label(parts[2], parts.size))
     }
