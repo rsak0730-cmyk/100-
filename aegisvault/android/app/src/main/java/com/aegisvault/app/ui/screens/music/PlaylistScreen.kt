@@ -19,15 +19,21 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.LibraryMusic
 import androidx.compose.material.icons.outlined.Shuffle
 import androidx.compose.material.icons.outlined.VolumeUp
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
@@ -47,6 +53,10 @@ import com.aegisvault.app.ui.theme.NeumTheme
  *
  * Removing a track from a playlist never deletes the file — the sheet says so
  * explicitly, because the two destructive-looking actions must not be confused.
+ *
+ * Rename and delete live here rather than on the shelf: a playlist only has a
+ * name and a set of tracks, and both are worth changing while looking at the
+ * contents.
  */
 @Composable
 fun PlaylistScreen(
@@ -54,11 +64,43 @@ fun PlaylistScreen(
     viewModel: MusicViewModel,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
+    onRename: () -> Unit = {},
+    onDelete: () -> Unit = {},
 ) {
     val palette = NeumTheme.colors
     val tracks by viewModel.playlistTracks.collectAsStateWithLifecycle()
+    var confirmDelete by remember { mutableStateOf(false) }
 
     LaunchedEffect(playlist.id) { viewModel.loadPlaylist(playlist.id) }
+
+    if (confirmDelete) {
+        AlertDialog(
+            onDismissRequest = { confirmDelete = false },
+            containerColor = palette.surface,
+            titleContentColor = palette.textPrimary,
+            textContentColor = palette.textSecondary,
+            title = { Text("Delete \"${playlist.name}\"?") },
+            text = {
+                Text(
+                    text = "The playlist is removed. Its tracks stay in the vault and are not deleted.",
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmDelete = false
+                    onDelete()
+                }) {
+                    Text("Delete", color = palette.danger)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmDelete = false }) {
+                    Text("Cancel", color = palette.textTertiary)
+                }
+            },
+        )
+    }
 
     Column(
         modifier = modifier
@@ -90,6 +132,27 @@ fun PlaylistScreen(
                     style = MaterialTheme.typography.labelSmall,
                     color = palette.textTertiary,
                 )
+            }
+            NeumCircleButton(diameter = 36.dp, onClick = onRename) {
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = Icons.Outlined.Edit,
+                        contentDescription = "Rename playlist",
+                        tint = palette.textSecondary,
+                        modifier = Modifier.size(16.dp),
+                    )
+                }
+            }
+            Spacer(Modifier.width(8.dp))
+            NeumCircleButton(diameter = 36.dp, onClick = { confirmDelete = true }) {
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = Icons.Outlined.Delete,
+                        contentDescription = "Delete playlist",
+                        tint = palette.danger,
+                        modifier = Modifier.size(16.dp),
+                    )
+                }
             }
         }
 

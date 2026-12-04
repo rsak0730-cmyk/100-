@@ -53,6 +53,16 @@ class DownloadViewModel(private val container: AppContainer) : ViewModel() {
 
     private val jobs = ConcurrentHashMap<String, Job>()
 
+    /**
+     * The running batch loop.
+     *
+     * `jobs` is keyed per item and cannot express the loop itself, so a batch
+     * needs its own handle: without one, "Download Selected" twice would run two
+     * loops writing the same batch banner, and Cancel would leave the loop
+     * marching through the remaining items.
+     */
+    private var batchJob: Job? = null
+
     /** Starts one download. Re-downloading a finished item re-runs it. */
     fun download(item: VaultItem) {
         val keys = container.session.keysOrNull()
@@ -98,7 +108,17 @@ class DownloadViewModel(private val container: AppContainer) : ViewModel() {
     /** Downloads several items sequentially; the bridge is single-tenant. */
     fun downloadAll(items: List<VaultItem>) {
         if (items.isEmpty()) return
-        viewModelScope.launch {
+        if (batchJob?.isActive == true) {
+            _messages.trySend("A batch download is already running")
+            return
+        }
+        if (items.size == 1) {
+            // A one-item "batch" would render a "1 of 1" banner and suppress the
+            // single-file progress readout, so delegate to the normal path.
+            download(items.first())
+            return
+        }
+        batchJob = viewModelScope.launch {
             _batch.value = BatchState(active = true, total = items.size)
             var completed = 0
             items.forEachIndexed { index, item ->
@@ -169,6 +189,8 @@ class DownloadViewModel(private val container: AppContainer) : ViewModel() {
     }
 
     fun cancelAll() {
+        batchJob?.cancel()
+        batchJob = null
         jobs.values.forEach { it.cancel() }
         jobs.clear()
         _statuses.value = emptyMap()
@@ -195,6 +217,8 @@ class DownloadViewModel(private val container: AppContainer) : ViewModel() {
     )
 
     override fun onCleared() {
+        batchJob?.cancel()
+        batchJob = null
         jobs.values.forEach { it.cancel() }
         jobs.clear()
         super.onCleared()

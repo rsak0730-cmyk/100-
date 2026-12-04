@@ -47,6 +47,10 @@ import com.aegisvault.app.ui.theme.NeumTheme
  * A separate tab (rather than a filter chip over the file grid) is the right
  * shape here because music has a different primary action: you come here to
  * *play*, not to browse. The vault grid is for managing files.
+ *
+ * @param onTrackLongPress opens the per-track sheet. Adding a track to a
+ *        playlist needs a gesture that does not also start playback, so it is
+ *        the long-press rather than a trailing button on every row.
  */
 @Composable
 fun MusicScreen(
@@ -59,6 +63,7 @@ fun MusicScreen(
     onCreatePlaylist: () -> Unit,
     onOpenPlaylist: (VaultPlaylist) -> Unit,
     modifier: Modifier = Modifier,
+    onTrackLongPress: (VaultItem) -> Unit = {},
 ) {
     val palette = NeumTheme.colors
 
@@ -162,6 +167,7 @@ fun MusicScreen(
                     isCurrent = track.id == currentTrackId,
                     isPlaying = isPlaying && track.id == currentTrackId,
                     onClick = { onPlayTrack(index) },
+                    onLongClick = { onTrackLongPress(track) },
                 )
             }
         }
@@ -235,6 +241,7 @@ private fun TrackRow(
     isCurrent: Boolean,
     isPlaying: Boolean,
     onClick: () -> Unit,
+    onLongClick: (() -> Unit)? = null,
 ) {
     val palette = NeumTheme.colors
     NeumSurface(
@@ -243,6 +250,7 @@ private fun TrackRow(
         elevation = if (isCurrent) 3.dp else 5.dp,
         backgroundColor = if (isCurrent) palette.base else palette.surface,
         onClick = onClick,
+        onLongClick = onLongClick,
     ) {
         Row(
             modifier = Modifier

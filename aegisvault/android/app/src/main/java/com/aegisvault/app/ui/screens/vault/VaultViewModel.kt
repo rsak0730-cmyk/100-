@@ -9,9 +9,12 @@ import com.aegisvault.app.di.AppContainer
 import com.aegisvault.app.domain.model.VaultCategory
 import com.aegisvault.app.domain.model.VaultFolder
 import com.aegisvault.app.domain.model.VaultItem
+import com.aegisvault.app.domain.usecase.DeleteOriginalUseCase
 import com.aegisvault.app.domain.usecase.UploadFileUseCase
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -178,6 +181,10 @@ class VaultViewModel(private val container: AppContainer) : ViewModel() {
         uploadJob = viewModelScope.launch {
             _upload.value = UploadState(active = true, total = uris.size)
             var failures = 0
+            // Only the files that actually made it into the vault may have their
+            // original deleted; deleting the source of a failed upload would
+            // destroy the only copy.
+            val uploaded = mutableListOf<Uri>()
             uris.forEachIndexed { index, uri ->
                 val request = UploadFileUseCase.Request(
                     uri = uri,
@@ -196,6 +203,7 @@ class VaultViewModel(private val container: AppContainer) : ViewModel() {
                 }
                 when (result) {
                     is ApiResult.Success -> {
+                        uploaded += uri
                         _upload.value = _upload.value.copy(completed = index + 1)
                         repository.sync()
                     }
@@ -209,6 +217,35 @@ class VaultViewModel(private val container: AppContainer) : ViewModel() {
             _upload.value = _upload.value.copy(active = false, fraction = 1f)
             if (failures > 0) _events.trySend("$failures of ${uris.size} uploads failed")
             else _events.trySend("${uris.size} file(s) encrypted and stored")
+
+            // The setting was previously read by nothing at all. It now runs
+            // only for files that are verifiably in the vault.
+            if (uploaded.isNotEmpty() && container.settings.deleteOriginalsAfterUpload) {
+                requestOriginalDeletion(uploaded)
+            }
+        }
+    }
+
+    /**
+     * Prepares the delete-original step after a confirmed upload.
+     *
+     * `prepare` touches `MediaStore`, so it stays off the main thread. The
+     * result is published on the container rather than on this ViewModel: the
+     * Activity is the only thing that can launch an `IntentSender`, and it must
+     * be able to receive the request even if this destination has been
+     * recreated in the meantime.
+     */
+    private fun requestOriginalDeletion(uris: List<Uri>) {
+        viewModelScope.launch {
+            val plan = withContext(Dispatchers.IO) {
+                container.deleteOriginalUseCase.prepare(uris)
+            }
+            val request = DeleteOriginalUseCase.toRequest(plan)
+            if (request == null) {
+                _events.trySend("Uploaded, but the originals could not be removed automatically")
+                return@launch
+            }
+            container.pendingOriginalDeletion.value = request
         }
     }
 

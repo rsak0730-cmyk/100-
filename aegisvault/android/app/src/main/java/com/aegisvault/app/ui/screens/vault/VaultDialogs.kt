@@ -20,12 +20,14 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.DriveFileRenameOutline
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.FolderOff
 import androidx.compose.material.icons.outlined.Label
+import androidx.compose.material.icons.outlined.LibraryMusic
 import androidx.compose.material.icons.outlined.Sell
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
@@ -85,10 +87,19 @@ fun SheetScaffold(
                 ),
             contentAlignment = Alignment.BottomCenter,
         ) {
+            // The sheet itself must eat every tap. Without this the dismiss
+            // clickable on the backdrop also fires for taps that land on the
+            // panel, so the *first* tap on any button inside a sheet closed the
+            // sheet and the action never ran.
             NeumSurface(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(10.dp),
+                        .padding(10.dp)
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClick = {},
+                        ),
                     shape = RoundedCornerShape(26.dp),
                     elevation = 16.dp,
                     sheen = true,
@@ -267,7 +278,12 @@ private fun FolderRow(
     }
 }
 
-/** The long-press action sheet for one item. */
+/**
+ * The long-press action sheet for one item.
+ *
+ * @param onAddToPlaylist null for anything that is not audio; the row is hidden
+ *        rather than disabled, because a playlist of a PDF is not a thing.
+ */
 @Composable
 fun ItemActionsSheet(
     item: VaultItem,
@@ -278,6 +294,7 @@ fun ItemActionsSheet(
     onDownload: () -> Unit,
     onDelete: () -> Unit,
     onDismiss: () -> Unit,
+    onAddToPlaylist: (() -> Unit)? = null,
 ) {
     val palette = NeumTheme.colors
     var renaming by remember { mutableStateOf(false) }
@@ -334,6 +351,10 @@ fun ItemActionsSheet(
                 }
             } else {
                 ActionRow(Icons.Outlined.Folder, "Move to folder", onClick = { moving = true })
+            }
+
+            if (onAddToPlaylist != null) {
+                ActionRow(Icons.Outlined.LibraryMusic, "Add to playlist", onClick = onAddToPlaylist)
             }
 
             ActionRow(Icons.Outlined.Download, "Download offline", onClick = onDownload)
@@ -590,6 +611,217 @@ fun DownloadsSheet(
                     )
                 }
                 NeumDivider(Modifier.padding(vertical = 2.dp))
+            }
+        }
+    }
+}
+
+/**
+ * One-line text prompt.
+ *
+ * Used for "New playlist", "Rename playlist" and "New folder". Those consumed
+ * the same inline-field-then-confirm shape, and creating a playlist used to
+ * happen with no input at all (auto-named "Playlist N"), which is how it ended
+ * up with a rename as the only way to give it a real name.
+ *
+ * The dialog re-provides the theme for the same reason [SheetScaffold] does.
+ */
+@Composable
+fun NamePromptDialog(
+    title: String,
+    label: String,
+    initial: String = "",
+    confirmLabel: String = "Create",
+    onConfirm: (String) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    var text by remember { mutableStateOf(initial) }
+    AegisVaultTheme(mode = NeumTheme.mode) {
+        val palette = NeumTheme.colors
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = onDismiss,
+            containerColor = palette.surface,
+            titleContentColor = palette.textPrimary,
+            textContentColor = palette.textSecondary,
+            icon = {
+                Icon(
+                    imageVector = Icons.Outlined.Label,
+                    contentDescription = null,
+                    tint = palette.accent,
+                )
+            },
+            title = {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                )
+            },
+            text = {
+                NeumInset(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(12.dp),
+                    elevation = 4.dp,
+                    backgroundColor = palette.base,
+                ) {
+                    androidx.compose.foundation.text.BasicTextField(
+                        value = text,
+                        onValueChange = { text = it.take(64) },
+                        singleLine = true,
+                        textStyle = MaterialTheme.typography.bodyMedium.copy(color = palette.textPrimary),
+                        cursorBrush = androidx.compose.ui.graphics.SolidColor(palette.accent),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(12.dp),
+                        decorationBox = { inner ->
+                            Box {
+                                if (text.isEmpty()) {
+                                    Text(
+                                        text = label,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = palette.textTertiary,
+                                    )
+                                }
+                                inner()
+                            }
+                        },
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = { if (text.isNotBlank()) onConfirm(text.trim()) },
+                    enabled = text.isNotBlank(),
+                ) {
+                    Text(
+                        text = confirmLabel,
+                        color = if (text.isNotBlank()) palette.accent else palette.textTertiary,
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = onDismiss) {
+                    Text("Cancel", color = palette.textTertiary)
+                }
+            },
+        )
+    }
+}
+
+/** One choice in a [ChoiceSheet]. */
+data class SheetOption(
+    val id: String,
+    val label: String,
+    val supporting: String? = null,
+    val icon: ImageVector? = null,
+    val selected: Boolean = false,
+    val dividerBefore: Boolean = false,
+)
+
+/**
+ * A generic bottom sheet of single-line choices.
+ *
+ * Backs three screens: "Add to playlist" in the Music tab, "Move to playlist"
+ * in the vault's item sheet, and the new-playlist prompt that both can open.
+ * Returning the chosen id keeps the callers free of duplicated row painting.
+ */
+@Composable
+fun ChoiceSheet(
+    title: String,
+    options: List<SheetOption>,
+    onSelect: (String) -> Unit,
+    onDismiss: () -> Unit,
+    footnote: String? = null,
+    createLabel: String? = null,
+    onCreate: (() -> Unit)? = null,
+) {
+    SheetScaffold(
+        title = title,
+        onDismiss = onDismiss,
+        actionLabel = createLabel,
+        onAction = onCreate,
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
+            if (options.isEmpty() && footnote != null) {
+                Text(
+                    text = footnote,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = NeumTheme.colors.textTertiary,
+                    modifier = Modifier.padding(vertical = 6.dp),
+                )
+            }
+            LazyColumn(
+                modifier = Modifier.heightIn(max = 360.dp),
+                verticalArrangement = Arrangement.spacedBy(7.dp),
+            ) {
+                items(options, key = { it.id }) { option ->
+                    if (option.dividerBefore) {
+                        NeumDivider(Modifier.padding(vertical = 4.dp))
+                    }
+                    ChoiceRow(option = option, onClick = { onSelect(option.id) })
+                }
+            }
+            if (footnote != null && options.isNotEmpty()) {
+                Text(
+                    text = footnote,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = NeumTheme.colors.textTertiary,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ChoiceRow(option: SheetOption, onClick: () -> Unit) {
+    val palette = NeumTheme.colors
+    NeumSurface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(14.dp),
+        elevation = if (option.selected) 3.dp else 6.dp,
+        backgroundColor = if (option.selected) palette.base else palette.surface,
+        onClick = onClick,
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 11.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (option.icon != null) {
+                Icon(
+                    imageVector = option.icon,
+                    contentDescription = null,
+                    tint = if (option.selected) palette.accent else palette.textTertiary,
+                    modifier = Modifier.size(17.dp),
+                )
+                Spacer(Modifier.width(10.dp))
+            }
+            Column(Modifier.weight(1f)) {
+                Text(
+                    text = option.label,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = if (option.selected) palette.accent else palette.textPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (option.supporting != null) {
+                    Text(
+                        text = option.supporting,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = palette.textTertiary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+            if (option.selected) {
+                Icon(
+                    imageVector = Icons.Outlined.Check,
+                    contentDescription = null,
+                    tint = palette.accent,
+                    modifier = Modifier.size(16.dp),
+                )
             }
         }
     }

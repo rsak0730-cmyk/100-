@@ -13,8 +13,10 @@ import com.aegisvault.app.playback.PlaybackController
 import com.aegisvault.app.data.remote.NetworkModule
 import com.aegisvault.app.data.remote.VaultApi
 import com.aegisvault.app.data.repository.VaultRepository
+import com.aegisvault.app.domain.usecase.DeleteOriginalRequest
 import com.aegisvault.app.domain.usecase.DeleteOriginalUseCase
 import com.aegisvault.app.domain.usecase.UploadFileUseCase
+import kotlinx.coroutines.flow.MutableStateFlow
 import okhttp3.OkHttpClient
 
 /**
@@ -51,6 +53,19 @@ class AppContainer(context: Context) {
     }
 
     val deleteOriginalUseCase: DeleteOriginalUseCase by lazy { DeleteOriginalUseCase(appContext) }
+
+    /**
+     * A pending "remove the originals" decision, waiting for the Activity.
+     *
+     * Deliberately *not* on the vault ViewModel: `viewModel()` inside a
+     * `composable` is scoped to the nav back-stack entry, so an upload that
+     * finishes while the user is on Settings would raise the request on one
+     * instance while the Activity watched another, and the consent dialog would
+     * never appear. App scope also means the request survives the vault
+     * destination being recreated.
+     */
+    val pendingOriginalDeletion: MutableStateFlow<DeleteOriginalRequest?> =
+        MutableStateFlow(null)
 
     val imageLoader: RemoteImageLoader by lazy {
         RemoteImageLoader(appContext, httpClient, "Bearer ${settings.apiSecret}") {

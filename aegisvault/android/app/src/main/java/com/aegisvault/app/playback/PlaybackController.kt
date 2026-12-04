@@ -54,6 +54,14 @@ class PlaybackController(
         val currentIndex: Int = 0,
         /** `VaultItem.id` of the track on the deck, so lists can highlight it. */
         val currentMediaId: String? = null,
+        /**
+         * The live queue as the controller sees it.
+         *
+         * Media3 exposes the timeline only through the `Player` interface, so a
+         * queue screen has nothing to observe unless the snapshot carries it.
+         * Publishing it here keeps the queue UI a pure function of this state.
+         */
+        val mediaItems: List<MediaItem> = emptyList(),
     ) {
         val hasTrack: Boolean get() = title.isNotEmpty() || queueSize > 0
 
@@ -63,6 +71,19 @@ class PlaybackController(
 
     private val _state = MutableStateFlow(State())
     val state: StateFlow<State> = _state.asStateFlow()
+
+    /**
+     * The live queue, in playback order.
+     *
+     * A `MediaItem`'s metadata is not enough to draw a queue row: the id is
+     * there, but the duration subtitle and the download sheet key off the domain
+     * item. [play] therefore remembers what it was given, and the queue screen
+     * joins the controller's media items against this map. Items added one at a
+     * time ([playNext]) have no entry, which is why the screen falls back to the
+     * media metadata rather than assuming a hit.
+     */
+    private val _queueItems = MutableStateFlow<Map<String, VaultItem>>(emptyMap())
+    val queueItems: StateFlow<Map<String, VaultItem>> = _queueItems.asStateFlow()
 
     @Volatile
     private var controller: MediaController? = null
@@ -111,6 +132,7 @@ class PlaybackController(
         controller?.removeListener(listener)
         controller?.release()
         controller = null
+        _queueItems.value = emptyMap()
         _state.value = State()
     }
 
@@ -130,6 +152,7 @@ class PlaybackController(
         // notification can render on the first frame instead of flashing empty.
         val items = tracks.map { toMediaItem(it) }
         val safeIndex = startIndex.coerceIn(0, items.lastIndex)
+        _queueItems.value = tracks.associateBy { it.id }
 
         val active = controller
         if (active == null) {
@@ -148,7 +171,33 @@ class PlaybackController(
     suspend fun playNext(item: VaultItem) {
         val active = controller ?: return
         active.addMediaItem(active.currentMediaItemIndex.coerceAtLeast(0) + 1, toMediaItem(item))
+        _queueItems.value = _queueItems.value + (item.id to item)
         active.prepare()
+    }
+
+    /** Jumps to a queue position from the queue screen. */
+    fun seekToQueueIndex(index: Int) {
+        val active = controller ?: return
+        if (index !in 0 until active.mediaItemCount) return
+        active.seekTo(index, 0L)
+        active.play()
+    }
+
+    /**
+     * Drops one queue entry.
+     *
+     * Removing the item that is currently playing is refused rather than
+     * silently skipped: the transport is bound to the current media item, and
+     * removing it would either stop the player or jump to an unrelated track,
+     * neither of which is what "remove from queue" means.
+     */
+    fun removeFromQueue(index: Int): Boolean {
+        val active = controller ?: return false
+        if (index !in 0 until active.mediaItemCount) return false
+        if (index == active.currentMediaItemIndex) return false
+        active.removeMediaItem(index)
+        publishState(active)
+        return true
     }
 
     fun togglePlayPause() {
@@ -208,6 +257,7 @@ class PlaybackController(
     fun stop() {
         controller?.stop()
         controller?.clearMediaItems()
+        _queueItems.value = emptyMap()
         _state.value = State(connected = controller != null)
     }
 
@@ -230,6 +280,12 @@ class PlaybackController(
             queueSize = player.mediaItemCount,
             currentIndex = player.currentMediaItemIndex.coerceAtLeast(0),
             currentMediaId = player.currentMediaItem?.mediaId,
+            // `getMediaItemAt` throws for an out-of-range index rather than
+            // returning null, and the timeline can change between the count and
+            // the read (a removal from the queue screen, a track ending).
+            mediaItems = (0 until player.mediaItemCount).mapNotNull { index ->
+                runCatching { player.getMediaItemAt(index) }.getOrNull()
+            },
         )
     }
 

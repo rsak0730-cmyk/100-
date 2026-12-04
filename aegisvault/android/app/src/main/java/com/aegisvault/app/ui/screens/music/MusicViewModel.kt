@@ -65,11 +65,20 @@ class MusicViewModel(private val container: AppContainer) : ViewModel() {
         viewModelScope.launch { playback.play(items.shuffled(), startIndex = 0) }
     }
 
-    fun createPlaylist(name: String) {
+    /**
+     * Creates a playlist.
+     *
+     * @param onCreated receives the new id. The "New playlist" prompt that opens
+     *        from the add-to-playlist sheet needs it immediately: the user was
+     *        filing a track, so creating the list and then leaving the track
+     *        unfiled would be a dead end. The callback fires on the main thread.
+     */
+    fun createPlaylist(name: String, onCreated: ((String) -> Unit)? = null) {
         if (name.isBlank()) return
         viewModelScope.launch {
-            repository.createPlaylist(name)
+            val playlist = repository.createPlaylist(name)
             _messages.trySend("Playlist \"${name.trim()}\" created")
+            onCreated?.invoke(playlist.id)
         }
     }
 

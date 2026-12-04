@@ -290,14 +290,26 @@ private fun SculptedArtPlaceholder() {
 }
 
 /**
- * Queue sheet row: one track, tap to jump to it.
+ * Queue row: one entry, tap to jump to it.
+ *
+ * Takes display strings rather than a [VaultItem] because the authoritative
+ * queue is the `MediaController`'s timeline, and an entry queued with
+ * `playNext` may have no domain item behind it. Building the row from what the
+ * media item knows keeps one layout instead of a "known track" and an "unknown
+ * track" variant that drift apart.
+ *
+ * @param trailing optional end slot; the queue screen puts the remove control
+ *        there, and leaves it empty for the current track.
  */
 @Composable
 fun QueueRow(
-    item: VaultItem,
+    title: String,
+    subtitle: String?,
+    durationLabel: String,
     isCurrent: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    trailing: (@Composable () -> Unit)? = null,
 ) {
     val palette = NeumTheme.colors
     NeumSurface(
@@ -326,16 +338,16 @@ fun QueueRow(
             Spacer(Modifier.width(10.dp))
             Column(Modifier.weight(1f)) {
                 Text(
-                    text = item.displayName,
+                    text = title,
                     style = MaterialTheme.typography.bodyMedium,
                     fontWeight = if (isCurrent) FontWeight.SemiBold else FontWeight.Normal,
                     color = if (isCurrent) palette.accent else palette.textPrimary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
-                if (!item.artist.isNullOrBlank()) {
+                if (!subtitle.isNullOrBlank()) {
                     Text(
-                        text = item.artist,
+                        text = subtitle,
                         style = MaterialTheme.typography.labelSmall,
                         color = palette.textTertiary,
                         maxLines = 1,
@@ -343,11 +355,17 @@ fun QueueRow(
                     )
                 }
             }
-            Text(
-                text = item.durationLabel,
-                style = MaterialTheme.typography.labelSmall,
-                color = palette.textTertiary,
-            )
+            if (durationLabel.isNotEmpty()) {
+                Text(
+                    text = durationLabel,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = palette.textTertiary,
+                )
+            }
+            if (trailing != null) {
+                Spacer(Modifier.width(8.dp))
+                trailing()
+            }
         }
     }
 }

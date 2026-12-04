@@ -23,15 +23,19 @@ import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.activity.compose.BackHandler
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.Deselect
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.DownloadDone
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.GridView
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.SelectAll
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.ViewList
 import androidx.compose.material3.Icon
@@ -42,7 +46,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -55,6 +58,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.aegisvault.app.core.download.VaultDownloader
+import com.aegisvault.app.di.AppContainer
 import com.aegisvault.app.domain.model.VaultCategory
 import com.aegisvault.app.domain.model.VaultItem
 import com.aegisvault.app.ui.components.ItemRow
@@ -74,19 +78,29 @@ import com.aegisvault.app.ui.theme.NeumTheme
  * Layout is header → search → filters → grid, all inside one screen with a
  * fixed header, because the filters must stay reachable while scrolling a long
  * grid. The grid itself scrolls; everything above it does not.
+ *
+ * Selection is a mode, not a persistent property: a long-press on any tile or
+ * row enters it, and while it is on the header is replaced by a contextual bar
+ * and a tap toggles membership instead of opening the item. Back leaves the
+ * mode before it leaves the screen.
+ *
+ * @param container supplies the thumbnail cache to the tiles and rows.
+ * @param onAddToPlaylists opens the playlist picker for one item; the sheet
+ *        itself is hosted by the music side, which owns playlists.
  */
 @Composable
 fun VaultScreen(
     viewModel: VaultViewModel,
-    downloads: com.aegisvault.app.ui.screens.downloads.DownloadViewModel,
+    downloads: DownloadViewModel,
     onOpenItem: (String) -> Unit,
     onPickFiles: () -> Unit,
     onOpenSettings: () -> Unit,
     onLock: () -> Unit,
     onManageFolders: () -> Unit,
     modifier: Modifier = Modifier,
+    container: AppContainer? = null,
+    onAddToPlaylists: (VaultItem) -> Unit = {},
 ) {
-    val scope = rememberCoroutineScope()
     LaunchedEffect(Unit) {
         // The channel is the ViewModel's only out-of-band channel; nothing else
         // collects it, so leaving it unread would fill the buffer and stall the
@@ -107,13 +121,34 @@ fun VaultScreen(
     var showFolders by remember { mutableStateOf(false) }
     var confirmDelete by remember { mutableStateOf<VaultItem?>(null) }
     var showDownloads by remember { mutableStateOf(false) }
+    var tagTarget by remember { mutableStateOf<VaultItem?>(null) }
+    var selectedIds by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var showBulkDelete by remember { mutableStateOf(false) }
     val completedDownloads = remember(downloadStatuses) {
         downloadStatuses.values.filterIsInstance<DownloadViewModel.Status.Done>()
     }
+    val selecting = selectedIds.isNotEmpty()
 
     LaunchedEffect(Unit) {
         viewModel.wakeServer()
         viewModel.sync()
+    }
+
+    // A selection that outlives its items (a sync dropped them, a filter changed
+    // under it) would show a count with nothing to act on.
+    LaunchedEffect(items) {
+        if (selectedIds.isNotEmpty()) {
+            val live = items.mapTo(mutableSetOf()) { it.id }
+            val pruned = selectedIds.intersect(live)
+            if (pruned.size != selectedIds.size) selectedIds = pruned
+        }
+    }
+
+    // Back leaves selection mode before it leaves the screen.
+    BackHandler(enabled = selecting) { selectedIds = emptySet() }
+
+    fun toggleSelection(id: String) {
+        selectedIds = if (id in selectedIds) selectedIds - id else selectedIds + id
     }
 
     Column(
@@ -122,43 +157,64 @@ fun VaultScreen(
             .statusBarsPadding(),
     ) {
         // --- header -------------------------------------------------------
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(start = 18.dp, end = 14.dp, top = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Column(Modifier.weight(1f)) {
-                Text(
-                    text = "VAULT",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = palette.textTertiary,
-                )
-                ShimmerText(
-                    text = "${items.size} items",
-                    style = MaterialTheme.typography.headlineLarge,
-                )
-            }
-
-            NeumCircleButton(diameter = 42.dp, onClick = onOpenSettings) {
-                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    Icon(
-                        imageVector = Icons.Outlined.Settings,
-                        contentDescription = "Settings",
-                        tint = palette.textSecondary,
-                        modifier = Modifier.size(19.dp),
+        if (selecting) {
+            SelectionHeader(
+                count = selectedIds.size,
+                allSelected = selectedIds.size == items.size && items.isNotEmpty(),
+                onClose = { selectedIds = emptySet() },
+                onToggleAll = {
+                    selectedIds = if (selectedIds.size == items.size) {
+                        emptySet()
+                    } else {
+                        items.mapTo(mutableSetOf()) { it.id }
+                    }
+                },
+                onDownload = {
+                    val chosen = items.filter { it.id in selectedIds }
+                    downloads.downloadAll(chosen)
+                    selectedIds = emptySet()
+                },
+                onDelete = { showBulkDelete = true },
+            )
+        } else {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 18.dp, end = 14.dp, top = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        text = "VAULT",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = palette.textTertiary,
+                    )
+                    ShimmerText(
+                        text = "${items.size} items",
+                        style = MaterialTheme.typography.headlineLarge,
                     )
                 }
-            }
-            Spacer(Modifier.width(9.dp))
-            NeumCircleButton(diameter = 42.dp, onClick = onLock) {
-                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    Icon(
-                        imageVector = Icons.Outlined.Lock,
-                        contentDescription = "Lock vault",
-                        tint = palette.danger,
-                        modifier = Modifier.size(19.dp),
-                    )
+
+                NeumCircleButton(diameter = 42.dp, onClick = onOpenSettings) {
+                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.Outlined.Settings,
+                            contentDescription = "Settings",
+                            tint = palette.textSecondary,
+                            modifier = Modifier.size(19.dp),
+                        )
+                    }
+                }
+                Spacer(Modifier.width(9.dp))
+                NeumCircleButton(diameter = 42.dp, onClick = onLock) {
+                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.Outlined.Lock,
+                            contentDescription = "Lock vault",
+                            tint = palette.danger,
+                            modifier = Modifier.size(19.dp),
+                        )
+                    }
                 }
             }
         }
@@ -367,8 +423,14 @@ fun VaultScreen(
                     items(items, key = { it.id }) { item ->
                         ItemTile(
                             item = item,
-                            onClick = { onOpenItem(item.id) },
-                            onLongClick = { actionTarget = item },
+                            onClick = {
+                                if (selecting) toggleSelection(item.id) else onOpenItem(item.id)
+                            },
+                            onLongClick = {
+                                if (selecting) toggleSelection(item.id) else selectedIds = setOf(item.id)
+                            },
+                            container = container,
+                            selected = item.id in selectedIds,
                         )
                     }
                 }
@@ -385,8 +447,14 @@ fun VaultScreen(
                     items(items, key = { it.id }) { item ->
                         ItemRow(
                             item = item,
-                            onClick = { onOpenItem(item.id) },
-                            onLongClick = { actionTarget = item },
+                            onClick = {
+                                if (selecting) toggleSelection(item.id) else onOpenItem(item.id)
+                            },
+                            onLongClick = {
+                                if (selecting) toggleSelection(item.id) else selectedIds = setOf(item.id)
+                            },
+                            container = container,
+                            selected = item.id in selectedIds,
                         )
                     }
                 }
@@ -395,25 +463,29 @@ fun VaultScreen(
     }
 
     // --- floating add button ---------------------------------------------
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .navigationBarsPadding(),
-    ) {
-        NeumCircleButton(
+    // Hidden while selecting: the contextual bar already owns the primary
+    // actions, and the FAB would sit on top of the last row of tiles.
+    if (!selecting) {
+        Box(
             modifier = Modifier
-                .align(Alignment.BottomEnd)
-                .padding(end = 22.dp, bottom = 104.dp),
-            diameter = 58.dp,
-            onClick = onPickFiles,
+                .fillMaxSize()
+                .navigationBarsPadding(),
         ) {
-            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                Icon(
-                    imageVector = Icons.Outlined.Add,
-                    contentDescription = "Add files",
-                    tint = palette.accent,
-                    modifier = Modifier.size(26.dp),
-                )
+            NeumCircleButton(
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(end = 22.dp, bottom = 104.dp),
+                diameter = 58.dp,
+                onClick = onPickFiles,
+            ) {
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = Icons.Outlined.Add,
+                        contentDescription = "Add files",
+                        tint = palette.accent,
+                        modifier = Modifier.size(26.dp),
+                    )
+                }
             }
         }
     }
@@ -427,7 +499,18 @@ fun VaultScreen(
                 viewModel.moveToFolder(item, folderId)
                 actionTarget = null
             },
-            onEditTags = { actionTarget = null },
+            onEditTags = {
+                tagTarget = item
+                actionTarget = null
+            },
+            onAddToPlaylist = if (item.isAudio) {
+                {
+                    onAddToPlaylists(item)
+                    actionTarget = null
+                }
+            } else {
+                null
+            },
             onRename = { name ->
                 viewModel.renameItem(item, name)
                 actionTarget = null
@@ -444,6 +527,17 @@ fun VaultScreen(
         )
     }
 
+    tagTarget?.let { item ->
+        TagEditDialog(
+            initial = item.tags,
+            onConfirm = { tags ->
+                viewModel.updateTags(item, tags)
+                tagTarget = null
+            },
+            onDismiss = { tagTarget = null },
+        )
+    }
+
     confirmDelete?.let { item ->
         DeleteConfirmDialog(
             item = item,
@@ -452,6 +546,20 @@ fun VaultScreen(
                 confirmDelete = null
             },
             onDismiss = { confirmDelete = null },
+        )
+    }
+
+    if (showBulkDelete) {
+        BulkDeleteDialog(
+            count = selectedIds.size,
+            onConfirm = {
+                // Resolve the ids against the live list so a stale selection
+                // cannot ask the ViewModel to delete something that is gone.
+                items.filter { it.id in selectedIds }.forEach(viewModel::deleteItem)
+                selectedIds = emptySet()
+                showBulkDelete = false
+            },
+            onDismiss = { showBulkDelete = false },
         )
     }
 
@@ -479,6 +587,141 @@ fun VaultScreen(
             onDismiss = { showFolders = false },
         )
     }
+}
+
+// ---------------------------------------------------------------------
+// Selection
+// ---------------------------------------------------------------------
+
+/**
+ * The contextual top bar shown while a selection exists.
+ *
+ * It replaces the normal header rather than stacking under it: the count is the
+ * title while the mode is on, and leaving both meant two header heights of dead
+ * space on a phone.
+ */
+@Composable
+private fun SelectionHeader(
+    count: Int,
+    allSelected: Boolean,
+    onClose: () -> Unit,
+    onToggleAll: () -> Unit,
+    onDownload: () -> Unit,
+    onDelete: () -> Unit,
+) {
+    val palette = NeumTheme.colors
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(start = 18.dp, end = 14.dp, top = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        NeumCircleButton(diameter = 38.dp, onClick = onClose) {
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                Icon(
+                    imageVector = Icons.Outlined.Close,
+                    contentDescription = "Leave selection",
+                    tint = palette.textSecondary,
+                    modifier = Modifier.size(17.dp),
+                )
+            }
+        }
+
+        Spacer(Modifier.width(12.dp))
+
+        Column(Modifier.weight(1f)) {
+            Text(
+                text = "SELECTED",
+                style = MaterialTheme.typography.labelMedium,
+                color = palette.accent,
+            )
+            Text(
+                text = if (count == 1) "1 item" else "$count items",
+                style = MaterialTheme.typography.headlineMedium,
+                color = palette.textPrimary,
+            )
+        }
+
+        NeumCircleButton(diameter = 38.dp, onClick = onToggleAll) {
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                Icon(
+                    imageVector = if (allSelected) Icons.Outlined.Deselect else Icons.Outlined.SelectAll,
+                    contentDescription = if (allSelected) "Select none" else "Select all",
+                    tint = palette.textSecondary,
+                    modifier = Modifier.size(17.dp),
+                )
+            }
+        }
+        Spacer(Modifier.width(8.dp))
+        NeumCircleButton(diameter = 38.dp, onClick = onDelete) {
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                Icon(
+                    imageVector = Icons.Outlined.Delete,
+                    contentDescription = "Delete selected",
+                    tint = palette.danger,
+                    modifier = Modifier.size(17.dp),
+                )
+            }
+        }
+        Spacer(Modifier.width(8.dp))
+        NeumCircleButton(diameter = 38.dp, onClick = onDownload) {
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                Icon(
+                    imageVector = Icons.Outlined.Download,
+                    contentDescription = "Download selected",
+                    tint = palette.accent,
+                    modifier = Modifier.size(17.dp),
+                )
+            }
+        }
+    }
+    Spacer(Modifier.height(8.dp))
+}
+
+@Composable
+private fun BulkDeleteDialog(
+    count: Int,
+    onConfirm: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val palette = NeumTheme.colors
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = palette.surface,
+        titleContentColor = palette.textPrimary,
+        textContentColor = palette.textSecondary,
+        icon = {
+            Icon(
+                imageVector = Icons.Outlined.Delete,
+                contentDescription = null,
+                tint = palette.danger,
+            )
+        },
+        title = {
+            Text(
+                text = if (count == 1) "Delete 1 file?" else "Delete $count files?",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold,
+            )
+        },
+        text = {
+            Text(
+                text = "Each encrypted blob is removed from the Telegram channel and its index " +
+                    "row is deleted. This cannot be undone.",
+                style = MaterialTheme.typography.bodySmall,
+            )
+        },
+        confirmButton = {
+            androidx.compose.material3.TextButton(onClick = onConfirm) {
+                Text("Delete all", color = palette.danger)
+            }
+        },
+        dismissButton = {
+            androidx.compose.material3.TextButton(onClick = onDismiss) {
+                Text("Cancel", color = palette.textTertiary)
+            }
+        },
+    )
 }
 
 // ---------------------------------------------------------------------

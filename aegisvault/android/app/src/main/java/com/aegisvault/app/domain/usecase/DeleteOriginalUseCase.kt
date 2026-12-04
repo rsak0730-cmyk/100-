@@ -64,5 +64,18 @@ class DeleteOriginalUseCase(private val context: Context) {
             activity.startIntentSenderForResult(sender, DELETE_REQUEST_CODE, null, 0, 0, 0)
             return true
         }
+
+        /**
+         * Reduces a [Plan] to the request the UI can actually act on.
+         *
+         * `UNSUPPORTED` maps to null: a plan with no sender and no delete path is
+         * nothing to show the user, and pretending otherwise would produce a
+         * consent dialog that cannot appear.
+         */
+        fun toRequest(plan: Plan): DeleteOriginalRequest? = when (plan.mode) {
+            Plan.Mode.CONSENT -> plan.consent?.let { DeleteOriginalRequest.Consent(it, plan.uris) }
+            Plan.Mode.DIRECT -> DeleteOriginalRequest.Direct(plan.uris)
+            Plan.Mode.UNSUPPORTED -> null
+        }
     }
 }

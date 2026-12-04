@@ -7,6 +7,7 @@ import android.os.Bundle
 import android.util.Log
 import androidx.activity.compose.setContent
 import androidx.activity.result.ActivityResultLauncher
+import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
@@ -23,6 +24,7 @@ import com.aegisvault.app.core.security.AutoLockController
 import com.aegisvault.app.core.security.BiometricGate
 import com.aegisvault.app.core.security.ScreenGuard
 import com.aegisvault.app.di.containerFactory
+import com.aegisvault.app.domain.usecase.DeleteOriginalRequest
 import com.aegisvault.app.ui.navigation.AegisNavHost
 import com.aegisvault.app.ui.screens.unlock.UnlockViewModel
 import com.aegisvault.app.ui.theme.AegisVaultTheme
@@ -61,6 +63,19 @@ class MainActivity : AppCompatActivity() {
 
     private lateinit var photoPicker: ActivityResultLauncher<PickVisualMediaRequest>
     private lateinit var documentPicker: ActivityResultLauncher<Array<String>>
+
+    /**
+     * Launches `MediaStore`'s delete confirmation.
+     *
+     * Must go through `registerForActivityResult`: the legacy
+     * `startIntentSenderForResult` path is deprecated and, on API 34+, a
+     * `singleTask` activity can be recreated while the dialog is up, which is
+     * exactly when an unregistered code path loses the callback.
+     */
+    private lateinit var deleteOriginalLauncher: ActivityResultLauncher<IntentSenderRequest>
+
+    /** The request currently being confirmed, so the result can be matched to it. */
+    private var deleteConsent: DeleteOriginalRequest.Consent? = null
 
     /** URIs handed over by the share sheet, in the order the user shared them. */
     private var sharedUris by mutableStateOf<List<String>>(emptyList())
@@ -118,6 +133,54 @@ class MainActivity : AppCompatActivity() {
                 if (mode != themeMode) themeMode = mode
             }
         }
+
+        observeOriginalDeletion()
+    }
+
+    // ------------------------------------------------------------------
+    // Delete originals after upload
+    // ------------------------------------------------------------------
+
+    /**
+     * Watches for the "originals can be removed now" request raised by the
+     * upload flow and turns it into the platform's delete confirmation.
+     *
+     * The request sits on the container, not on a ViewModel: the vault
+     * destination can be recreated between the upload finishing and this
+     * collector running, and a destination-scoped ViewModel would leave the
+     * prompt orphaned.
+     */
+    private fun observeOriginalDeletion() {
+        lifecycleScope.launch {
+            container.pendingOriginalDeletion.collect { request ->
+                when (request) {
+                    null -> Unit
+
+                    is DeleteOriginalRequest.Direct -> {
+                        container.deleteOriginalUseCase.deleteDirect(request.uris)
+                        container.pendingOriginalDeletion.value = null
+                    }
+
+                    is DeleteOriginalRequest.Consent -> {
+                        // The sender is single-use: consuming the request
+                        // immediately keeps a second launch from throwing.
+                        container.pendingOriginalDeletion.value = null
+                        launchDeleteConsent(request)
+                    }
+                }
+            }
+        }
+    }
+
+    /** Launches the system delete dialog and honours the answer. */
+    private fun launchDeleteConsent(request: DeleteOriginalRequest.Consent) {
+        deleteConsent = request
+        runCatching {
+            deleteOriginalLauncher.launch(IntentSenderRequest.Builder(request.sender).build())
+        }.onFailure {
+            Log.w(TAG, "could not launch the delete-original consent dialog", it)
+            deleteConsent = null
+        }
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -157,6 +220,21 @@ class MainActivity : AppCompatActivity() {
             ActivityResultContracts.OpenMultipleDocuments(),
         ) { uris ->
             if (uris.isNotEmpty()) sharedUris = uris.map(Uri::toString)
+        }
+
+        deleteOriginalLauncher = registerForActivityResult(
+            ActivityResultContracts.StartIntentSenderForResult(),
+        ) { result ->
+            val pending = deleteConsent
+            deleteConsent = null
+            if (pending == null) return@registerForActivityResult
+            // Both outcomes leave the files in the vault; a refusal only means
+            // the originals stayed on disk, which is the safe direction to fail.
+            if (result.resultCode == RESULT_OK) {
+                Log.i(TAG, "originals confirmed for deletion (${pending.uris.size})")
+            } else {
+                Log.i(TAG, "user kept the originals")
+            }
         }
     }
 

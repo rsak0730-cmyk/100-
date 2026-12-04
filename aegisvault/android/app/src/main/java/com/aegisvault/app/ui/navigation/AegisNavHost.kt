@@ -1,5 +1,7 @@
 package com.aegisvault.app.ui.navigation
 
+import android.app.Activity
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
@@ -28,10 +30,14 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -48,6 +54,7 @@ import com.aegisvault.app.domain.model.VaultItem
 import com.aegisvault.app.ui.components.NeumSurface
 import com.aegisvault.app.ui.player.MiniPlayer
 import com.aegisvault.app.ui.player.NowPlayingScreen
+import com.aegisvault.app.ui.player.QueueScreen
 import com.aegisvault.app.ui.screens.downloads.DownloadViewModel
 import com.aegisvault.app.ui.screens.folders.FoldersScreen
 import com.aegisvault.app.ui.screens.music.MusicScreen
@@ -57,6 +64,9 @@ import com.aegisvault.app.ui.screens.settings.SettingsScreen
 import com.aegisvault.app.ui.screens.settings.SettingsViewModel
 import com.aegisvault.app.ui.screens.unlock.UnlockScreen
 import com.aegisvault.app.ui.screens.unlock.UnlockViewModel
+import com.aegisvault.app.ui.screens.vault.ChoiceSheet
+import com.aegisvault.app.ui.screens.vault.NamePromptDialog
+import com.aegisvault.app.ui.screens.vault.SheetOption
 import com.aegisvault.app.ui.screens.vault.VaultScreen
 import com.aegisvault.app.ui.screens.vault.VaultViewModel
 import com.aegisvault.app.ui.screens.viewer.MediaViewerScreen
@@ -75,6 +85,7 @@ object Routes {
     const val NOW_PLAYING = "now_playing"
     const val VIEWER = "viewer"
     const val PLAYLIST = "playlist"
+    const val QUEUE = "queue"
 
     const val ARG_ITEM_ID = "itemId"
     const val ARG_PLAYLIST_ID = "playlistId"
@@ -90,6 +101,9 @@ private enum class Tab(val route: String, val label: String, val icon: ImageVect
     FOLDERS(Routes.FOLDERS, "Folders", Icons.Outlined.Folder),
 }
 
+/** Which name prompt is open. One state, because they are mutually exclusive. */
+private enum class CreatePrompt { PLAYLIST, RENAME }
+
 /**
  * The whole navigation graph.
  *
@@ -100,6 +114,9 @@ private enum class Tab(val route: String, val label: String, val icon: ImageVect
  *    not animate during page transitions and the mini player keeps playing.
  *  - The now-playing screen is a full destination rather than a sheet, because it
  *    has its own download action and needs the full height.
+ *  - The add-to-playlist sheet and the name prompts live here rather than inside
+ *    a destination: both the vault and the music tab open them, and a sheet that
+ *    closed when the user navigated would lose the track it was holding.
  */
 @Composable
 fun AegisNavHost(
@@ -116,13 +133,66 @@ fun AegisNavHost(
 ) {
     val palette = NeumTheme.colors
     val scope = rememberCoroutineScope()
+    val activity = LocalContext.current as? Activity
 
     val unlockState by unlockViewModel.state.collectAsStateWithLifecycle()
     val playbackState by container.playback.state.collectAsStateWithLifecycle()
 
+    // The graph keys off this one flag in both directions: it is the start
+    // destination, it gates the chrome, and it drives the navigation to and
+    // from the lock screen below.
+    val unlocked = unlockState.unlocked
+
+    // One MusicViewModel for the whole graph, not one per destination. The music
+    // tab, the playlist screen and the add-to-playlist picker all read the same
+    // playlist list and the same playlist-tracks cache; two instances meant two
+    // copies of that cache and a picker that could not see a playlist created a
+    // moment earlier.
+    val musicViewModel: MusicViewModel =
+        viewModel(factory = containerFactory(container) { MusicViewModel(it) })
+    val playlists by musicViewModel.playlists.collectAsStateWithLifecycle()
+
+    // The shared playlist picker. Playlists belong to the music side, so the
+    // sheet lives here once and both the Music tab and the vault open it with
+    // the item they want filed.
+    var playlistTarget by remember { mutableStateOf<VaultItem?>(null) }
+    var playlistPendingFor by remember { mutableStateOf<VaultItem?>(null) }
+    var renameTargetId by remember { mutableStateOf<String?>(null) }
+
+    // The controller's timeline is a plain list, so joining it against the
+    // domain map is cheap enough to do on every playback emission.
+    val queueDomain by container.playback.queueItems.collectAsStateWithLifecycle()
+    val queueItems = remember(playbackState.mediaItems, queueDomain) {
+        playbackState.mediaItems.mapNotNull { queueDomain[it.mediaId] }
+            .associateBy { it.id }
+    }
+
     // Connect to the media service as soon as the vault is open.
-    LaunchedEffect(unlockState.unlocked) {
-        if (unlockState.unlocked) container.playback.connect()
+    LaunchedEffect(unlocked) {
+        if (unlocked) container.playback.connect()
+    }
+
+    // Locking must *navigate*, not just flip a flag.
+    //
+    // Nothing used to move the graph back to the lock screen: `lock()` cleared
+    // the session and the bottom bar hid itself, but the vault destination and
+    // its back stack stayed mounted, so the decrypted list stayed on screen. The
+    // BackHandler on the lock route is the second half of this — once locked,
+    // Back can only leave the task.
+    LaunchedEffect(unlocked) {
+        if (!unlocked) {
+            navController.navigate(Routes.UNLOCK) {
+                popUpTo(navController.graph.id) { inclusive = true }
+            }
+        }
+    }
+
+    // One request per unlock, after the vault is actually open. Asking any
+    // earlier would race the key derivation, and asking on every recomposition
+    // would nag after the user has already declined once.
+    val notificationPermission = rememberNotificationPermissionState()
+    LaunchedEffect(unlocked) {
+        if (unlocked) notificationPermission.requestIfNeeded()
     }
 
     // Push shared files into the vault's upload queue exactly once.
@@ -140,6 +210,7 @@ fun AegisNavHost(
 
     val showChrome = unlockState.unlocked &&
         currentRoute != Routes.NOW_PLAYING &&
+        currentRoute != Routes.QUEUE &&
         currentRoute != Routes.SETTINGS &&
         !currentRoute.orEmpty().startsWith(Routes.VIEWER)
 
@@ -151,6 +222,14 @@ fun AegisNavHost(
         ) {
             // --- unlock ---------------------------------------------------
             composable(Routes.UNLOCK) {
+                // While locked, Back must leave the app rather than pop a back
+                // stack entry. There is nothing behind the lock screen that the
+                // user is allowed to see, so popping into anything is wrong by
+                // construction; moving the task to the back is what every
+                // banking app does, and it keeps the vault in memory so the
+                // next launch re-locks instead of starting cold.
+                BackHandler(enabled = true) { activity?.moveTaskToBack(true) }
+
                 UnlockScreen(
                     state = unlockState,
                     onSubmitPin = unlockViewModel::unlockWithPin,
@@ -174,6 +253,8 @@ fun AegisNavHost(
                 val vaultViewModel: VaultViewModel = viewModel(factory = containerFactory(container) { VaultViewModel(it) })
                 val downloads: DownloadViewModel = viewModel(factory = containerFactory(container) { DownloadViewModel(it) })
 
+                // The activity owns this ViewModel too, so a lock/unlock cycle
+                // does not strand a pending delete-original request.
                 LaunchedEffect(sharedUris) {
                     if (sharedUris.isNotEmpty()) {
                         vaultViewModel.uploadUris(sharedUris.map(android.net.Uri::parse))
@@ -188,14 +269,14 @@ fun AegisNavHost(
                     onOpenSettings = { navController.navigate(Routes.SETTINGS) },
                     onLock = { unlockViewModel.lock() },
                     onManageFolders = { navController.navigate(Routes.FOLDERS) },
+                    container = container,
+                    onAddToPlaylists = { item -> playlistTarget = item },
                 )
             }
 
             // --- music ----------------------------------------------------
             composable(Routes.MUSIC) {
-                val musicViewModel: MusicViewModel = viewModel(factory = containerFactory(container) { MusicViewModel(it) })
                 val tracks by musicViewModel.tracks.collectAsStateWithLifecycle()
-                val playlists by musicViewModel.playlists.collectAsStateWithLifecycle()
 
                 MusicScreen(
                     tracks = tracks,
@@ -204,8 +285,9 @@ fun AegisNavHost(
                     isPlaying = playbackState.isPlaying,
                     onPlayTrack = musicViewModel::playTrack,
                     onShuffleAll = musicViewModel::shuffleAll,
-                    onCreatePlaylist = { musicViewModel.createPlaylist("Playlist ${playlists.size + 1}") },
+                    onCreatePlaylist = { createPrompt = CreatePrompt.PLAYLIST },
                     onOpenPlaylist = { playlist -> navController.navigate(Routes.playlist(playlist.id)) },
+                    onTrackLongPress = { track -> playlistTarget = track },
                 )
             }
 
@@ -214,16 +296,33 @@ fun AegisNavHost(
                 arguments = listOf(navArgument(Routes.ARG_PLAYLIST_ID) { type = NavType.StringType }),
             ) { entry ->
                 val playlistId = entry.arguments?.getString(Routes.ARG_PLAYLIST_ID).orEmpty()
-                val musicViewModel: MusicViewModel = viewModel(factory = containerFactory(container) { MusicViewModel(it) })
-                val playlists by musicViewModel.playlists.collectAsStateWithLifecycle()
                 val playlist = playlists.firstOrNull { it.id == playlistId }
                 if (playlist != null) {
                     PlaylistScreen(
                         playlist = playlist,
                         viewModel = musicViewModel,
                         onBack = { navController.popBackStack() },
+                        onRename = {
+                            renameTargetId = playlist.id
+                            createPrompt = CreatePrompt.RENAME
+                        },
+                        onDelete = {
+                            musicViewModel.deletePlaylist(playlist.id)
+                            navController.popBackStack()
+                        },
                     )
                 }
+            }
+
+            // --- queue ----------------------------------------------------
+            composable(Routes.QUEUE) {
+                QueueScreen(
+                    state = playbackState,
+                    items = queueItems,
+                    onBack = { navController.popBackStack() },
+                    onJumpTo = container.playback::seekToQueueIndex,
+                    onRemove = container.playback::removeFromQueue,
+                )
             }
 
             // --- folders --------------------------------------------------
@@ -311,13 +410,7 @@ fun AegisNavHost(
                         // item pointing at the wrong message id.
                         if (current != null) downloads.download(current)
                     },
-                    onOpenQueue = {
-                        navController.navigate(Routes.MUSIC) {
-                            popUpTo(Routes.VAULT) { saveState = true }
-                            launchSingleTop = true
-                            restoreState = true
-                        }
-                    },
+                    onOpenQueue = { navController.navigate(Routes.QUEUE) },
                 )
             }
         }
@@ -359,6 +452,88 @@ fun AegisNavHost(
                     onLock = { unlockViewModel.lock() },
                 )
             }
+        }
+
+        // --- shared playlist picker -------------------------------------
+        // Hosted above both the vault and the music tab, because a track can be
+        // filed into a playlist from either one and there is only one playlist
+        // list to choose from.
+        playlistTarget?.let { item ->
+            ChoiceSheet(
+                title = "Add to playlist",
+                options = playlists.map { playlist ->
+                    SheetOption(
+                        id = playlist.id,
+                        label = playlist.name,
+                        supporting = "${playlist.trackCount} tracks",
+                        icon = Icons.Outlined.LibraryMusic,
+                        selected = item.playlistId == playlist.id,
+                    )
+                },
+                onSelect = { playlistId ->
+                    musicViewModel.addToPlaylist(item, playlistId)
+                    playlistTarget = null
+                },
+                onDismiss = { playlistTarget = null },
+                footnote = if (playlists.isEmpty()) {
+                    "No playlists yet. Create one here, then add this track to it."
+                } else {
+                    "The track stays in the vault; a playlist is only a grouping."
+                },
+                createLabel = "New",
+                onCreate = {
+                    playlistPendingFor = item
+                    playlistTarget = null
+                    createPrompt = CreatePrompt.PLAYLIST
+                },
+            )
+        }
+
+        when (createPrompt) {
+            CreatePrompt.PLAYLIST -> NamePromptDialog(
+                title = "New playlist",
+                label = "Playlist name",
+                confirmLabel = "Create",
+                onConfirm = { name ->
+                    // If the prompt came from "Add to playlist", the new list is
+                    // where the track was headed: the user opened the sheet to
+                    // file this track and then had to make a list first, so
+                    // creating it should finish the job they started.
+                    val pendingItem = playlistPendingFor
+                    musicViewModel.createPlaylist(name) { playlistId ->
+                        if (pendingItem != null) {
+                            musicViewModel.addToPlaylist(pendingItem, playlistId)
+                        }
+                    }
+                    playlistPendingFor = null
+                    createPrompt = null
+                },
+                onDismiss = {
+                    playlistPendingFor = null
+                    createPrompt = null
+                },
+            )
+
+            CreatePrompt.RENAME -> {
+                val playlist = playlists.firstOrNull { it.id == renameTargetId }
+                if (playlist == null) {
+                    createPrompt = null
+                } else {
+                    NamePromptDialog(
+                        title = "Rename playlist",
+                        label = "Playlist name",
+                        initial = playlist.name,
+                        confirmLabel = "Save",
+                        onConfirm = { name ->
+                            musicViewModel.renamePlaylist(playlist.id, name)
+                            createPrompt = null
+                        },
+                        onDismiss = { createPrompt = null },
+                    )
+                }
+            }
+
+            null -> Unit
         }
     }
 }
