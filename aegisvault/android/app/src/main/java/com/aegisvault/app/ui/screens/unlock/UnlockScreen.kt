@@ -192,7 +192,7 @@ fun UnlockScreen(
                     fontWeight = FontWeight.SemiBold,
                 ),
                 cursorBrush = androidx.compose.ui.graphics.SolidColor(palette.accent),
-                visualTransformation = PasswordVisualTransformation(maskCharacter = '●'),
+                visualTransformation = PasswordVisualTransformation(mask = '●'),
                 keyboardOptions = KeyboardOptions(
                     keyboardType = KeyboardType.NumberPassword,
                     imeAction = ImeAction.Done,
@@ -245,7 +245,7 @@ fun UnlockScreen(
                         fontWeight = FontWeight.SemiBold,
                     ),
                     cursorBrush = androidx.compose.ui.graphics.SolidColor(palette.accent),
-                    visualTransformation = PasswordVisualTransformation(maskCharacter = '●'),
+                    visualTransformation = PasswordVisualTransformation(mask = '●'),
                     keyboardOptions = KeyboardOptions(
                         keyboardType = KeyboardType.NumberPassword,
                         imeAction = ImeAction.Done,

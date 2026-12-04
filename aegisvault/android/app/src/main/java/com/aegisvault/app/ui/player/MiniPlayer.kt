@@ -32,6 +32,7 @@ import androidx.compose.ui.unit.dp
 import com.aegisvault.app.ui.components.NeumInset
 import com.aegisvault.app.ui.components.NeumSurface
 import com.aegisvault.app.ui.theme.NeumTheme
+import com.aegisvault.app.ui.theme.neonCyan
 
 /**
  * The persistent bar that floats above the bottom navigation.

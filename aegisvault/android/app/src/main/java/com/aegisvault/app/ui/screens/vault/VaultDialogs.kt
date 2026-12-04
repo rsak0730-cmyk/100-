@@ -49,6 +49,8 @@ import com.aegisvault.app.domain.model.VaultFolder
 import com.aegisvault.app.domain.model.VaultItem
 import com.aegisvault.app.ui.components.NeumButton
 import com.aegisvault.app.ui.components.NeumCircleButton
+import com.aegisvault.app.ui.components.NeumDivider
+import com.aegisvault.app.ui.components.NeumGhostButton
 import com.aegisvault.app.ui.components.NeumInset
 import com.aegisvault.app.ui.components.NeumSurface
 import com.aegisvault.app.ui.screens.downloads.DownloadViewModel

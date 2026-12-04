@@ -1,6 +1,7 @@
 package com.aegisvault.app.core.network
 
 import okhttp3.MediaType
+import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.RequestBody
 import okio.BufferedSink
 import java.io.File
@@ -60,6 +61,6 @@ class EncryptingRequestBody(
 
     companion object {
         private const val BUFFER_SIZE = 64 * 1024
-        private val OCTET_STREAM: MediaType = MediaType.get("application/octet-stream")
+        private val OCTET_STREAM: MediaType = "application/octet-stream".toMediaType()
     }
 }

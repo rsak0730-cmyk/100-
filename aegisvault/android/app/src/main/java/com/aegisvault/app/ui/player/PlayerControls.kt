@@ -41,6 +41,7 @@ import androidx.compose.ui.unit.dp
 import com.aegisvault.app.domain.model.VaultItem
 import com.aegisvault.app.ui.components.NeumCircleButton
 import com.aegisvault.app.ui.theme.NeumTheme
+import com.aegisvault.app.ui.theme.neonCyan
 
 /**
  * The transport row: shuffle, previous, play/pause, next, repeat.

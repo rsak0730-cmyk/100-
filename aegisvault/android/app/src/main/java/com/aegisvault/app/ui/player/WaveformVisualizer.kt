@@ -16,6 +16,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.unit.dp
 import com.aegisvault.app.ui.theme.NeumTheme
+import com.aegisvault.app.ui.theme.neonCyan
 import kotlin.math.abs
 import kotlin.math.sin
 
