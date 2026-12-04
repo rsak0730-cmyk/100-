@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
@@ -68,8 +69,14 @@ fun MusicScreen(
 ) {
     val palette = NeumTheme.colors
 
+    // `statusBarsPadding` was missing here while every sibling screen
+    // (Vault, Folders, Playlist, Settings, Trash) has it. The app draws edge to
+    // edge (`setDecorFitsSystemWindows(false)`), so the "Music" heading was
+    // rendered underneath the status bar's clock and battery icons.
     LazyColumn(
-        modifier = modifier.fillMaxSize(),
+        modifier = modifier
+            .fillMaxSize()
+            .statusBarsPadding(),
         contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 8.dp, bottom = 140.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
