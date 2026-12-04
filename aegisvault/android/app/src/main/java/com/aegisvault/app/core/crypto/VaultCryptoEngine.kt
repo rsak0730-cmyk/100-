@@ -2,6 +2,7 @@ package com.aegisvault.app.core.crypto
 
 import java.security.MessageDigest
 import java.security.SecureRandom
+import java.io.ByteArrayOutputStream
 import javax.crypto.Mac
 import javax.crypto.spec.SecretKeySpec
 
@@ -207,24 +208,67 @@ object VaultCryptoEngine {
         return out
     }
 
-    fun toBase64(bytes: ByteArray): String =
-        android.util.Base64.encodeToString(bytes, android.util.Base64.NO_WRAP or android.util.Base64.URL_SAFE)
+    private const val B64_URL =
+        "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
+
+    /**
+     * URL-safe base64 without padding.
+     *
+     * Deliberately hand-rolled instead of `android.util.Base64`: that class is a
+     * stub on the JVM, so any code path touching it throws
+     * `NullPointerException: encodeToString(...) must not be null` in unit tests.
+     * These encoders sit on the hot path for every filename and every thumbnail,
+     * which made the entire metadata layer untestable off-device.
+     */
+    fun toBase64(bytes: ByteArray): String {
+        val out = StringBuilder((bytes.size + 2) / 3 * 4)
+        var i = 0
+        while (i < bytes.size) {
+            val b0 = bytes[i].toInt() and 0xFF
+            val b1 = if (i + 1 < bytes.size) bytes[i + 1].toInt() and 0xFF else 0
+            val b2 = if (i + 2 < bytes.size) bytes[i + 2].toInt() and 0xFF else 0
+            val triple = (b0 shl 16) or (b1 shl 8) or b2
+            out.append(B64_URL[(triple ushr 18) and 0x3F])
+            out.append(B64_URL[(triple ushr 12) and 0x3F])
+            if (i + 1 < bytes.size) out.append(B64_URL[(triple ushr 6) and 0x3F])
+            if (i + 2 < bytes.size) out.append(B64_URL[triple and 0x3F])
+            i += 3
+        }
+        return out.toString()
+    }
 
     /**
      * Decodes URL-safe base64 with or without `=` padding. Standard-alphabet
      * input is also accepted so hand-created test vectors keep working.
      */
     fun fromBase64(value: String): ByteArray {
-        val normalized = value.trim()
+        val cleaned = value.trim()
             .replace('-', '+')
             .replace('_', '/')
-        val padded = when (normalized.length % 4) {
-            0 -> normalized
-            2 -> "$normalized=="
-            3 -> "$normalized="
-            else -> throw IllegalArgumentException("Invalid base64 length: ${normalized.length}")
+            .trimEnd('=')
+        if (cleaned.isEmpty()) return ByteArray(0)
+        require(cleaned.length % 4 != 1) { "Invalid base64 length: ${cleaned.length}" }
+
+        val out = ByteArrayOutputStream(cleaned.length / 4 * 3 + 2)
+        var buffer = 0
+        var bits = 0
+        for (ch in cleaned) {
+            val v = when (ch) {
+                in 'A'..'Z' -> ch - 'A'
+                in 'a'..'z' -> ch - 'a' + 26
+                in '0'..'9' -> ch - '0' + 52
+                '+' -> 62
+                '/' -> 63
+                else -> throw IllegalArgumentException("Invalid base64 character: $ch")
+            }
+            buffer = (buffer shl 6) or v
+            bits += 6
+            if (bits >= 8) {
+                bits -= 8
+                out.write((buffer ushr bits) and 0xFF)
+            }
         }
-        return android.util.Base64.decode(padded, android.util.Base64.NO_WRAP)
+        return out.toByteArray()
     }
 
     /**
