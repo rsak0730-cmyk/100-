@@ -7,6 +7,7 @@ import com.aegisvault.app.data.remote.dto.ItemResponse
 import com.aegisvault.app.data.remote.dto.ItemsResponse
 import com.aegisvault.app.data.remote.dto.PatchItemRequest
 import com.aegisvault.app.data.remote.dto.PingResponse
+import com.aegisvault.app.data.remote.dto.TrashPurgeResponse
 import okhttp3.MultipartBody
 import okhttp3.RequestBody
 import okhttp3.ResponseBody
