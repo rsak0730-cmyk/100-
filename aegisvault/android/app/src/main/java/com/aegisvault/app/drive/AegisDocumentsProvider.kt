@@ -228,7 +228,6 @@ class AegisDocumentsProvider : DocumentsProvider() {
         val keys = container.session.keysOrNull()
             ?: throw FileNotFoundException("AegisVault is locked")
 
-        val api = container.api
         val bearer = "Bearer ${container.settings.apiSecret}"
         val baseUrl = container.settings.normalizedBaseUrl().trimEnd('/')
 
@@ -242,7 +241,7 @@ class AegisDocumentsProvider : DocumentsProvider() {
             var output: OutputStream? = null
             try {
                 output = ParcelFileDescriptor.AutoCloseOutputStream(writeSide)
-                streamDecrypted(entity, api, bearer, baseUrl, keys.aesKey, output)
+                streamDecrypted(entity, bearer, baseUrl, keys.aesKey, output)
                 output.close()
             } catch (error: Exception) {
                 // Expected when the consumer closes early (a cancelled save).
@@ -268,7 +267,6 @@ class AegisDocumentsProvider : DocumentsProvider() {
      */
     private fun streamDecrypted(
         entity: VaultItemEntity,
-        api: com.aegisvault.app.data.remote.VaultApi,
         bearer: String,
         baseUrl: String,
         aesKey: ByteArray,

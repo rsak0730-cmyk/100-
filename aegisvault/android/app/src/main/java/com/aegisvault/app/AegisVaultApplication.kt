@@ -1,7 +1,10 @@
 package com.aegisvault.app
 
 import android.app.Application
+import android.content.ComponentName
+import android.content.pm.PackageManager
 import com.aegisvault.app.di.AppContainer
+import com.aegisvault.app.drive.AegisDocumentsProvider
 
 /**
  * Process-wide container holder. Using `Application` instead of a singleton
@@ -32,19 +35,19 @@ class AegisVaultApplication : Application() {
      */
     private fun applyDriveVisibility() {
         val wantVisible = container.settings.virtualDrive
-        val component = android.content.ComponentName(this, drive.AegisDocumentsProvider::class.java)
+        val component = ComponentName(this, AegisDocumentsProvider::class.java)
         val current = packageManager.getComponentEnabledSetting(component)
-        val isVisible = current != android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_DISABLED
+        val isVisible = current != PackageManager.COMPONENT_ENABLED_STATE_DISABLED
         if (wantVisible == isVisible) return
         runCatching {
             packageManager.setComponentEnabledSetting(
                 component,
                 if (wantVisible) {
-                    android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_ENABLED
+                    PackageManager.COMPONENT_ENABLED_STATE_ENABLED
                 } else {
-                    android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_DISABLED
+                    PackageManager.COMPONENT_ENABLED_STATE_DISABLED
                 },
-                android.content.pm.PackageManager.DONT_KILL_APP,
+                PackageManager.DONT_KILL_APP,
             )
         }
     }
