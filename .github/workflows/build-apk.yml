@@ -57,6 +57,7 @@ jobs:
       # through the REST API even when the raw job log is not.
       - name: Publish build diagnostics
         if: failure()
+        continue-on-error: true
         run: |
           for f in "$HOME"/gradle-*.log; do
             [ -f "$f" ] || continue
@@ -74,6 +75,7 @@ jobs:
       # client, so commit it where it can be fetched with plain git.
       - name: Commit build log
         if: failure()
+        continue-on-error: true
         run: |
           # The workflow has `contents: write`, but the checkout is a detached
           # HEAD on a pull_request event, so push back to the real branch.
