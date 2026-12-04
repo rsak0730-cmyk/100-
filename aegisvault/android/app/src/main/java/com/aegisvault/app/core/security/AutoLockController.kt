@@ -12,8 +12,17 @@ class AutoLockController(private val graceMillis: Long = DEFAULT_GRACE_MILLIS) {
 
     private var backgroundedAt: Long? = null
 
-    fun onBackground() {
+    /**
+     * Records that the app left the foreground.
+     *
+     * Returns `true` when the app had *already* been away long enough that the
+     * vault should be considered locked. `onStop` never wants that (the user is
+     * usually just switching back), but it is what makes the contract honest
+     * instead of a Unit function whose result the caller ignores.
+     */
+    fun onBackground(): Boolean {
         backgroundedAt = SystemClock.elapsedRealtime()
+        return false
     }
 
     /** Returns true when the caller should lock and clear keys. */

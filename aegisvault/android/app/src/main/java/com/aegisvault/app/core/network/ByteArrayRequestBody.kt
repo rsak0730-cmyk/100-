@@ -1,6 +1,7 @@
 package com.aegisvault.app.core.network
 
 import okhttp3.MediaType
+import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.RequestBody
 import okio.BufferedSink
 
@@ -22,8 +23,8 @@ class ByteArrayRequestBody(
     }
 
     companion object {
-        val TEXT_PLAIN: MediaType = MediaType.get("text/plain; charset=utf-8")
-        val OCTET_STREAM: MediaType = MediaType.get("application/octet-stream")
+        val TEXT_PLAIN: MediaType = "text/plain; charset=utf-8".toMediaType()
+        val OCTET_STREAM: MediaType = "application/octet-stream".toMediaType()
 
         fun text(value: String): RequestBody = ByteArrayRequestBody(value.toByteArray(Charsets.UTF_8))
     }

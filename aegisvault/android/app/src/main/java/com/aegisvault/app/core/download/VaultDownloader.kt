@@ -233,7 +233,10 @@ class VaultDownloader(
                 fileName = fileName,
             ),
         )
-        written
+
+        // Must be an explicit `return`: a bare trailing expression after a
+        // Unit-returning call reads as unreachable-by-type, not as a result.
+        return written
     }
 
     // ------------------------------------------------------------------

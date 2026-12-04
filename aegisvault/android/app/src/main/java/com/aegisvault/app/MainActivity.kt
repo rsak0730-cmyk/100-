@@ -29,7 +29,6 @@ import com.aegisvault.app.ui.theme.AegisVaultTheme
 import com.aegisvault.app.ui.theme.ThemeMode
 import com.aegisvault.app.ui.theme.NeumTheme
 import kotlinx.coroutines.flow.collectLatest
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 /**
@@ -74,35 +73,35 @@ class MainActivity : AppCompatActivity() {
 
         registerLaunchers()
 
-        // Hold the first frame until DataStore answers, so the app does not flash
-        // the default palette and then re-theme (which reads as a glitch on cold
-        // start). `setContent` runs exactly once; afterwards the theme is a
-        // Compose state read.
-        lifecycleScope.launch {
-            val first = container.themePreferences.themeMode.first()
-            themeMode = first
-            setContent {
-                val active = themeMode ?: ThemeMode.default
-                AegisVaultTheme(mode = active) {
-                    Box(
-                        Modifier
-                            .fillMaxSize()
-                            .background(NeumTheme.colors.base),
-                    ) {
-                        AegisNavHost(
-                            container = container,
-                            unlockViewModel = unlockViewModel,
-                            themeMode = active,
-                            onSelectTheme = ::selectTheme,
-                            onBiometricRequest = ::promptBiometrics,
-                            onRequestPickFiles = ::openDocumentPicker,
-                            sharedUris = sharedUris,
-                            onConsumeSharedUris = { sharedUris = emptyList() },
-                        )
-                    }
+        // `setContent` must be called from onCreate directly: it is a @Composable
+        // host entry point and cannot legally be invoked from inside a coroutine.
+        // The theme therefore starts at the default and is corrected on the first
+        // DataStore emission, which is one frame at most because the window
+        // background is already the right colour (see res/values/colors.xml).
+        setContent {
+            val active = themeMode ?: ThemeMode.default
+            AegisVaultTheme(mode = active) {
+                Box(
+                    Modifier
+                        .fillMaxSize()
+                        .background(NeumTheme.colors.base),
+                ) {
+                    AegisNavHost(
+                        container = container,
+                        unlockViewModel = unlockViewModel,
+                        themeMode = active,
+                        onSelectTheme = ::selectTheme,
+                        onBiometricRequest = ::promptBiometrics,
+                        onRequestPickFiles = ::openDocumentPicker,
+                        sharedUris = sharedUris,
+                        onConsumeSharedUris = { sharedUris = emptyList() },
+                    )
                 }
             }
-            // Keep following changes from here on (the theme picker writes them).
+        }
+
+        // Follow the persisted theme for the lifetime of the activity.
+        lifecycleScope.launch {
             container.themePreferences.themeMode.collectLatest { mode ->
                 if (mode != themeMode) themeMode = mode
             }
@@ -168,9 +167,18 @@ class MainActivity : AppCompatActivity() {
         biometricGate.authenticate(
             title = "Unlock AegisVault",
             subtitle = "Confirm it is you",
-            onSuccess = { unlockViewModel.unlockWithBiometrics() },
-            onError = { message -> unlockViewModel.showError(message) },
-        )
+        ) { result ->
+            when (result) {
+                is BiometricGate.Result.Success -> unlockViewModel.unlockWithBiometrics()
+                // Cancelling the prompt is a choice, not an error: saying
+                // "cancelled" in red would be noise on every back-out.
+                is BiometricGate.Result.Cancelled -> Unit
+                is BiometricGate.Result.Unavailable -> unlockViewModel.showError(
+                    "Biometrics are not available on this device",
+                )
+                is BiometricGate.Result.Failed -> unlockViewModel.showError(result.message)
+            }
+        }
     }
 
     // ------------------------------------------------------------------
@@ -179,7 +187,11 @@ class MainActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
-        autoLock.onForeground()
+        val awayTooLong = autoLock.onForeground()
+        if (awayTooLong && container.settings.autoLockEnabled && unlockViewModel.state.value.unlocked) {
+            Log.i(TAG, "auto-locking: backgrounded past the grace period")
+            lockVault()
+        }
         if (sharedUris.isEmpty()) {
             sharedUris = extractSharedUris(intent)
         }
@@ -187,11 +199,9 @@ class MainActivity : AppCompatActivity() {
 
     override fun onStop() {
         super.onStop()
-        val locked = autoLock.onBackground()
-        if (locked && container.settings.autoLockEnabled) {
-            Log.i(TAG, "auto-locking after background grace period")
-            lockVault()
-        }
+        // Record the departure here; the decision to lock is made on the way back
+        // in, because that is the only moment we know how long we were away.
+        autoLock.onBackground()
     }
 
     override fun onDestroy() {
