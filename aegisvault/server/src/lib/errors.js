@@ -20,7 +20,10 @@ export const badRequest = (message, details) => new HttpError(400, message, deta
 export const unauthorized = (message = 'Missing or invalid bearer token') =>
   new HttpError(401, message);
 export const forbidden = (message = 'Forbidden') => new HttpError(403, message);
-export const notFound = (message = 'Not found') => new HttpError(404, message);
+// Accepts details so callers can attach a stable `code` the Android client can
+// branch on (for example NO_BACKUP, which the restore flow treats as "nothing to
+// restore yet" rather than as a failure).
+export const notFound = (message = 'Not found', details) => new HttpError(404, message, details);
 export const upstream = (message, details) => new HttpError(502, message, details);
 
 /**

@@ -47,14 +47,24 @@ export function createUploadService({ store, gateway, config, tempStorage }) {
     let payloadMessageId = null;
     let thumbMessageId = null;
 
+    // Multi-channel routing: MUSIC/AUDIO and DOCS/APKS can be pointed at their
+    // own channels; anything else uses TG_CHANNEL_ID. The chosen channel is
+    // persisted with the row so the item still streams after the override is
+    // changed or removed.
+    const channelRef =
+      typeof gateway.channelFor === 'function' ? gateway.channelFor(fields.category) : null;
+    const channelId = channelRef ? channelRef.display : null;
+
     try {
-      log.info('uploading payload to Telegram', { bytes: sizeBytes });
+      log.info('uploading payload to Telegram', { bytes: sizeBytes, channel: channelId });
       const payload = await gateway.uploadDocument({
         path: file.path,
         fileName: payloadName,
         size: sizeBytes,
         mimeType: 'application/octet-stream',
         caption: 'aegisvault:v1:payload',
+        channelRef,
+        category: fields.category,
       });
       payloadMessageId = payload.messageId;
 
@@ -67,6 +77,7 @@ export function createUploadService({ store, gateway, config, tempStorage }) {
             size: thumb.size,
             mimeType: 'application/octet-stream',
             caption: 'aegisvault:v1:thumb',
+            channelRef,
           });
           thumbMessageId = uploadedThumb.messageId;
         } catch (error) {
@@ -88,6 +99,10 @@ export function createUploadService({ store, gateway, config, tempStorage }) {
         thumb_iv_hex: thumb ? fields.thumb_iv_hex : null,
         tg_message_id: payloadMessageId,
         thumb_message_id: thumbMessageId,
+        channel_id: channelId,
+        content_sha256: fields.content_sha256 ?? null,
+        part_index: fields.part_index ?? null,
+        total_parts: fields.total_parts ?? null,
       });
 
       return item;
@@ -96,7 +111,7 @@ export function createUploadService({ store, gateway, config, tempStorage }) {
       const orphans = [payloadMessageId, thumbMessageId].filter((id) => Number.isInteger(id));
       if (orphans.length > 0) {
         log.warn('rolling back Telegram messages after failed upload', { orphans });
-        await gateway.deleteMessages(orphans).catch((deleteError) => {
+        await gateway.deleteMessages(orphans, channelRef ?? undefined).catch((deleteError) => {
           log.error('rollback delete failed; messages must be cleaned manually', {
             orphans,
             ...errorContext(deleteError),

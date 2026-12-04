@@ -36,7 +36,7 @@ export async function createTelegramClient(config) {
   }
 
   return new TelegramClient(session, config.telegram.apiId, config.telegram.apiHash, {
-    connectionRetries: 5,
+    connectionRetries: config.telegram.connectionRetries ?? 5,
     autoReconnect: true,
     useIPV6: false,
     // Render's free instances sleep; when we wake we want a fast, bounded
@@ -45,6 +45,13 @@ export async function createTelegramClient(config) {
     requestRetries: 3,
     downloadRetries: 3,
     retryDelay: 500,
+    // Waits shorter than this are slept through inside teleproto and never
+    // surface; longer ones reach our write queue, which paces and retries.
+    floodSleepThreshold: config.telegram.floodSleepThreshold ?? 60,
+    // Let several iterDownload streams share the connection pool. Four matches
+    // the HTTP stream gate, so ExoPlayer seeking does not serialise behind a
+    // single socket without opening more than the 512 MB instance can hold.
+    maxConcurrentDownloads: config.telegram.maxConcurrentDownloads ?? 4,
   });
 }
 
@@ -72,12 +79,24 @@ export async function createTelegramGateway(config) {
     }
   };
 
+  const { createChannelRouter } = await import('./channelRouter.js');
+  const channels = createChannelRouter(config.telegram);
+
   const gateway = new TelegramGateway({
     client: null,
     channel,
+    channels,
     clientFactory: factory,
+    uploadWorkers: config.telegram.uploadWorkers ?? 4,
+    writeGapMs: config.telegram.writeGapMs ?? 1200,
+    maxConcurrentDownloads: config.telegram.maxConcurrentDownloads ?? 4,
   });
-  logger.info('Telegram gateway prepared', { channel: channel.display });
+  logger.info('Telegram gateway prepared', {
+    channel: channel.display,
+    channels: channels.all().map((ref) => ref.display),
+    uploadWorkers: config.telegram.uploadWorkers ?? 4,
+    floodSleepThreshold: config.telegram.floodSleepThreshold ?? 60,
+  });
 
   // Warm the connection in the background; failures are reported by /health.
   gateway.ensureConnected().catch((error) => {

@@ -76,6 +76,36 @@ function parseChannelId(raw) {
  * Builds the immutable config object. Exported as a factory so that tests can
  * inject a custom environment.
  */
+/**
+ * Reads optional `TG_CHANNEL_MEDIA` / `TG_CHANNEL_MUSIC` / `TG_CHANNEL_DOCS`
+ * overrides into a category -> channel map.
+ *
+ * Only categories with an explicit override are present; the router falls back
+ * to `TG_CHANNEL_ID` for everything else, so this can be empty.
+ *
+ * @returns {Record<string, ReturnType<typeof parseChannelId>>}
+ */
+function readChannelOverrides() {
+  const overrides = {};
+  for (const [envName, category] of [
+    ['TG_CHANNEL_MEDIA', 'PHOTOS'],
+    ['TG_CHANNEL_MEDIA', 'VIDEOS'],
+    ['TG_CHANNEL_MUSIC', 'MUSIC'],
+    ['TG_CHANNEL_MUSIC', 'AUDIO'],
+    ['TG_CHANNEL_DOCS', 'DOCS'],
+    ['TG_CHANNEL_DOCS', 'APKS'],
+  ]) {
+    const raw = readString(envName, { required: false });
+    if (!raw || overrides[category]) continue;
+    try {
+      overrides[category] = Object.freeze(parseChannelId(raw));
+    } catch (error) {
+      throw new Error(`${envName} cannot be used for ${category}: ${error.message}`);
+    }
+  }
+  return overrides;
+}
+
 export function loadConfig(env = process.env) {
   const previous = { ...process.env };
   if (env !== process.env) Object.assign(process.env, env);
@@ -147,6 +177,29 @@ export function loadConfig(env = process.env) {
         // the app *why* it is unhealthy, instead of the process dying at boot.
         session: readString('TG_SESSION_STRING', { required: false }),
         channel: Object.freeze(parseChannelId(readString('TG_CHANNEL_ID'))),
+        // Optional per-category channel overrides. Telegram limits a single
+        // channel's usable size and floods the account per-chat, so splitting
+        // large libraries across channels keeps both uploads and deletes under
+        // the limit. Anything unset falls back to TG_CHANNEL_ID.
+        channelOverrides: Object.freeze(readChannelOverrides()),
+        // Parallel chunk uploads to a DC. >16 is unstable per teleproto docs.
+        uploadWorkers: readInt('TG_UPLOAD_WORKERS', { fallback: 4, min: 1, max: 16 }),
+        // Concurrent iterDownload streams within one process.
+        maxConcurrentDownloads: readInt('TG_MAX_CONCURRENT_DOWNLOADS', {
+          fallback: 4,
+          min: 1,
+          max: 8,
+        }),
+        // teleproto sleeps through FLOOD_WAITs shorter than this; longer ones are
+        // thrown to the write queue, which sleeps and retries once.
+        floodSleepThreshold: readInt('TG_FLOOD_SLEEP_THRESHOLD', {
+          fallback: 60,
+          min: 0,
+          max: 3600,
+        }),
+        // Pacing between Telegram writes, in milliseconds.
+        writeGapMs: readInt('TG_WRITE_GAP_MS', { fallback: 1200, min: 0, max: 60000 }),
+        connectionRetries: readInt('TG_CONNECTION_RETRIES', { fallback: 5, min: 0, max: 20 }),
       }),
       database: Object.freeze({
         url: databaseUrl,

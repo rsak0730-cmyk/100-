@@ -145,13 +145,46 @@ describe('create', () => {
 
     const insert = pool.calls.find((call) => call.sql.startsWith('INSERT INTO vault_items'));
     assert.ok(insert, 'expected an INSERT');
-    assert.equal(insert.values.length, 11, 'id + 10 payload columns');
+    // id + encrypted_name, category, folder_id, tags, mime_type, size_bytes,
+    // iv_hex, thumb_iv_hex, tg_message_id, thumb_message_id, channel_id,
+    // content_sha256, part_index, total_parts
+    assert.equal(insert.values.length, 15, 'id + 14 payload columns');
     assert.equal(insert.values[0], '11111111-1111-1111-1111-111111111111');
     assert.deepEqual(insert.values[4], ['chill'], 'tags must bind as a JS array for text[]');
     // Placeholder count must equal the value count, or pg throws at runtime.
     const placeholders = insert.sql.match(/\$\d+/g) ?? [];
     assert.equal(placeholders.length, insert.values.length);
     assert.equal(created.tg_message_id, 501);
+
+    // The added columns must be part of the INSERT, not silently dropped.
+    for (const column of ['channel_id', 'content_sha256', 'part_index', 'total_parts']) {
+      assert.ok(insert.sql.includes(column), `expected ${column} in the INSERT`);
+    }
+  });
+
+  test('records the channel and part metadata for multi-channel and split uploads', async () => {
+    const pool = createRecordingPool(() => ({ rows: [row()] }));
+    const store = new PostgresVaultStore(pool);
+
+    await store.create({
+      encrypted_name: 'v1:abc:def',
+      category: 'MUSIC',
+      tags: [],
+      mime_type: 'audio/mpeg',
+      size_bytes: 4096,
+      iv_hex: 'aa',
+      tg_message_id: 77,
+      channel_id: '-1001234567890',
+      content_sha256: 'f'.repeat(64),
+      part_index: 1,
+      total_parts: 3,
+    });
+
+    const insert = pool.calls.find((call) => call.sql.startsWith('INSERT INTO vault_items'));
+    assert.ok(insert.values.includes('-1001234567890'), 'channel_id must bind');
+    assert.ok(insert.values.includes('f'.repeat(64)), 'content_sha256 must bind');
+    assert.ok(insert.values.includes(1), 'part_index must bind');
+    assert.ok(insert.values.includes(3), 'total_parts must bind');
   });
 
   test('omits the id when the database may generate it', async () => {
@@ -170,7 +203,7 @@ describe('create', () => {
 
     const insert = pool.calls.find((call) => call.sql.startsWith('INSERT'));
     assert.ok(!insert.sql.includes('(id,'), 'id must be left to gen_random_uuid()');
-    assert.equal(insert.values.length, 10);
+    assert.equal(insert.values.length, 14);
   });
 
   test('a duplicate Telegram message returns the existing row instead of throwing', async () => {

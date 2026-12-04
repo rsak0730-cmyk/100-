@@ -52,6 +52,11 @@ CREATE TABLE IF NOT EXISTS ${TABLE} (
   thumb_iv_hex      text,
   tg_message_id     bigint      NOT NULL,
   thumb_message_id  bigint,
+  channel_id        text,
+  content_sha256    text,
+  part_index        integer,
+  total_parts       integer,
+  is_trashed        boolean     NOT NULL DEFAULT false,
   created_at        timestamptz NOT NULL DEFAULT now(),
   updated_at        timestamptz NOT NULL DEFAULT now()
 );
@@ -59,6 +64,16 @@ CREATE INDEX IF NOT EXISTS idx_vault_items_category   ON ${TABLE} (category);
 CREATE INDEX IF NOT EXISTS idx_vault_items_folder_id  ON ${TABLE} (folder_id);
 CREATE INDEX IF NOT EXISTS idx_vault_items_created_at ON ${TABLE} (created_at DESC);
 CREATE UNIQUE INDEX IF NOT EXISTS idx_vault_items_tg_message_id ON ${TABLE} (tg_message_id);
+CREATE INDEX IF NOT EXISTS idx_vault_items_trashed ON ${TABLE} (is_trashed) WHERE is_trashed;
+--
+-- CREATE TABLE IF NOT EXISTS is a no-op on an existing table, so a deployment
+-- created by an earlier build never receives the newer columns. These ALTERs
+-- make the schema self-healing on upgrade as well as on first install.
+ALTER TABLE ${TABLE} ADD COLUMN IF NOT EXISTS channel_id     text;
+ALTER TABLE ${TABLE} ADD COLUMN IF NOT EXISTS content_sha256 text;
+ALTER TABLE ${TABLE} ADD COLUMN IF NOT EXISTS part_index     integer;
+ALTER TABLE ${TABLE} ADD COLUMN IF NOT EXISTS total_parts    integer;
+ALTER TABLE ${TABLE} ADD COLUMN IF NOT EXISTS is_trashed     boolean NOT NULL DEFAULT false;
 `;
 
 /** Column order used by inserts, so values and placeholders cannot drift. */
@@ -73,6 +88,10 @@ const INSERT_COLUMNS = [
   'thumb_iv_hex',
   'tg_message_id',
   'thumb_message_id',
+  'channel_id',
+  'content_sha256',
+  'part_index',
+  'total_parts',
 ];
 
 /** Columns PATCH /items/:id is allowed to touch. */
@@ -160,15 +179,25 @@ export class PostgresVaultStore {
         row.thumb_message_id === null || row.thumb_message_id === undefined
           ? null
           : Number(row.thumb_message_id),
+      channel_id: row.channel_id ?? null,
+      content_sha256: row.content_sha256 ?? null,
+      part_index: row.part_index ?? null,
+      total_parts: row.total_parts ?? null,
+      is_trashed: Boolean(row.is_trashed),
       created_at: row.created_at instanceof Date ? row.created_at.toISOString() : row.created_at,
       updated_at: row.updated_at instanceof Date ? row.updated_at.toISOString() : row.updated_at,
     };
   }
 
-  async list({ category, folderId, tag, limit, offset } = {}) {
+  async list({ category, folderId, tag, limit, offset, trashed = false } = {}) {
     await this.migrate();
     const where = [];
     const values = [];
+
+    // Trash is a separate view, never a mixed one: the vault list must not show
+    // items the user believes they deleted, and the trash must not be polluted
+    // by live items.
+    where.push(trashed ? 'is_trashed = true' : 'is_trashed = false');
 
     // Every predicate pushes its parameter first, so the placeholder index is
     // always just `values.length` and the list can be built in one pass.
@@ -210,6 +239,56 @@ export class PostgresVaultStore {
       return rows.map((row) => this.toWire(row));
     } catch (error) {
       throw this.translate(error, 'list');
+    }
+  }
+
+  /**
+   * Moves an item to the trash, or restores it.
+   *
+   * Soft delete exists so "delete" is undoable for 30 days without keeping the
+   * payload in Postgres: the Telegram messages stay put, and a purge after the
+   * window is what actually removes them. Anything else would either leak
+   * multi-gigabyte blobs forever or make an accidental tap unrecoverable.
+   *
+   * @param {string} id
+   * @param {boolean} trashed
+   * @returns {Promise<object | null>} the updated row, or null when not found
+   */
+  async setTrashed(id, trashed) {
+    await this.migrate();
+    try {
+      const { rows } = await this.pool.query(
+        `UPDATE ${TABLE} SET is_trashed = $2, updated_at = now() WHERE id = $1 RETURNING *`,
+        [id, Boolean(trashed)],
+      );
+      return this.toWire(rows[0]);
+    } catch (error) {
+      throw this.translate(error, 'setTrashed');
+    }
+  }
+
+  /**
+   * Items whose 30-day trash window has expired.
+   *
+   * Compared against `updated_at`, which `setTrashed` stamps on the way into the
+   * trash, so the clock starts when the user deleted rather than when they
+   * uploaded.
+   *
+   * @param {number} olderThanDays
+   */
+  async listExpiredTrash(olderThanDays = 30) {
+    await this.migrate();
+    try {
+      const { rows } = await this.pool.query(
+        `SELECT * FROM ${TABLE}
+          WHERE is_trashed = true
+            AND updated_at < now() - ($1 || ' days')::interval
+          ORDER BY updated_at ASC`,
+        [String(Math.max(0, Math.floor(olderThanDays)))],
+      );
+      return rows.map((row) => this.toWire(row));
+    } catch (error) {
+      throw this.translate(error, 'listExpiredTrash');
     }
   }
 

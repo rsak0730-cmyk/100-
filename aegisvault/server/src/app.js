@@ -11,6 +11,7 @@ import { createHealthHandlers } from './routes/health.js';
 import { createItemsRouter } from './routes/items.js';
 import { createUploadRouter } from './routes/upload.js';
 import { createStreamRouter } from './routes/stream.js';
+import { createBackupRouter } from './routes/backup.js';
 import { createAuthMiddleware } from './middleware/auth.js';
 import { createRateLimiter } from './middleware/rateLimit.js';
 import { requestLog } from './middleware/requestLog.js';
@@ -105,10 +106,29 @@ export function createApp({ config, store: storeDep, gateway: gatewayDep, tempSt
   );
   app.use('/stream', auth, streamLimiter, createStreamRouter({ store, gateway, config }));
 
+  // Encrypted index snapshots. The blob is client-encrypted JSON, so the server
+  // never sees the metadata it is storing. `uploadDir` is shared with the upload
+  // route's temp storage so the same sweeper reclaims leaked spools.
+  const backupRouter = createBackupRouter({ gateway, tempStorage, config });
+  app.use('/backup-index', auth, createRateLimiter({ windowMs: 60_000, max: 10 }), backupRouter);
+  // The brief's `GET /latest-index` spelling, as a top-level alias.
+  app.use('/latest-index', auth, backupRouter);
+
   app.get('/', (req, res) => {
     res.json({
       service: 'aegisvault-bridge',
-      endpoints: ['GET /ping', 'GET /health', 'POST /upload', 'GET /stream/:messageId', 'GET /items', 'PATCH /items/:id', 'DELETE /items/:id'],
+      endpoints: [
+        'GET /ping',
+        'GET /health',
+        'POST /upload',
+        'GET /stream/:messageId',
+        'GET /items',
+        'GET /items/:id',
+        'PATCH /items/:id',
+        'DELETE /items/:id',
+        'POST /backup-index',
+        'GET /latest-index',
+      ],
       docs: 'https://github.com/rsak0730-cmyk/100-/tree/main/aegisvault',
     });
   });

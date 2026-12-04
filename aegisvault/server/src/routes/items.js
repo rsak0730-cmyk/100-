@@ -35,8 +35,12 @@ export function createItemsRouter({ store, gateway }) {
       const tag = typeof req.query.tag === 'string' && req.query.tag ? req.query.tag : undefined;
       const limit = Math.min(Number(req.query.limit) || MAX_LIMIT, MAX_LIMIT);
       const offset = Math.max(Number(req.query.offset) || 0, 0);
+      // `?trashed=1` switches to the trash view. Kept as a query flag rather
+      // than a separate path so the client's existing `/items` call works for
+      // both, and the response envelope stays identical.
+      const trashed = req.query.trashed === '1' || req.query.trashed === 'true';
 
-      const items = await store.list({ category, folderId, tag, limit, offset });
+      const items = await store.list({ category, folderId, tag, limit, offset, trashed });
       res.set('Cache-Control', 'no-store');
       res.json({ items, count: items.length, limit, offset });
     } catch (error) {
@@ -68,6 +72,87 @@ export function createItemsRouter({ store, gateway }) {
     }
   });
 
+  /**
+   * Moves one item to the 30-day trash.
+   *
+   * Soft delete: the Telegram messages are left in place, so restoring is a flag
+   * flip. The payload is only removed by an explicit purge or by the retention
+   * sweep once the window has elapsed.
+   */
+  router.post('/:id/trash', async (req, res, next) => {
+    try {
+      const id = normaliseUuid(req.params.id);
+      if (typeof store.setTrashed !== 'function') {
+        throw notFound('This store does not support the trash', { code: 'TRASH_UNSUPPORTED' });
+      }
+      const item = await store.setTrashed(id, true);
+      if (!item) throw notFound(`Vault item ${id} not found`);
+      log.info('item moved to trash', { id });
+      res.json({ item });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  /** Restores an item from the trash. */
+  router.post('/:id/restore', async (req, res, next) => {
+    try {
+      const id = normaliseUuid(req.params.id);
+      if (typeof store.setTrashed !== 'function') {
+        throw notFound('This store does not support the trash', { code: 'TRASH_UNSUPPORTED' });
+      }
+      const item = await store.setTrashed(id, false);
+      if (!item) throw notFound(`Vault item ${id} not found`);
+      log.info('item restored from trash', { id });
+      res.json({ item });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  /**
+   * Permanently deletes every expired trashed item.
+   *
+   * Runs the same path as a normal delete — Telegram messages first, then the
+   * row — so a Telegram failure leaves the row in place to be retried rather
+   * than orphaning a multi-gigabyte blob.
+   *
+   * Intended to be called by a daily cron or by the client's "empty trash"
+   * action with `?force=1` to ignore the 30-day window.
+   */
+  router.post('/trash/purge', async (req, res, next) => {
+    try {
+      if (typeof store.listExpiredTrash !== 'function') {
+        throw notFound('This store does not support the trash', { code: 'TRASH_UNSUPPORTED' });
+      }
+      const force = req.query.force === '1' || req.query.force === 'true';
+      const expired = force
+        ? (await store.list({ limit: MAX_LIMIT, trashed: true }))
+        : await store.listExpiredTrash(30);
+
+      const purged = [];
+      for (const item of expired) {
+        const ids = [
+          Number(item.tg_message_id),
+          item.thumb_message_id ? Number(item.thumb_message_id) : null,
+        ].filter((value) => Number.isInteger(value) && value > 0);
+
+        const channelRef = gateway.channelForItem
+          ? gateway.channelForItem(item.channel_id)
+          : undefined;
+        await gateway.deleteMessages(ids, channelRef);
+        await store.remove(item.id);
+        purged.push(item.id);
+      }
+
+      log.info('trash purged', { count: purged.length, force });
+      res.json({ purged: purged.length, ids: purged });
+    } catch (error) {
+      log.warn('trash purge failed', errorContext(error));
+      next(error);
+    }
+  });
+
   router.delete('/:id', async (req, res, next) => {
     try {
       const id = normaliseUuid(req.params.id);
@@ -78,7 +163,12 @@ export function createItemsRouter({ store, gateway }) {
       // retry instead of leaking an orphaned multi-gigabyte blob.
       const ids = [Number(item.tg_message_id), item.thumb_message_id ? Number(item.thumb_message_id) : null]
         .filter((value) => Number.isInteger(value) && value > 0);
-      const deleted = await gateway.deleteMessages(ids);
+      // Multi-channel: an item uploaded while MUSIC pointed at another channel
+      // must be deleted from *that* channel, not the current default.
+      const channelRef = gateway.channelForItem
+        ? gateway.channelForItem(item.channel_id)
+        : undefined;
+      const deleted = await gateway.deleteMessages(ids, channelRef);
 
       const removed = await store.remove(id);
       log.info('deleted vault item', {

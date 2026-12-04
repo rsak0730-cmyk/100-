@@ -36,17 +36,32 @@ export class FakeTelegramClient extends EventEmitter {
   }
 
   /** Stores a buffer and returns a Telegram-like message id. */
-  putDocument(buffer, { mimeType = 'application/octet-stream' } = {}) {
+  putDocument(buffer, { mimeType = 'application/octet-stream', caption = '' } = {}) {
     const id = this.nextId;
     this.nextId += 1;
     // Telegram document ids are 64-bit; keep a stable 8-byte marker per id.
     const docId = Buffer.alloc(8);
     docId.writeBigUInt64BE(BigInt(id));
-    this.documents.set(id, { buffer, mimeType, docId });
+    this.documents.set(id, { buffer, mimeType, docId, caption });
     return id;
   }
 
-  async getMessages(entity, { ids }) {
+  async getMessages(entity, { ids, limit } = {}) {
+    if (!ids) {
+      // History scan (newest first), used by the backup index look-up.
+      const all = [...this.documents.entries()].sort((a, b) => b[0] - a[0]);
+      return all.slice(0, limit ?? 100).map(([id, doc]) => ({
+        id,
+        message: doc.caption ?? '',
+        document: {
+          id: doc.docId,
+          accessHash: 1n,
+          fileReference: Buffer.from('ref'),
+          size: doc.buffer.length,
+          dcId: 2,
+        },
+      }));
+    }
     return ids.map((id) => {
       const doc = this.documents.get(id);
       if (!doc) return null;
@@ -78,7 +93,7 @@ export class FakeTelegramClient extends EventEmitter {
       fileName: params.file.name,
     });
     if (params.forceDocument !== true) throw new Error('tests expect forceDocument: true');
-    const id = this.putDocument(buffer);
+    const id = this.putDocument(buffer, { caption: params.caption ?? '' });
     return { id, document: { size: buffer.length } };
   }
 

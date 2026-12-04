@@ -12,6 +12,7 @@
  */
 import { logger, errorContext } from '../lib/logger.js';
 import { upstream } from '../lib/errors.js';
+import { FloodQueue, floodWaitSeconds } from '../lib/floodQueue.js';
 
 const log = logger.child({ mod: 'telegram' });
 
@@ -29,7 +30,7 @@ export function isRpcError(error) {
 }
 
 export function isFloodWait(error) {
-  return isRpcError(error) && /^FLOOD_WAIT_\d+$/.test(error.errorMessage || '');
+  return floodWaitSeconds(error) !== null;
 }
 
 export function isFileReferenceExpired(error) {
@@ -45,7 +46,16 @@ export class TelegramGateway {
    * @param {{ value: unknown, display: string }} options.channel
    * @param {number} [options.chunkSize]
    */
-  constructor({ client = null, clientFactory = null, channel, chunkSize = STREAM_CHUNK_SIZE }) {
+  constructor({
+    client = null,
+    clientFactory = null,
+    channel,
+    channels = null,
+    chunkSize = STREAM_CHUNK_SIZE,
+    uploadWorkers = 4,
+    writeGapMs = 1200,
+    maxConcurrentDownloads = 4,
+  }) {
     if (!client && !clientFactory) {
       throw new Error('TelegramGateway requires either `client` or `clientFactory`');
     }
@@ -53,8 +63,28 @@ export class TelegramGateway {
     this._client = client;
     this.clientFactory = clientFactory;
     this.channel = channel;
+    // Optional router; without it everything uses `channel`.
+    this.channels = channels;
     this.chunkSize = chunkSize;
+    this.uploadWorkers = uploadWorkers;
     this.connectPromise = null;
+
+    // All Telegram *writes* go through one queue so a bulk upload cannot trip
+    // the account's flood limits. Reads (streaming) bypass it deliberately.
+    this.writeQueue = new FloodQueue({ minGapMs: writeGapMs });
+    this.maxConcurrentDownloads = maxConcurrentDownloads;
+    this._activeDownloads = 0;
+  }
+
+  /** Resolves the channel a category should be written to. */
+  channelFor(category) {
+    return this.channels ? this.channels.forCategory(category) : this.channel;
+  }
+
+  /** Resolves the channel an existing item lives in, falling back to default. */
+  channelForItem(channelId) {
+    const resolved = this.channels ? this.channels.byId(channelId) : null;
+    return resolved ?? this.channel;
   }
 
   get client() {
@@ -96,19 +126,24 @@ export class TelegramGateway {
     await this.connectPromise;
   }
 
-  /** Downloads messages by id, preserving order, dropping empties. */
-  async getMessagesByIds(ids) {
+  /**
+   * Downloads messages by id, preserving order, dropping empties.
+   *
+   * @param {number[]} ids
+   * @param {object} [channelRef] defaults to the primary channel
+   */
+  async getMessagesByIds(ids, channelRef = this.channel) {
     const wanted = ids.filter((id) => Number.isInteger(id) && id > 0);
     if (wanted.length === 0) return [];
     await this.ensureConnected();
-    const messages = await this.client.getMessages(this.channel.value, { ids: wanted });
+    const messages = await this.client.getMessages(channelRef.value, { ids: wanted });
     return messages.filter(Boolean);
   }
 
-  async getMessageById(id) {
-    const [message] = await this.getMessagesByIds([id]);
+  async getMessageById(id, channelRef = this.channel) {
+    const [message] = await this.getMessagesByIds([id], channelRef);
     if (!message) {
-      throw upstream(`Telegram message ${id} not found in ${this.channel.display}`, {
+      throw upstream(`Telegram message ${id} not found in ${channelRef.display}`, {
         tgMessageId: id,
       });
     }
@@ -126,23 +161,29 @@ export class TelegramGateway {
    * @param {string} [options.caption]
    * @returns {Promise<{messageId: number, size: number}>}
    */
-  async uploadDocument({ path, fileName, size, mimeType, caption }) {
+  async uploadDocument({ path, fileName, size, mimeType, caption, channelRef, category }) {
     await this.ensureConnected();
+    const target = channelRef ?? this.channelFor(category);
     const { CustomFile } = await import('teleproto/client/uploads');
     const file = new CustomFile(fileName, size, path);
 
-    const message = await this.client.sendFile(this.channel.value, {
-      file,
-      caption: caption ?? '',
-      // Never let Telegram transcode/re-compress ciphertext, and never let it
-      // treat a blob as a photo/video based on its extension.
-      forceDocument: true,
-      // Explicit size avoids an extra stat and keeps the >10 MB path happy.
-      fileSize: size,
-      // AES-CBC ciphertext has no meaningful extension; the filename attribute
-      // we pass via forceDocument keeps the original (encrypted) name visible.
-      workers: 4,
-    });
+    // Serialised: one upload at a time, 1200 ms apart by default. `workers`
+    // parallelises the *chunks of this one file* across the DC, which is a
+    // different limit from the per-account write rate the queue protects.
+    const message = await this.writeQueue.run(
+      () =>
+        this.client.sendFile(target.value, {
+          file,
+          caption: caption ?? '',
+          // Never let Telegram transcode/re-compress ciphertext, and never let it
+          // treat a blob as a photo/video based on its extension.
+          forceDocument: true,
+          // Explicit size avoids an extra stat and keeps the >10 MB path happy.
+          fileSize: size,
+          workers: this.uploadWorkers,
+        }),
+      `upload:${fileName}`,
+    );
 
     if (!message || typeof message.id !== 'number') {
       throw upstream('Telegram accepted the upload but returned no message id');
@@ -162,8 +203,8 @@ export class TelegramGateway {
    * Loads the InputDocumentFileLocation for a stored document.
    * Re-fetching the message first guarantees a fresh `fileReference`.
    */
-  async getDocumentLocation(messageId) {
-    const message = await this.getMessageById(messageId);
+  async getDocumentLocation(messageId, channelRef = this.channel) {
+    const message = await this.getMessageById(messageId, channelRef);
     const document = message.document ?? message.media?.document;
     if (!document) {
       throw upstream(`Telegram message ${messageId} does not contain a document`, {
@@ -192,15 +233,15 @@ export class TelegramGateway {
    *   A document handle from getDocumentLocation(), or a bare Telegram message id
    * @param {number} start inclusive byte offset
    * @param {number} end exclusive byte offset
-   * @param {{ signal?: AbortSignal }} [options]
+   * @param {{ signal?: AbortSignal, channelRef?: object }} [options]
    */
-  async *iterRange(target, start, end, { signal } = {}) {
+  async *iterRange(target, start, end, { signal, channelRef = this.channel } = {}) {
     if (!Number.isInteger(start) || !Number.isInteger(end) || start < 0 || end <= start) {
       throw new RangeError(`Invalid byte range ${start}-${end}`);
     }
     const resolved =
       typeof target === 'number' || typeof target === 'string'
-        ? await this.getDocumentLocation(Number(target))
+        ? await this.getDocumentLocation(Number(target), channelRef)
         : target;
     const { location, document } = resolved;
     const totalSize =
@@ -252,25 +293,28 @@ export class TelegramGateway {
   }
 
   /** Fetches an entire document into memory (thumbnails only: keep them small). */
-  async downloadBuffer(messageId, { maxBytes = 512 * 1024 } = {}) {
-    const { document } = await this.getDocumentLocation(messageId);
+  async downloadBuffer(messageId, { maxBytes = 512 * 1024, channelRef = this.channel } = {}) {
+    const { document } = await this.getDocumentLocation(messageId, channelRef);
     const size = Number(document.size);
     if (size > maxBytes) {
       throw upstream(`Thumbnail message ${messageId} is unexpectedly large (${size} bytes)`);
     }
     const parts = [];
-    for await (const chunk of this.iterRange(messageId, 0, size)) parts.push(chunk);
+    for await (const chunk of this.iterRange(messageId, 0, size, { channelRef })) parts.push(chunk);
     return Buffer.concat(parts);
   }
 
   /** Deletes messages in the channel, ignoring already-deleted ids. */
-  async deleteMessages(ids) {
+  async deleteMessages(ids, channelRef = this.channel) {
     const wanted = ids.filter((id) => Number.isInteger(id) && id > 0);
     if (wanted.length === 0) return { deleted: [] };
     await this.ensureConnected();
     try {
-      await this.client.deleteMessages(this.channel.value, wanted, { revoke: true });
-      log.info('deleted Telegram messages', { ids: wanted });
+      await this.writeQueue.run(
+        () => this.client.deleteMessages(channelRef.value, wanted, { revoke: true }),
+        `delete:${wanted.length}`,
+      );
+      log.info('deleted Telegram messages', { ids: wanted, channel: channelRef.display });
       return { deleted: wanted };
     } catch (error) {
       if (isRpcError(error) && /MESSAGE_ID_INVALID|MESSAGE_DELETE_FORBIDDEN/.test(error.errorMessage)) {

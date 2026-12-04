@@ -41,6 +41,11 @@ services:
       # Supabase connection string (URI). The schema is created on boot.
       - key: DATABASE_URL
         sync: false
+      # Legacy PostgREST fallback; ignored while DATABASE_URL is set.
+      - key: SUPABASE_URL
+        sync: false
+      - key: SUPABASE_SERVICE_ROLE_KEY
+        sync: false
       # Bearer token the Android app sends. 16+ chars; any random hex is fine.
       - key: VAULT_API_SECRET
         sync: false
@@ -60,5 +65,16 @@ services:
       # ExoPlayer typically opens 2-3 sockets while seeking.
       - key: MAX_CONCURRENT_STREAMS
         value: "4"
+      # Parallel chunk uploads per file / concurrent iterDownload streams.
+      - key: TG_UPLOAD_WORKERS
+        value: "4"
+      - key: TG_MAX_CONCURRENT_DOWNLOADS
+        value: "4"
+      # teleproto sleeps through short FLOOD_WAITs; longer ones reach the
+      # write queue, which paces writes and retries once.
+      - key: TG_FLOOD_SLEEP_THRESHOLD
+        value: "60"
+      - key: TG_WRITE_GAP_MS
+        value: "1200"
       - key: LOG_LEVEL
         value: info
