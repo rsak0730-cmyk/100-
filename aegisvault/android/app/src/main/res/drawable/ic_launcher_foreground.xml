@@ -4,26 +4,48 @@
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
+
+    <!-- Sculpted dial, laid out as the app's own neomorphic disc: dark
+         extrusion, lit top-left rim, face, then a glowing sky-blue ring.
+         A vector drawable has no blur, so depth is implied by offset rims. -->
+    <path
+        android:fillColor="#FF090C11"
+        android:pathData="M54.00,58.64 m-27.84,0 a27.84,27.84 0 1,0 55.68,0 a27.84,27.84 0 1,0 -55.68,0" />
+    <path
+        android:fillColor="#FF202838"
+        android:pathData="M54.00,50.52 m-27.84,0 a27.84,27.84 0 1,0 55.68,0 a27.84,27.84 0 1,0 -55.68,0" />
+    <path
+        android:fillColor="#FF18202C"
+        android:pathData="M54.00,54.00 m-24.36,0 a24.36,24.36 0 1,0 48.72,0 a24.36,24.36 0 1,0 -48.72,0" />
+
+    <!-- Outer glow, then the crisp ring on top. -->
+    <path
+        android:strokeColor="#6600E5FF"
+        android:strokeWidth="5.22"
+        android:fillColor="#00000000"
+        android:pathData="M54.00,54.00 m-18.56,0 a18.56,18.56 0 1,0 37.12,0 a18.56,18.56 0 1,0 -37.12,0" />
+    <path
+        android:strokeColor="#FF38BDF8"
+        android:strokeWidth="2.55"
+        android:fillColor="#00000000"
+        android:pathData="M54.00,54.00 m-18.56,0 a18.56,18.56 0 1,0 37.12,0 a18.56,18.56 0 1,0 -37.12,0" />
+
     <!-- Shield -->
     <path
-        android:fillColor="#35E6D0"
-        android:fillAlpha="0.16"
-        android:pathData="M54,26 L76,34 L76,54 C76,66 66,76 54,82 C42,76 32,66 32,54 L32,34 Z" />
+        android:fillColor="#FF38BDF8"
+        android:fillAlpha="0.24"
+        android:pathData="M42.40,40.08 L65.60,44.72 L65.60,55.16 L54.00,71.40 L42.40,55.16 Z" />
     <path
-        android:strokeColor="#35E6D0"
-        android:strokeWidth="2.4"
-        android:pathData="M54,26 L76,34 L76,54 C76,66 66,76 54,82 C42,76 32,66 32,54 L32,34 Z" />
+        android:strokeColor="#FF7DD3FC"
+        android:strokeWidth="1.86"
+        android:fillColor="#00000000"
+        android:pathData="M42.40,40.08 L65.60,44.72 L65.60,55.16 L54.00,71.40 L42.40,55.16 Z" />
+
     <!-- Keyhole -->
     <path
-        android:fillColor="#8B6CFF"
-        android:pathData="M54,44 m-5,0 a5,5 0 1,0 10,0 a5,5 0 1,0 -10,0" />
+        android:fillColor="#FF00E5FF"
+        android:pathData="M54.00,51.68 m-3.48,0 a3.48,3.48 0 1,0 6.96,0 a3.48,3.48 0 1,0 -6.96,0" />
     <path
-        android:fillColor="#8B6CFF"
-        android:pathData="M51.6,48.5 L56.4,48.5 L57.6,62 L50.4,62 Z" />
-    <!-- Orbit accent -->
-    <path
-        android:strokeColor="#8B6CFF"
-        android:strokeWidth="1.6"
-        android:strokeAlpha="0.75"
-        android:pathData="M30,66 C42,88 66,88 78,66" />
+        android:fillColor="#FF00E5FF"
+        android:pathData="M52.61,54.58 L55.39,54.58 L54.70,61.66 L53.30,61.66 Z" />
 </vector>

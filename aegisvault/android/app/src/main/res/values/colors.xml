@@ -1,15 +1,16 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- Deep Ocean AMOLED palette -->
-    <color name="abyss_black">#FF050811</color>
-    <color name="abyss_surface">#FF0A1020</color>
-    <color name="glass_tint">#1AC9D8FF</color>
-    <color name="neon_cyan">#FF35E6D0</color>
-    <color name="neon_violet">#FF8B6CFF</color>
-    <color name="text_primary">#FFE8F3FF</color>
-    <color name="text_secondary">#FF8FA3BF</color>
+    <!--
+      These are the only colours that must exist outside Compose: the window
+      background is painted by the framework before the first frame, so it cannot
+      come from `NeumPalette`. Both values match the neomorphic palettes exactly
+      (NeonSkyPalette.base / PorcelainPalette.base) so the pre-composition frame is
+      a seamless match rather than a black flash.
+    -->
+    <color name="neum_base_night">#FF141923</color>
+    <color name="neum_base_porcelain">#FFE6ECF5</color>
 
-    <!-- Legacy splash colours -->
+    <!-- Legacy: kept for the launcher icon background. -->
     <color name="black">#FF000000</color>
     <color name="white">#FFFFFFFF</color>
 </resources>

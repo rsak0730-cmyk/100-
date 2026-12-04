@@ -2,10 +2,12 @@
 <resources xmlns:tools="http://schemas.android.com/tools">
     <!--
       The Activity theme only sets the window background and system bar colours;
-      all real theming happens in Compose (ui/theme/AegisTheme.kt).
+      all real theming happens in Compose (ui/theme/Theme.kt). The window
+      background matches the default palette so the frame shown while DataStore
+      is read does not flash black.
     -->
     <style name="Theme.AegisVault" parent="Theme.AppCompat.NoActionBar">
-        <item name="android:windowBackground">@color/abyss_black</item>
+        <item name="android:windowBackground">@color/neum_base_night</item>
         <item name="android:statusBarColor">@android:color/transparent</item>
         <item name="android:navigationBarColor">@android:color/transparent</item>
         <item name="android:windowLightStatusBar">false</item>
