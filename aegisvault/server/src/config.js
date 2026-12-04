@@ -99,18 +99,36 @@ export function loadConfig(env = process.env) {
       );
     }
 
-    // Supabase is optional in development (the in-memory store takes over) but
-    // mandatory in production, where losing metadata across restarts matters.
+    // The preferred store: a plain Postgres connection string. Supabase is the
+    // usual target, but any Postgres works, and the schema is created on boot so
+    // pointing at an empty database is enough.
+    //
+    // Required in production, where losing metadata across restarts matters;
+    // optional in development, where the in-memory store takes over.
     const isProduction = (process.env.NODE_ENV ?? 'development') === 'production';
-    const supabaseUrl = readString('SUPABASE_URL', { required: isProduction });
-    const supabaseKey = readString('SUPABASE_SERVICE_ROLE_KEY', {
-      required: isProduction && supabaseUrl.length > 0,
-    });
+    const databaseUrl = readString('DATABASE_URL', { required: false });
+    if (databaseUrl && !/^postgres(ql)?:\/\//.test(databaseUrl)) {
+      throw new Error(
+        'DATABASE_URL must be a postgres:// or postgresql:// URI. Use the Supabase ' +
+          '"Connection string" from Project Settings -> Database.',
+      );
+    }
+
+    // Legacy PostgREST path, kept so an existing deployment does not break when
+    // it upgrades to this build.
+    const supabaseUrl = readString('SUPABASE_URL', { required: false });
+    const supabaseKey = readString('SUPABASE_SERVICE_ROLE_KEY', { required: false });
     if (supabaseUrl && !/^https?:\/\//.test(supabaseUrl)) {
       throw new Error('SUPABASE_URL must start with http:// or https://');
     }
     if (Boolean(supabaseUrl) !== Boolean(supabaseKey)) {
       throw new Error('SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY must be set together');
+    }
+    if (isProduction && !databaseUrl && !supabaseUrl) {
+      throw new Error(
+        'No metadata store configured. Set DATABASE_URL (recommended) or ' +
+          'SUPABASE_URL + SUPABASE_SERVICE_ROLE_KEY.',
+      );
     }
 
     const maxUploadMb = readInt('MAX_UPLOAD_MB', { fallback: Number(DEFAULTS.MAX_UPLOAD_MB), min: 1, max: 4000 });
@@ -123,8 +141,16 @@ export function loadConfig(env = process.env) {
       telegram: Object.freeze({
         apiId,
         apiHash: readString('TG_API_HASH'),
-        session: readString('TG_SESSION_STRING'),
+        // Not `required` here on purpose. A missing session is reported by the
+        // Telegram gateway when it first connects (and by /health), which keeps
+        // the port free to open so /ping can still wake the instance and tell
+        // the app *why* it is unhealthy, instead of the process dying at boot.
+        session: readString('TG_SESSION_STRING', { required: false }),
         channel: Object.freeze(parseChannelId(readString('TG_CHANNEL_ID'))),
+      }),
+      database: Object.freeze({
+        url: databaseUrl,
+        poolMax: readInt('DATABASE_POOL_MAX', { fallback: 4, min: 1, max: 20 }),
       }),
       supabase: Object.freeze({
         url: supabaseUrl.replace(/\/+$/, ''),

@@ -17,15 +17,24 @@ import { requestLog } from './middleware/requestLog.js';
 import { errorHandler, notFoundHandler } from './middleware/errors.js';
 import { createUploadService } from './services/uploadService.js';
 import { logger } from './lib/logger.js';
+import { resolveDependency } from './lib/ready.js';
 
 /**
  * @param {object} deps
  * @param {ReturnType<import('./config.js').getConfig>} deps.config
- * @param {object} deps.store
- * @param {import('./telegram/TelegramGateway.js').TelegramGateway} deps.gateway
+ * @param {object | Promise<object>} deps.store
+ *        A ready store, or a promise for one. A promise is wrapped so requests
+ *        that arrive before it resolves get a 503 instead of hanging.
+ * @param {object | Promise<object>} deps.gateway same contract as `store`
  * @param {ReturnType<import('./services/tempStorage.js').createTempStorage>} deps.tempStorage
  */
-export function createApp({ config, store, gateway, tempStorage }) {
+export function createApp({ config, store: storeDep, gateway: gatewayDep, tempStorage }) {
+  // Boot order on Render means the listener exists before these are connected.
+  // Passing a promise keeps the port answering (/ping) while Supabase and the
+  // MTProto session are still opening.
+  const store = resolveDependency(storeDep, 'metadata store');
+  const gateway = resolveDependency(gatewayDep, 'telegram gateway');
+
   const app = express();
 
   // Render terminates TLS in front of us; trust its proxy so req.ip and

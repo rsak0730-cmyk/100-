@@ -31,33 +31,52 @@ Every route except `/ping` requires `Authorization: Bearer <VAULT_API_SECRET>`.
 
 ```
 aegisvault/server
+├── index.js                # `node index.js` -> src/index.js
 ├── package.json
-├── schema.sql              # run once in Supabase
+├── schema.sql              # reference only; the table is created on boot
 ├── render.yaml             # Render blueprint
 ├── .env.example
 ├── src
-│   ├── index.js            # boot: HTTP first, Telegram in the background
-│   ├── app.js              # Express factory (dependency injected)
+│   ├── index.js            # boot: HTTP first, store + Telegram in the background
+│   ├── app.js              # Express factory (accepts ready deps or promises)
+│   ├── db.js               # pg pool: SSL, sizing, boot-time sanity query
 │   ├── config.js           # fail-fast env validation
 │   ├── lib                 # logger, errors, range parsing, validation, gate
 │   ├── middleware          # auth, rate limits, request log, error handler
 │   ├── routes              # health, items, upload, stream
 │   ├── services            # upload pipeline, ephemeral temp storage
-│   ├── store               # Supabase + in-memory implementations
+│   ├── store               # PostgreSQL (pg) + PostgREST + in-memory
+│   ├── telegram.js         # public façade + error diagnosis
 │   └── telegram            # teleproto client + gateway (upload/range/delete)
 ├── scripts                 # session generator, channel resolver, syntax gate
 └── tests                   # node:test suites (no network required)
 ```
 
-## 1. Supabase
+## 1. Supabase (no SQL to run)
 
 1. Create a project at [supabase.com](https://supabase.com).
-2. Open **SQL Editor** and run [`schema.sql`](./schema.sql) verbatim.
-   It creates `public.vault_items`, the `category` / `folder_id` / `created_at` /
-   `tags` (GIN) indexes, an `updated_at` trigger, and enables RLS with no
-   policies so only the service-role key can read the table.
-3. Copy **Project URL** and the **service_role** key (Settings → API).
-   The service-role key bypasses RLS — never ship it to the Android app.
+2. Copy the connection string from **Project Settings → Database →
+   Connection string → URI**. It looks like:
+
+   ```
+   postgresql://postgres.<ref>:<password>@aws-0-<region>.pooler.supabase.com:5432/postgres?sslmode=require
+   ```
+
+   Use the **pooler** host (port 5432 or 6543); the direct `db.<ref>.supabase.co`
+   host is IPv6-only and Render's free tier cannot reach it.
+3. Paste it as `DATABASE_URL`. **Nothing else.** On boot the service runs
+
+   ```sql
+   CREATE TABLE IF NOT EXISTS vault_items (...);
+   CREATE INDEX IF NOT EXISTS idx_vault_items_category  ON vault_items (category);
+   CREATE INDEX IF NOT EXISTS idx_vault_items_folder_id ON vault_items (folder_id);
+   ```
+
+   so an empty project is a valid target and re-deploys are no-ops. TLS is
+   enabled with `rejectUnauthorized: false`, which Supabase's pooler requires.
+
+`schema.sql` is kept only as reference for the legacy PostgREST path
+(`SUPABASE_URL` + `SUPABASE_SERVICE_ROLE_KEY`); it is not part of the setup.
 
 ## 2. Telegram MTProto credentials
 

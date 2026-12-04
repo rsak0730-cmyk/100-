@@ -110,24 +110,36 @@ export function createStreamRouter({ store, gateway, config }) {
     try {
       await gate.run(async () => {
         if (abort.signal.aborted) return;
-        for await (const chunk of gateway.iterRange(
+        const iterator = gateway.iterRange(
           { location, size, messageId },
           start,
           end + 1,
           { signal: abort.signal },
-        )) {
-          if (abort.signal.aborted || res.destroyed) break;
-          bytesSent += chunk.length;
-          if (!res.write(chunk)) {
-            await new Promise((resolve) => {
-              const done = () => {
-                res.off('drain', done);
-                res.off('close', done);
-                resolve();
-              };
-              res.once('drain', done);
-              res.once('close', done);
-            });
+        );
+        try {
+          for await (const chunk of iterator) {
+            if (abort.signal.aborted || res.destroyed) break;
+            bytesSent += chunk.length;
+            if (!res.write(chunk)) {
+              await new Promise((resolve) => {
+                const done = () => {
+                  res.off('drain', done);
+                  res.off('close', done);
+                  resolve();
+                };
+                res.once('drain', done);
+                res.once('close', done);
+              });
+            }
+          }
+        } finally {
+          // Closing the generator runs TelegramGateway.iterRange's own
+          // `finally`, which calls `iterator.return()` on the teleproto
+          // download. Without this an ExoPlayer seek would leave the previous
+          // MTProto download alive, and a seek-heavy session would exhaust
+          // Render's 512 MB with orphaned 1 MiB chunks.
+          if (typeof iterator.return === 'function') {
+            await Promise.resolve(iterator.return()).catch(() => {});
           }
         }
       });

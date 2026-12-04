@@ -16,6 +16,14 @@ export async function createTelegramClient(config) {
   const { TelegramClient } = await import('teleproto');
   const { StringSession } = await import('teleproto/sessions');
 
+  if (!config.telegram.session) {
+    throw new Error(
+      'TG_SESSION_STRING is not set. Generate it with `npm run generate-session` ' +
+        '(it prints a string starting with "1"), then paste that value into the ' +
+        'Render dashboard for TG_SESSION_STRING.',
+    );
+  }
+
   let session;
   try {
     session = new StringSession(config.telegram.session);

@@ -1,9 +1,19 @@
 /**
  * AegisVault Bridge - process entry point.
  *
- * Boot order matters on Render: bind the HTTP port *before* connecting to
- * Telegram/Supabase so /ping can wake the instance instantly while the
- * MTProto handshake is still in flight.
+ * Boot order matters on Render's free tier, and it is the reason this file does
+ * not simply await everything and then listen:
+ *
+ *   1. load config        (pure, fast, and the only step that may fail loudly)
+ *   2. bind the port      so /ping answers the moment Render's health check
+ *                         arrives, which is what stops the instance being
+ *                         killed for not opening a port in time
+ *   3. connect the store  and run the CREATE TABLE bootstrap
+ *   4. warm Telegram      in the background
+ *
+ * Anything that needs the store or Telegram before they are ready is rejected
+ * with a 503 that names the reason, rather than hanging the socket. That is why
+ * the app takes factories here instead of ready-made singletons.
  */
 import http from 'node:http';
 
@@ -28,12 +38,29 @@ async function main() {
   const tempStorage = createTempStorage({ ttlMs: config.limits.tempDirTtlMs });
   tempStorage.startSweeper();
 
-  const store = await createStore(config);
-  // createTelegramGateway() builds the client lazily and warms the connection
-  // in the background, so a bad session string cannot block the HTTP listener.
-  const gateway = await createTelegramGateway(config);
+  // The store and the gateway are built lazily and handed to the app as
+  // providers. The listener is created before either is ready, so /ping is
+  // answered during a cold start instead of queueing behind a TLS handshake to
+  // Supabase.
+  const storePromise = createStore(config).then((store) => {
+    log.info('metadata store ready', { kind: store.kind });
+    return store;
+  });
+  // Never let an unawaited rejection crash the process; /health reports it.
+  storePromise.catch((error) => log.error('metadata store failed', errorContext(error)));
 
-  const app = createApp({ config, store, gateway, tempStorage });
+  const gatewayPromise = createTelegramGateway(config).then((gateway) => {
+    log.info('telegram gateway ready');
+    return gateway;
+  });
+  gatewayPromise.catch((error) => log.error('telegram gateway failed', errorContext(error)));
+
+  const app = createApp({
+    config,
+    tempStorage,
+    store: storePromise,
+    gateway: gatewayPromise,
+  });
   const server = http.createServer(app);
 
   // Render's free instances are slow; make sure idle sockets do not pin us.
@@ -66,9 +93,14 @@ async function main() {
 
     await tempStorage.removeAllRequestDirs().catch(() => {});
     server.close();
+    const gateway = await gatewayPromise.catch(() => null);
+    const store = await storePromise.catch(() => null);
     await Promise.allSettled([
       new Promise((resolve) => server.close(resolve)),
-      gateway.close().catch((error) => log.warn('telegram close failed', errorContext(error))),
+      gateway?.close().catch((error) => log.warn('telegram close failed', errorContext(error))),
+      // Release the pool so Render's scale-to-zero does not leave Supabase
+      // holding connections for a process that no longer exists.
+      store?.close?.().catch(() => {}),
     ]);
     clearTimeout(forceExit);
     log.info('shutdown complete');
