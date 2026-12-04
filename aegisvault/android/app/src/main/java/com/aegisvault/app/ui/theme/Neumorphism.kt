@@ -117,6 +117,12 @@ private fun Modifier.composedNeumorphism(
 ): Modifier =
     if (state == NeumState.Inset) {
         this
+            .drawBehind {
+                // The recessed well is opaque: without this the inset shadows
+                // would composite over whatever is behind the composable (usually
+                // a sibling card), which looks like a smudge rather than a groove.
+                drawShapeFill(shape, backgroundColor)
+            }
             .drawWithContent {
                 drawContent()
                 drawInset(palette, shape, elevation.toPx(), blur, spread.toPx())
@@ -187,26 +193,30 @@ private fun DrawScope.drawInset(
     val reach = blur * depth
 
     clipPath(path) {
-        // Dark inner shadow from the top-left, i.e. the inverse of Raised.
+        // Inner shadow from the top-left. The rectangle starts well outside the
+        // top-left corner and *ends* `depth` inside the bottom-right one, so the
+        // only part of it inside the well is a band along the top and left edges.
+        // Getting this offset direction wrong is the classic neomorphism bug: the
+        // shadow then covers the whole well and the surface reads as a grey box.
         drawSoftShadow(
             color = palette.shadow,
             bounds = Rect(
-                left = -depth - spread,
-                top = -depth - spread,
-                right = size.width + reach,
-                bottom = size.height + reach,
+                left = -depth - reach * 2f,
+                top = -depth - reach * 2f,
+                right = size.width + depth,
+                bottom = size.height + depth,
             ),
             radius = 0f,
             featheredge = reach,
         )
-        // Light spilling in from the bottom-right rim.
+        // Light spilling in from the bottom-right rim: the mirror image.
         drawSoftShadow(
             color = palette.highlight.copy(alpha = highlightAlpha(palette)),
             bounds = Rect(
-                left = depth + spread,
-                top = depth + spread,
-                right = size.width + depth + reach,
-                bottom = size.height + depth + reach,
+                left = depth,
+                top = depth,
+                right = size.width + depth + reach * 2f,
+                bottom = size.height + depth + reach * 2f,
             ),
             radius = 0f,
             featheredge = reach,

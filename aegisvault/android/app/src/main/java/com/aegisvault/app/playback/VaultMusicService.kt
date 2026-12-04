@@ -5,7 +5,6 @@ import android.content.Intent
 import android.util.Log
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
-import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.exoplayer.ExoPlayer
@@ -14,7 +13,6 @@ import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
 import com.aegisvault.app.MainActivity
 import com.aegisvault.app.core.player.EncryptedStreamDataSource
-import com.aegisvault.app.core.security.VaultSession
 import com.aegisvault.app.di.AppContainer
 
 /**
@@ -148,41 +146,5 @@ class VaultMusicService : MediaSessionService() {
 
     companion object {
         private const val TAG = "VaultMusicService"
-
-        /** Extra carrying the vault item id; the service drives the queue itself. */
-        const val EXTRA_START_ITEM_ID = "start_item_id"
-
-        fun mediaItemFor(
-            messageId: Long,
-            ivHex: String,
-            sizeBytes: Long,
-            title: String,
-            artist: String,
-            albumTitle: String,
-            artUri: String?,
-        ): MediaItem {
-            val metadata = androidx.media3.common.MediaMetadata.Builder()
-                .setTitle(title)
-                .setArtist(artist)
-                .setAlbumTitle(albumTitle)
-                .apply {
-                    if (artUri != null) setArtworkUri(android.net.Uri.parse(artUri))
-                    setIsBrowsable(false)
-                    setIsPlayable(true)
-                }
-                .build()
-
-            return MediaItem.Builder()
-                .setUri(EncryptedStreamDataSource.Factory.uriFor(messageId, ivHex, sizeBytes))
-                .setMediaMetadata(metadata)
-                .build()
-        }
     }
 }
-
-/**
- * Small helper so the UI does not need to know about `MediaController` wiring:
- * a `VaultSession` that is locked means "no music", and this makes that explicit
- * at the call site.
- */
-fun VaultSession.isPlaybackAllowed(): Boolean = isUnlocked

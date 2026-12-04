@@ -52,6 +52,8 @@ class PlaybackController(
         val repeatMode: Int = Player.REPEAT_MODE_OFF,
         val queueSize: Int = 0,
         val currentIndex: Int = 0,
+        /** `VaultItem.id` of the track on the deck, so lists can highlight it. */
+        val currentMediaId: String? = null,
     ) {
         val hasTrack: Boolean get() = title.isNotEmpty() || queueSize > 0
 
@@ -227,6 +229,7 @@ class PlaybackController(
             repeatMode = player.repeatMode,
             queueSize = player.mediaItemCount,
             currentIndex = player.currentMediaItemIndex.coerceAtLeast(0),
+            currentMediaId = player.currentMediaItem?.mediaId,
         )
     }
 

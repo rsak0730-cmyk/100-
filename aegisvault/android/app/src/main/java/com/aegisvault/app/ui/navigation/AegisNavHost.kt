@@ -211,7 +211,7 @@ fun AegisNavHost(
                 MusicScreen(
                     tracks = tracks,
                     playlists = playlists,
-                    currentTrackId = null,
+                    currentTrackId = playbackState.currentMediaId,
                     isPlaying = playbackState.isPlaying,
                     onPlayTrack = musicViewModel::playTrack,
                     onShuffleAll = musicViewModel::shuffleAll,
@@ -310,11 +310,25 @@ fun AegisNavHost(
 
             // --- now playing ----------------------------------------------
             composable(Routes.NOW_PLAYING) {
+                val downloads: DownloadViewModel = viewModel(
+                    factory = androidx.lifecycle.ViewModelProvider.Factory {
+                        DownloadViewModel(container)
+                    },
+                )
+                val statuses by downloads.statuses.collectAsStateWithLifecycle()
+
+                val vaultItems by container.repository.items
+                    .collectAsStateWithLifecycle(initialValue = emptyList())
+                val currentId = playbackState.currentMediaId
+                val current = currentId?.let { id -> vaultItems.firstOrNull { it.id == id } }
+                val status = currentId?.let(statuses::get) ?: DownloadViewModel.Status.Idle
+
                 NowPlayingScreen(
                     state = playbackState,
                     artworkUri = playbackState.artworkUri,
-                    isDownloaded = false,
-                    downloadProgress = null,
+                    isDownloaded = status is DownloadViewModel.Status.Done,
+                    downloadProgress = (status as? DownloadViewModel.Status.Running)
+                        ?.progress?.fraction,
                     onBack = { navController.popBackStack() },
                     onPlayPause = container.playback::togglePlayPause,
                     onNext = container.playback::next,
@@ -322,8 +336,19 @@ fun AegisNavHost(
                     onShuffle = container.playback::toggleShuffle,
                     onRepeat = container.playback::cycleRepeat,
                     onSeek = container.playback::seekToFraction,
-                    onDownload = { },
-                    onOpenQueue = { },
+                    onDownload = {
+                        // The track on the deck is resolved through the live Room
+                        // flow, so a rename or playlist move cannot leave a stale
+                        // item pointing at the wrong message id.
+                        if (current != null) downloads.download(current)
+                    },
+                    onOpenQueue = {
+                        navController.navigate(Routes.MUSIC) {
+                            popUpTo(Routes.VAULT) { saveState = true }
+                            launchSingleTop = true
+                            restoreState = true
+                        }
+                    },
                 )
             }
         }
