@@ -46,8 +46,20 @@ export function createHealthHandlers({ store, gateway, config, startedAt = Date.
       }
 
       const healthy = checks.store !== 'error' && checks.telegram !== 'error';
+      // The Android client reads `error.message` from any non-2xx body, so a
+      // failing check must say which one and why instead of a bare 503.
+      const failure = healthy
+        ? undefined
+        : {
+            message:
+              checks.store === 'error'
+                ? `Database check failed: ${checks.storeError}`
+                : checks.telegramError,
+            code: checks.store === 'error' ? 'STORE_UNAVAILABLE' : 'TELEGRAM_UNAVAILABLE',
+          };
       res.status(healthy ? 200 : 503).json({
         ok: healthy,
+        ...(failure ? { error: failure } : {}),
         store: store.kind,
         checks,
         telegram,

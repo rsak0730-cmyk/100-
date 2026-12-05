@@ -35,6 +35,10 @@ class SettingsViewModel(private val container: AppContainer) : ViewModel() {
         val duressConfigured: Boolean = false,
         val intruderAlerts: Boolean = false,
         val virtualDrive: Boolean = true,
+        /** Offline music cache ceiling in MB (100–2048). */
+        val cacheLimitMb: Int = 500,
+        /** Log request lines (never the secret) for diagnosing connection trouble. */
+        val verboseLogging: Boolean = false,
         val duressBusy: Boolean = false,
         /** True when the open vault is the decoy; changes here are not the real ones. */
         val decoyActive: Boolean = false,
@@ -93,6 +97,8 @@ class SettingsViewModel(private val container: AppContainer) : ViewModel() {
             duressConfigured = settings.duressConfigured,
             intruderAlerts = settings.intruderAlerts,
             virtualDrive = settings.virtualDrive,
+            cacheLimitMb = (settings.cacheLimitBytes / (1024L * 1024L)).toInt(),
+            verboseLogging = settings.verboseLogging,
         )
     }
 
@@ -189,13 +195,20 @@ class SettingsViewModel(private val container: AppContainer) : ViewModel() {
         if (secret.length <= 8) "••••••••" else "${secret.take(4)}••••${secret.takeLast(4)}"
 
     fun updateBaseUrl(url: String) {
-        if (!SecureSettings.isValidBaseUrl(url)) {
-            _state.value = _state.value.copy(error = "Enter a valid http(s):// URL")
-            return
+        saveBaseUrl(url)
+    }
+
+    /** Normalises and saves the address; false (with an error shown) if unusable. */
+    private fun saveBaseUrl(url: String): Boolean {
+        val clean = SecureSettings.normalizeBaseUrlInput(url)
+        if (clean == null) {
+            _state.value = _state.value.copy(error = "Enter a valid server address, e.g. https://my-bridge.onrender.com")
+            return false
         }
-        settings.updateBaseUrl(url)
+        settings.updateBaseUrl(clean)
         container.refreshNetwork()
         _state.value = fromSettings().copy(message = "Saved")
+        return true
     }
 
     fun updateSecret(secret: String) {
@@ -317,6 +330,16 @@ class SettingsViewModel(private val container: AppContainer) : ViewModel() {
         }
     }
 
+    fun setCacheLimitMb(megabytes: Int) {
+        settings.setCacheLimitBytes(megabytes.toLong() * 1024L * 1024L)
+        _state.value = _state.value.copy(cacheLimitMb = (settings.cacheLimitBytes / (1024L * 1024L)).toInt())
+    }
+
+    fun setVerboseLogging(enabled: Boolean) {
+        settings.setVerboseLogging(enabled)
+        _state.value = _state.value.copy(verboseLogging = enabled)
+    }
+
     fun setStripExif(enabled: Boolean) {
         settings.setStripExif(enabled)
         _state.value = _state.value.copy(stripExif = enabled)
@@ -338,8 +361,21 @@ class SettingsViewModel(private val container: AppContainer) : ViewModel() {
      *    screen no longer discards it.
      */
     fun testConnection(baseUrl: String, secret: String) {
-        // Save first: the probe must test what the user just typed.
-        updateBaseUrl(baseUrl)
+        // Save first: the probe must test what the user just typed. If the
+        // address is unusable, stop here — carrying on would probe the *old*
+        // saved address (often the factory placeholder) and report on that.
+        if (!saveBaseUrl(baseUrl)) {
+            container.connectionStatus.value = ConnectionStatus.Broken(
+                "That server address isn't valid. Use something like https://my-bridge.onrender.com",
+            )
+            return
+        }
+        if (SecureSettings.isPlaceholderUrl(settings.baseUrl)) {
+            container.connectionStatus.value = ConnectionStatus.Broken(
+                "Enter your own server address — the example one isn't a real server",
+            )
+            return
+        }
         if (secret.isNotBlank()) updateSecret(secret)
 
         // Report a malformed secret here rather than letting OkHttp throw
@@ -366,41 +402,7 @@ class SettingsViewModel(private val container: AppContainer) : ViewModel() {
 
         container.connectionStatus.value = ConnectionStatus.Checking
         viewModelScope.launch {
-            val started = System.currentTimeMillis()
-            val url = settings.normalizedBaseUrl().trimEnd('/') + "/health?deep=1"
-            val bearer = "Bearer ${settings.apiSecret}"
-            val result = withContext(Dispatchers.IO) {
-                runCatching {
-                    val request = okhttp3.Request.Builder()
-                        .url(url)
-                        .header("Authorization", bearer)
-                        .get()
-                        .build()
-                    container.httpClient.newCall(request).execute().use { response ->
-                        val elapsed = System.currentTimeMillis() - started
-                        when {
-                            response.isSuccessful -> ConnectionStatus.Online(elapsed)
-                            response.code == 401 || response.code == 403 ->
-                                ConnectionStatus.Unauthorized
-                            else -> {
-                                // 503 carries the failing check in `error.message`.
-                                val body = response.body?.string().orEmpty()
-                                val message = runCatching {
-                                    org.json.JSONObject(body)
-                                        .getJSONObject("error")
-                                        .getString("message")
-                                }.getOrNull()
-                                ConnectionStatus.Broken(
-                                    message ?: "HTTP ${response.code}",
-                                )
-                            }
-                        }
-                    }
-                }.getOrElse { error ->
-                    ConnectionStatus.Broken(error.message ?: "Unreachable")
-                }
-            }
-            container.connectionStatus.value = result
+            container.connectionStatus.value = container.probeConnection()
         }
     }
 

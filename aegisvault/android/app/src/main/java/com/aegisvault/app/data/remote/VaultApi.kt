@@ -85,7 +85,7 @@ interface VaultApi {
      * delete costs a Telegram `deleteMessages` call, so a large trash used to mean
      * minutes of sequential requests.
      */
-    @POST("trash/purge")
+    @POST("items/trash/purge")
     suspend fun purgeTrash(
         @Header("Authorization") bearer: String,
         @Query("force") force: Int = 1,

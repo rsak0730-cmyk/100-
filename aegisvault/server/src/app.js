@@ -128,8 +128,11 @@ export function createApp({ config, store: storeDep, gateway: gatewayDep, tempSt
         'DELETE /items/:id',
         'POST /backup-index',
         'GET /latest-index',
+        'POST /items/:id/trash',
+        'POST /items/:id/restore',
+        'POST /items/trash/purge',
       ],
-      docs: 'https://github.com/rsak0730-cmyk/100-/tree/main/aegisvault',
+      docs: 'https://github.com/rsak0730-cmyk/100-/tree/arena/a06d99f3-100/aegisvault',
     });
   });
 

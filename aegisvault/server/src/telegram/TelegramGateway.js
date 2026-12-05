@@ -38,6 +38,18 @@ export function isFileReferenceExpired(error) {
   return typeof message === 'string' && message.includes('FILE_REFERENCE_EXPIRED');
 }
 
+/** Turns Telegram's RPC codes for a bad channel into an actionable sentence. */
+export function describeChannelError(error, display) {
+  const raw = String(error?.errorMessage || error?.message || error || 'unknown error');
+  if (/CHANNEL_INVALID|CHANNEL_PRIVATE|PEER_ID_INVALID|CHAT_ID_INVALID|Could not find the input entity/i.test(raw)) {
+    return `CHANNEL_INVALID: TG_CHANNEL_ID (${display}) is not a channel this Telegram account can see. Run \`npm run resolve-channel\` and copy the -100... id.`;
+  }
+  if (/CHAT_WRITE_FORBIDDEN|CHAT_ADMIN_REQUIRED/i.test(raw)) {
+    return `CHAT_WRITE_FORBIDDEN: this Telegram account cannot post in ${display}. Make it an admin with "Post messages".`;
+  }
+  return `Telegram channel check failed (${display}): ${raw}`;
+}
+
 export class TelegramGateway {
   /**
    * @param {object} options
@@ -333,7 +345,35 @@ export class TelegramGateway {
     await this.ensureConnected();
     const startedAt = Date.now();
     await this.client.getMe();
-    return { latencyMs: Date.now() - startedAt };
+
+    // getMe() only proves the *login* works. A wrong TG_CHANNEL_ID passes that
+    // and then fails at sendFile, so resolve the channel here as well and turn
+    // Telegram's raw RPC code into something the app can show.
+    let entity;
+    try {
+      entity = await this.client.getEntity(this.channel.value);
+    } catch (error) {
+      throw new Error(describeChannelError(error, this.channel.display));
+    }
+
+    // Posting rights: only enforced when the client can answer the question
+    // and the answer is a clear "no" (broadcast channels need admin rights).
+    if (typeof this.client.getPermissions === 'function') {
+      try {
+        const perms = await this.client.getPermissions(entity, 'me');
+        const canPost =
+          perms?.isAdmin || perms?.isCreator || perms?.postMessages || perms?.sendMessages;
+        if (perms && canPost === false) {
+          throw new Error(
+            `CHAT_WRITE_FORBIDDEN: this Telegram account cannot post in ${this.channel.display}. Make it an admin with \"Post messages\".`,
+          );
+        }
+      } catch (error) {
+        if (/CHAT_WRITE_FORBIDDEN/.test(error?.message ?? '')) throw error;
+        log.warn('could not read channel permissions', { message: error?.message });
+      }
+    }
+    return { latencyMs: Date.now() - startedAt, channel: this.channel.display };
   }
 
   /** Snapshot used by /health without forcing a connection. */

@@ -14,6 +14,7 @@ import com.aegisvault.app.core.crypto.VaultCryptoEngine
 import com.aegisvault.app.core.network.ApiResult
 import com.aegisvault.app.core.network.ByteArrayRequestBody
 import com.aegisvault.app.core.network.EncryptingRequestBody
+import com.aegisvault.app.core.network.describeNetworkError
 import com.aegisvault.app.core.network.toApiResult
 import com.aegisvault.app.data.remote.VaultApi
 import com.aegisvault.app.domain.model.UploadReceipt
@@ -447,7 +448,10 @@ class UploadFileUseCase(
         } catch (t: Throwable) {
             if (t is kotlinx.coroutines.CancellationException) throw t
             Log.e(TAG, "upload failed for $displayName", t)
-            ApiResult.Failure(t.message ?: "Upload failed", cause = t)
+            ApiResult.Failure(
+                message = if (t is java.io.IOException) describeNetworkError(t) else (t.message ?: "Upload failed"),
+                cause = t,
+            )
         } finally {
             localCopy?.delete()
             workingFile?.delete()

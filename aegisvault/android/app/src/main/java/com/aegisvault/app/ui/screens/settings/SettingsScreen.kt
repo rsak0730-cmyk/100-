@@ -17,12 +17,14 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.ArrowBack
+import androidx.compose.material.icons.outlined.BugReport
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.CloudDownload
 import androidx.compose.material.icons.outlined.CloudOff
@@ -58,6 +60,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.aegisvault.app.ui.components.NeumButton
+import com.aegisvault.app.ui.components.NeumChip
 import com.aegisvault.app.ui.components.NeumCircleButton
 import com.aegisvault.app.ui.components.NeumDivider
 import com.aegisvault.app.ui.components.NeumGhostButton
@@ -443,6 +446,63 @@ fun SettingsScreen(
                     .clickable { viewModel.clearMessages() },
             )
         }
+
+        // --- storage & diagnostics ---------------------------------------
+        SectionLabel("STORAGE & DIAGNOSTICS")
+        NeumSurface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(16.dp),
+            elevation = 8.dp,
+        ) {
+            Column(Modifier.padding(16.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(
+                        imageVector = Icons.Outlined.Storage,
+                        contentDescription = null,
+                        tint = palette.accent,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Spacer(Modifier.width(12.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            text = "Offline music cache",
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.Medium,
+                            color = palette.textPrimary,
+                        )
+                        Text(
+                            text = "Encrypted tracks kept on this phone. Oldest are removed first.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = palette.textTertiary,
+                        )
+                    }
+                }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    listOf(250 to "250 MB", 500 to "500 MB", 1024 to "1 GB", 2048 to "2 GB").forEach { (mb, label) ->
+                        NeumChip(
+                            label = label,
+                            selected = state.cacheLimitMb == mb,
+                            onClick = { viewModel.setCacheLimitMb(mb) },
+                        )
+                    }
+                }
+                NeumDivider(Modifier.padding(vertical = 12.dp))
+                ToggleRow(
+                    icon = Icons.Outlined.BugReport,
+                    title = "Connection diagnostics",
+                    subtitle = "Logs request lines to help fix connection problems. Never the secret.",
+                    checked = state.verboseLogging,
+                    onCheckedChange = viewModel::setVerboseLogging,
+                )
+            }
+        }
+
+        Spacer(Modifier.height(16.dp))
 
         // --- stealth & access -------------------------------------------
         SectionLabel("STEALTH & ACCESS")

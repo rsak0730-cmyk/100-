@@ -48,6 +48,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -61,6 +62,10 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.aegisvault.app.core.download.VaultDownloader
 import com.aegisvault.app.di.AppContainer
+import com.aegisvault.app.di.ConnectionStatus
+import com.aegisvault.app.ui.components.ConnectionBanner
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
 import com.aegisvault.app.domain.model.VaultCategory
 import com.aegisvault.app.domain.model.VaultItem
 import com.aegisvault.app.ui.components.ItemRow
@@ -119,6 +124,15 @@ fun VaultScreen(
     val upload by viewModel.upload.collectAsStateWithLifecycle()
     val backup by viewModel.backup.collectAsStateWithLifecycle()
 
+    // Connection health lives on the container so it survives navigation; a
+    // placeholder flow stands in when no container was passed (previews/tests).
+    val connectionFlow = remember(container) {
+        container?.connectionStatus ?: MutableStateFlow<ConnectionStatus>(ConnectionStatus.Unknown)
+    }
+    val connection by connectionFlow.collectAsStateWithLifecycle()
+    val scope = rememberCoroutineScope()
+    val serverConfigured = container?.settings?.state?.value?.isConfigured ?: true
+
     var gridMode by remember { mutableStateOf(true) }
     var actionTarget by remember { mutableStateOf<VaultItem?>(null) }
     var showFolders by remember { mutableStateOf(false) }
@@ -135,6 +149,20 @@ fun VaultScreen(
     LaunchedEffect(Unit) {
         viewModel.wakeServer()
         viewModel.sync()
+    }
+
+    // Check the connection once on entry unless it is already known good, so a
+    // wrong secret or a bad channel shows up here instead of at the first upload.
+    LaunchedEffect(container) {
+        val c = container ?: return@LaunchedEffect
+        val current = c.connectionStatus.value
+        if (c.settings.state.value.isConfigured &&
+            current !is ConnectionStatus.Online &&
+            current !is ConnectionStatus.Checking
+        ) {
+            c.connectionStatus.value = ConnectionStatus.Checking
+            c.connectionStatus.value = c.probeConnection()
+        }
     }
 
     // A selection that outlives its items (a sync dropped them, a filter changed
@@ -397,6 +425,38 @@ fun VaultScreen(
                     )
                 }
             }
+        }
+
+        // --- connection problems -----------------------------------------
+        val problem: Pair<String, String>? = when {
+            !serverConfigured ->
+                "Server not set up" to "Add your server address and secret in Settings to start uploading."
+            connection is ConnectionStatus.Unauthorized ->
+                "Secret rejected" to "The server is reachable but didn't accept your secret. Re-enter it in Settings."
+            connection is ConnectionStatus.Broken ->
+                "Can't reach your vault" to (connection as ConnectionStatus.Broken).reason
+            backup.error != null ->
+                "Sync failed" to backup.error.orEmpty()
+            else -> null
+        }
+        if (problem != null) {
+            ConnectionBanner(
+                title = problem.first,
+                detail = problem.second,
+                retrying = connection is ConnectionStatus.Checking,
+                onRetry = {
+                    val c = container
+                    scope.launch {
+                        if (c != null) {
+                            c.connectionStatus.value = ConnectionStatus.Checking
+                            c.connectionStatus.value = c.probeConnection()
+                        }
+                        viewModel.sync()
+                    }
+                },
+                onOpenSettings = onOpenSettings,
+                modifier = Modifier.padding(horizontal = 18.dp, vertical = 4.dp),
+            )
         }
 
         // --- downloads ----------------------------------------------------
