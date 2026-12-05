@@ -22,7 +22,7 @@ import java.io.IOException
 class RemoteImageLoader(
     private val context: Context,
     private val httpClient: OkHttpClient,
-    private val bearer: String,
+    private val bearer: () -> String,
     private val baseUrl: () -> String,
 ) {
 
@@ -46,7 +46,7 @@ class RemoteImageLoader(
 
         val request = Request.Builder()
             .url("${baseUrl().trimEnd('/')}/stream/$messageId")
-            .header("Authorization", bearer)
+            .header("Authorization", bearer())
             .header("Range", "bytes=0-${sizeBytes - 1}")
             .header("Accept-Encoding", "identity")
             .build()
@@ -118,7 +118,7 @@ class RemoteImageLoader(
         }
         val request = Request.Builder()
             .url("${baseUrl().trimEnd('/')}/stream/$messageId")
-            .header("Authorization", bearer)
+            .header("Authorization", bearer())
             .header("Range", "bytes=0-${sizeBytes - 1}")
             .header("Accept-Encoding", "identity")
             .build()

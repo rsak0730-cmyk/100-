@@ -16,7 +16,11 @@ import com.aegisvault.app.data.repository.VaultRepository
 import com.aegisvault.app.domain.usecase.DeleteOriginalRequest
 import com.aegisvault.app.domain.usecase.DeleteOriginalUseCase
 import com.aegisvault.app.domain.usecase.UploadFileUseCase
+import com.aegisvault.app.core.network.describeNetworkError
+import com.aegisvault.app.core.network.httpFailureMessage
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 
 /**
@@ -41,7 +45,28 @@ class AppContainer(context: Context) {
     val session: VaultSession by lazy { VaultSession() }
     val database: AegisDatabase by lazy { AegisDatabase.build(appContext) }
     val network: NetworkModule by lazy { NetworkModule(settings) }
-    val api: VaultApi by lazy { network.api() }
+    /**
+     * A VaultApi that always talks to the *current* base URL.
+     *
+     * `network.api()` was captured once, so the repository and the uploader kept
+     * calling the server address that was saved when the app first started —
+     * including the `your-service.onrender.com` placeholder — no matter what the
+     * user typed later. This proxy resolves the real Retrofit service on every
+     * call; [NetworkModule.retrofit] is cheap because it only rebuilds when the
+     * URL actually changed.
+     */
+    val api: VaultApi by lazy {
+        java.lang.reflect.Proxy.newProxyInstance(
+            VaultApi::class.java.classLoader,
+            arrayOf(VaultApi::class.java),
+        ) { _, method, args ->
+            try {
+                if (args == null) method.invoke(network.api()) else method.invoke(network.api(), *args)
+            } catch (e: java.lang.reflect.InvocationTargetException) {
+                throw e.targetException ?: e
+            }
+        } as VaultApi
+    }
     val httpClient: OkHttpClient by lazy { network.client() }
 
     val repository: VaultRepository by lazy {
@@ -72,6 +97,60 @@ class AppContainer(context: Context) {
         MutableStateFlow(ConnectionStatus.Unknown)
 
     /**
+     * Asks the bridge for `/health?deep=1` with the saved address and secret.
+     *
+     * One implementation for the Settings "Test" button and the Vault screen's
+     * automatic check, so both always agree about what "online" means: the secret
+     * was accepted *and* the database and Telegram channel passed. The shared
+     * client retries a sleeping instance's platform error pages, so a cold start
+     * reads as slow, not as broken.
+     */
+    suspend fun probeConnection(): ConnectionStatus = withContext(Dispatchers.IO) {
+        val secret = settings.apiSecret
+        if (secret.isBlank()) {
+            return@withContext ConnectionStatus.Broken("No secret saved yet. Add it in Settings.")
+        }
+        if (secret.any { it.code < 0x20 || it.code > 0x7E }) {
+            return@withContext ConnectionStatus.Broken(
+                "The secret contains characters that can't be sent. Use plain ASCII only.",
+            )
+        }
+        val started = System.currentTimeMillis()
+        val url = settings.normalizedBaseUrl().trimEnd('/') + "/health?deep=1"
+        runCatching {
+            val request = okhttp3.Request.Builder()
+                .url(url)
+                .header("Authorization", "Bearer $secret")
+                .get()
+                .build()
+            httpClient.newCall(request).execute().use { response ->
+                when {
+                    response.isSuccessful -> ConnectionStatus.Online(System.currentTimeMillis() - started)
+                    response.code == 401 || response.code == 403 -> ConnectionStatus.Unauthorized
+                    else -> {
+                        // The bridge puts the failing check in `error.message`; older
+                        // builds only filled `checks.*Error`.
+                        val body = response.body?.string().orEmpty()
+                        val message = runCatching {
+                            val json = org.json.JSONObject(body)
+                            json.optJSONObject("error")?.optString("message")?.takeIf { it.isNotBlank() }
+                                ?: json.optJSONObject("checks")?.let { checks ->
+                                    checks.optString("telegramError").ifBlank { checks.optString("storeError") }
+                                }?.takeIf { it.isNotBlank() }
+                        }.getOrNull()
+                        ConnectionStatus.Broken(
+                            message ?: httpFailureMessage(
+                                response.code,
+                                "The server answered with HTTP ${response.code}",
+                            ),
+                        )
+                    }
+                }
+            }
+        }.getOrElse { error -> ConnectionStatus.Broken(describeNetworkError(error)) }
+    }
+
+    /**
      * A pending "remove the originals" decision, waiting for the Activity.
      *
      * Deliberately *not* on the vault ViewModel: `viewModel()` inside a
@@ -85,7 +164,7 @@ class AppContainer(context: Context) {
         MutableStateFlow(null)
 
     val imageLoader: RemoteImageLoader by lazy {
-        RemoteImageLoader(appContext, httpClient, "Bearer ${settings.apiSecret}") {
+        RemoteImageLoader(appContext, httpClient, { "Bearer ${settings.apiSecret}" }) {
             settings.normalizedBaseUrl()
         }
     }

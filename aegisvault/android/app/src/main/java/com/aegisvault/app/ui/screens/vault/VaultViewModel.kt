@@ -185,10 +185,14 @@ class VaultViewModel(private val container: AppContainer) : ViewModel() {
             _events.trySend("Vault is locked")
             return
         }
-        uploadJob?.cancel()
+        // A second pick used to cancel the upload already in flight and silently
+        // drop it. Queue behind it instead: the previous batch finishes first.
+        val previous = uploadJob
         uploadJob = viewModelScope.launch {
+            previous?.join()
             _upload.value = UploadState(active = true, total = uris.size)
             var failures = 0
+            var lastError = ""
             // Only the files that actually made it into the vault may have their
             // original deleted; deleting the source of a failed upload would
             // destroy the only copy.
@@ -217,7 +221,7 @@ class VaultViewModel(private val container: AppContainer) : ViewModel() {
                     // rules, not in a ViewModel.
                     isDuplicate = container.repository::isDuplicate,
                 )
-                val result = container.uploadUseCase.execute(request) { progress ->
+                val onProgress: (UploadFileUseCase.Progress) -> Unit = { progress ->
                     lastName = progress.displayName
                     _upload.value = _upload.value.copy(
                         active = true,
@@ -226,6 +230,16 @@ class VaultViewModel(private val container: AppContainer) : ViewModel() {
                         completed = index,
                         total = uris.size,
                     )
+                }
+                var result = container.uploadUseCase.execute(request, onProgress)
+                // A sleeping free-tier server refuses the first connection. When the
+                // request provably never reached the bridge, wake it and try once
+                // more instead of failing the file.
+                if (result is ApiResult.Failure && neverReachedServer(result)) {
+                    _upload.value = _upload.value.copy(fileName = "Waking the server…")
+                    repository.ping()
+                    kotlinx.coroutines.delay(4_000)
+                    result = container.uploadUseCase.execute(request, onProgress)
                 }
                 when (result) {
                     is ApiResult.Success -> {
@@ -242,6 +256,7 @@ class VaultViewModel(private val container: AppContainer) : ViewModel() {
                             duplicates += lastName.ifBlank { "a file" }
                         } else {
                             failures += 1
+                            lastError = result.message
                             _upload.value = _upload.value.copy(error = result.message)
                         }
                     }
@@ -264,7 +279,7 @@ class VaultViewModel(private val container: AppContainer) : ViewModel() {
             val stored = uris.size - duplicates.size - failures
             when {
                 failures > 0 -> _events.trySend(
-                    "$failures of ${uris.size} uploads failed$skipped",
+                    "$failures of ${uris.size} uploads failed: $lastError$skipped",
                 )
                 stored > 0 -> _events.trySend("$stored file(s) encrypted and stored$skipped")
                 else -> _events.trySend("Nothing new to store$skipped")
@@ -276,6 +291,19 @@ class VaultViewModel(private val container: AppContainer) : ViewModel() {
                 requestOriginalDeletion(uploaded)
             }
         }
+    }
+
+    /**
+     * True only when the failure happened before any byte could have been
+     * accepted: no route to the host, or the platform proxy answered 502/503/504
+     * while the instance was still starting. Retrying anything else could store
+     * the same file twice.
+     */
+    private fun neverReachedServer(failure: ApiResult.Failure): Boolean {
+        val cause = failure.cause
+        return cause is java.net.ConnectException ||
+            cause is java.net.UnknownHostException ||
+            failure.status == 502 || failure.status == 503 || failure.status == 504
     }
 
     /**

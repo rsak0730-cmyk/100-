@@ -3,6 +3,7 @@ package com.aegisvault.app.ui.components
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
@@ -144,8 +145,18 @@ fun NeumCircleButton(
     content: @Composable BoxScope.() -> Unit,
 ) {
     val target = maxOf(diameter, MIN_TOUCH_TARGET)
+    // The outer box owns the click as well. Previously only the drawn circle was
+    // clickable, so a 34 dp button still had a 34 dp target and the 48 dp box
+    // around it was decoration. A tap on the margin now fires the same action;
+    // taps on the circle itself are still handled by the surface (press feedback).
     Box(
-        modifier = modifier.size(target),
+        modifier = modifier
+            .size(target)
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = onClick,
+            ),
         contentAlignment = Alignment.Center,
     ) {
         NeumSurface(

@@ -1,7 +1,10 @@
 package com.aegisvault.app.data.remote
 
 import com.aegisvault.app.data.prefs.SecureSettings
+import okhttp3.Interceptor
 import okhttp3.OkHttpClient
+import okhttp3.Response
+import java.io.IOException
 import okhttp3.logging.HttpLoggingInterceptor
 import retrofit2.Retrofit
 import retrofit2.converter.gson.GsonConverterFactory
@@ -96,8 +99,82 @@ class NetworkModule(private val settings: SecureSettings) {
                 if (treatsAsJson) builder.header("Accept", "application/json")
                 chain.proceed(builder.build())
             }
+            // The toggle in Settings must take effect without a restart, and the
+            // client is shared and long-lived, so the level is applied per call.
+            .addInterceptor { chain ->
+                logging.level = if (settings.verboseLogging) {
+                    HttpLoggingInterceptor.Level.BASIC
+                } else {
+                    HttpLoggingInterceptor.Level.NONE
+                }
+                chain.proceed(chain.request())
+            }
+            // Cold-start tolerance and finite timeouts for everything that is not a
+            // bulk transfer. Registered after the header interceptor so retries
+            // keep their headers.
+            .addInterceptor { chain -> guardedCall(chain) }
             .addInterceptor(logging)
             .build()
+    }
+
+    /**
+     * Gives ordinary API calls a deadline and retries platform hiccups.
+     *
+     * Transfers (upload, stream, index backup, trash purge) keep the unlimited
+     * timeouts configured above. Everything else — list, health, ping, patch —
+     * gets [SHORT_READ_TIMEOUT_S], so a dead connection cannot freeze a screen.
+     *
+     * Idempotent GETs are retried when Render's proxy answers 502/503/504 with a
+     * non-JSON body (the instance is still waking) or the socket times out. A
+     * 503 that carries the bridge's own JSON error is a real answer — it names
+     * the failing check — and is returned immediately, not retried.
+     */
+    private fun guardedCall(chain: Interceptor.Chain): Response {
+        val request = chain.request()
+        val transfer = isTransferPath(request.url.encodedPath)
+        val retryable = request.method == "GET" && !transfer
+        val timed = if (transfer) chain else chain.withReadTimeout(SHORT_READ_TIMEOUT_S, TimeUnit.SECONDS)
+
+        for (attempt in 1..MAX_ATTEMPTS) {
+            val last = attempt == MAX_ATTEMPTS
+            try {
+                val response = timed.proceed(request)
+                val platformError = response.code in PLATFORM_ERROR_CODES &&
+                    response.header("Content-Type")?.contains("json", ignoreCase = true) != true
+                if (retryable && platformError && !last && !chain.call().isCanceled()) {
+                    response.close()
+                    pause(attempt)
+                    continue
+                }
+                return response
+            } catch (io: IOException) {
+                if (!retryable || last || chain.call().isCanceled()) throw io
+                pause(attempt)
+            }
+        }
+        throw IOException("Request failed after $MAX_ATTEMPTS attempts")
+    }
+
+    private fun pause(attempt: Int) {
+        try {
+            Thread.sleep(RETRY_BASE_DELAY_MS * attempt)
+        } catch (e: InterruptedException) {
+            Thread.currentThread().interrupt()
+            throw IOException("Interrupted while retrying", e)
+        }
+    }
+
+    private fun isTransferPath(path: String): Boolean =
+        path.contains("/stream") ||
+            path.contains("/upload") ||
+            path.contains("/backup-index") ||
+            path.contains("/trash/purge")
+
+    private companion object {
+        const val SHORT_READ_TIMEOUT_S = 40
+        const val MAX_ATTEMPTS = 3
+        const val RETRY_BASE_DELAY_MS = 2_000L
+        val PLATFORM_ERROR_CODES = setOf(502, 503, 504)
     }
 
     /**

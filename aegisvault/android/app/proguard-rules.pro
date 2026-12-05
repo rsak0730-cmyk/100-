@@ -26,3 +26,6 @@
 # --- Media3 / ExoPlayer --------------------------------------------------
 -dontwarn androidx.media3.**
 -keep class androidx.media3.** { *; }
+
+# Resolved through a runtime proxy in AppContainer; keep names stable.
+-keep interface com.aegisvault.app.data.remote.VaultApi { *; }

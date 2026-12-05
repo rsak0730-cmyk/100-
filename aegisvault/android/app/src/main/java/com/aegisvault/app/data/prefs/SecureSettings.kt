@@ -36,7 +36,11 @@ class SecureSettings(context: Context) {
         val cacheLimitBytes: Long = 500L * 1024 * 1024,
     ) {
         val isConfigured: Boolean
-            get() = apiSecret.isNotBlank() && baseUrl.startsWith("http")
+            // The factory placeholder is not a server: counting it as configured sent
+            // the first probe to a host that cannot exist and reported that as a fault.
+            get() = apiSecret.isNotBlank() &&
+                baseUrl.startsWith("http") &&
+                !baseUrl.contains("your-service.onrender.com", ignoreCase = true)
     }
 
     private val prefs: SharedPreferences = runCatching {
@@ -182,6 +186,29 @@ class SecureSettings(context: Context) {
         private const val KEY_INTRUDER = "intruder_alerts"
         private const val KEY_VIRTUAL_DRIVE = "virtual_drive"
         private const val KEY_CACHE_LIMIT = "cache_limit_bytes"
+
+        /**
+         * Turns whatever the user typed into a clean base URL, or null.
+         *
+         * Phones add stray spaces, people omit the scheme, and some paste the
+         * `/health` link they were sent. All of those mean "this server".
+         */
+        fun normalizeBaseUrlInput(raw: String): String? {
+            var value = raw.filterNot { it.isWhitespace() }
+            if (value.isEmpty()) return null
+            if (!value.contains("://")) value = "https://$value"
+            value = value.trimEnd('/')
+            for (suffix in listOf("/health", "/ping")) {
+                if (value.endsWith(suffix, ignoreCase = true)) {
+                    value = value.dropLast(suffix.length).trimEnd('/')
+                }
+            }
+            return if (isValidBaseUrl(value)) value else null
+        }
+
+        /** True for the factory placeholder, which is never a real server. */
+        fun isPlaceholderUrl(value: String): Boolean =
+            value.contains("your-service.onrender.com", ignoreCase = true)
 
         /** Accepts only http(s) URLs; used by the Settings screen. */
         fun isValidBaseUrl(value: String): Boolean {
