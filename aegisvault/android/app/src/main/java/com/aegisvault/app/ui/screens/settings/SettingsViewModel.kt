@@ -199,10 +199,10 @@ class SettingsViewModel(private val container: AppContainer) : ViewModel() {
     }
 
     fun updateSecret(secret: String) {
-        if (secret.length < 16) {
-            _state.value = _state.value.copy(error = "The vault secret is at least 16 characters")
-            return
-        }
+        // Length and character checks live in [testConnection], which reports them
+        // on the connection pill. Rejecting silently here produced a red `error`
+        // line in a different part of the screen from the one the user was
+        // reading, so a short secret looked like an unexplained failure.
         settings.updateApiSecret(secret)
         _state.value = fromSettings().copy(message = "Saved")
     }
@@ -342,6 +342,28 @@ class SettingsViewModel(private val container: AppContainer) : ViewModel() {
         updateBaseUrl(baseUrl)
         if (secret.isNotBlank()) updateSecret(secret)
 
+        // Report a malformed secret here rather than letting OkHttp throw
+        // "Unexpected char 0xd7 at 8 in authorization value", which names neither
+        // the field nor the fix. Any non-printable-ASCII character makes the
+        // secret impossible to send in a header at all.
+        settings.apiSecret.firstHeaderHostileChar()?.let { char ->
+            container.connectionStatus.value = ConnectionStatus.Broken(
+                "The secret contains '$char' (U+%04X) — use plain ASCII only"
+                    .format(char.code),
+            )
+            return
+        }
+
+        // A secret that is not the server's value can only come back 401, so say
+        // so before spending a network round-trip — and, on a free tier, a cold
+        // start.
+        if (settings.apiSecret.length < 16) {
+            container.connectionStatus.value = ConnectionStatus.Broken(
+                "The secret must be at least 16 characters",
+            )
+            return
+        }
+
         container.connectionStatus.value = ConnectionStatus.Checking
         viewModelScope.launch {
             val started = System.currentTimeMillis()
@@ -448,3 +470,15 @@ class SettingsViewModel(private val container: AppContainer) : ViewModel() {
         }
     }
 }
+
+/**
+ * First character that cannot appear in an HTTP header value, or null.
+ *
+ * OkHttp rejects anything outside the visible-ASCII range outright, so a secret
+ * containing a typographic quote or a multiplication sign is unreachable rather
+ * than merely wrong. HTTP tolerates horizontal tab and space; it does not
+ * tolerate `×`, `–`, curly quotes, or C1 punctuation that a paste can carry in
+ * unnoticed.
+ */
+private fun String.firstHeaderHostileChar(): Char? =
+    firstOrNull { it.code !in 0x20..0x7E && it != '\t' }
