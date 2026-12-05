@@ -269,13 +269,18 @@ fun AegisNavHost(
         if (unlocked) notificationPermission.requestIfNeeded()
     }
 
-    // Push shared files into the vault's upload queue exactly once.
+    // Bring the user to the vault when files arrive from outside.
+    //
+    // This deliberately does *not* call `onConsumeSharedUris()`. It used to, and
+    // that was the bug: consume clears the list, so the vault screen's own effect
+    // (which reads the same list to start the upload) always saw an empty list and
+    // uploads silently did nothing. The vault screen is the single consumer, and it
+    // clears the list only after handing the URIs to the upload queue.
     LaunchedEffect(sharedUris) {
         if (sharedUris.isNotEmpty()) {
             navController.navigate(Routes.VAULT) {
                 popUpTo(Routes.VAULT) { inclusive = true }
             }
-            onConsumeSharedUris()
         }
     }
 
@@ -329,9 +334,14 @@ fun AegisNavHost(
 
                 // The activity owns this ViewModel too, so a lock/unlock cycle
                 // does not strand a pending delete-original request.
+                //
+                // This is the only place shared files are consumed. Handing the
+                // URIs to the queue and clearing the list in the same effect means
+                // a recomposition cannot enqueue the same batch twice.
                 LaunchedEffect(sharedUris) {
                     if (sharedUris.isNotEmpty()) {
                         vaultViewModel.uploadUris(sharedUris.map(android.net.Uri::parse))
+                        onConsumeSharedUris()
                     }
                 }
 

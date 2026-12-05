@@ -433,6 +433,9 @@ fun VaultScreen(
             )
         }
 
+        // Shown even when the list is empty: an upload that fails before the first
+        // item lands otherwise reports nothing at all, which is exactly how a
+        // silent failure looked.
         if (upload.error != null) {
             Text(
                 text = upload.error.orEmpty(),
