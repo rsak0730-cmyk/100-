@@ -7,6 +7,7 @@ import com.aegisvault.app.core.network.ApiResult
 import com.aegisvault.app.data.prefs.SecureSettings
 import com.aegisvault.app.data.remote.VaultApi
 import com.aegisvault.app.di.AppContainer
+import com.aegisvault.app.di.ConnectionStatus
 import com.aegisvault.app.domain.backup.IndexBackupService
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -20,8 +21,6 @@ import kotlinx.coroutines.withContext
  * rotation (which re-wraps the vault key, never touches stored files).
  */
 class SettingsViewModel(private val container: AppContainer) : ViewModel() {
-
-    enum class ServerStatus { IDLE, WAKING, ONLINE, OFFLINE }
 
     data class UiState(
         val baseUrl: String = "",
@@ -39,8 +38,6 @@ class SettingsViewModel(private val container: AppContainer) : ViewModel() {
         val duressBusy: Boolean = false,
         /** True when the open vault is the decoy; changes here are not the real ones. */
         val decoyActive: Boolean = false,
-        val serverStatus: ServerStatus = ServerStatus.IDLE,
-        val serverLatencyMs: Long? = null,
         val error: String? = null,
         val message: String? = null,
         val busy: Boolean = false,
@@ -78,6 +75,9 @@ class SettingsViewModel(private val container: AppContainer) : ViewModel() {
     }
 
     val state: StateFlow<UiState> = _state.asStateFlow()
+
+    /** Latest connection verdict; owned by the container so it outlives the screen. */
+    val connectionStatus: StateFlow<ConnectionStatus> = container.connectionStatus.asStateFlow()
 
     private fun fromSettings(): UiState {
         val secret = settings.apiSecret
@@ -322,24 +322,63 @@ class SettingsViewModel(private val container: AppContainer) : ViewModel() {
         _state.value = _state.value.copy(stripExif = enabled)
     }
 
-    /** Calls /ping (no auth needed) to wake Render and report latency. */
-    fun wakeServer() {
-        _state.value = _state.value.copy(serverStatus = ServerStatus.WAKING, serverLatencyMs = null)
+    /**
+     * Persists whatever is typed, then proves the bridge actually works.
+     *
+     * Three fixes over the previous version, each of which produced a misleading
+     * result on its own:
+     *
+     *  - it **saves first**. This used to read `settings.normalizedBaseUrl()`, so a
+     *    URL typed but not saved was silently ignored and the probe went to the
+     *    `your-service.onrender.com` placeholder.
+     *  - it calls `/health?deep=1` with the bearer token instead of `/ping`. `/ping`
+     *    takes no credential, so "Online" was shown for a server whose API secret
+     *    was wrong. Only an authenticated 200 means the secret works.
+     *  - the verdict goes into [AppContainer.connectionStatus], so leaving the
+     *    screen no longer discards it.
+     */
+    fun testConnection(baseUrl: String, secret: String) {
+        // Save first: the probe must test what the user just typed.
+        updateBaseUrl(baseUrl)
+        if (secret.isNotBlank()) updateSecret(secret)
+
+        container.connectionStatus.value = ConnectionStatus.Checking
         viewModelScope.launch {
             val started = System.currentTimeMillis()
-            val client = container.httpClient
-            val url = settings.normalizedBaseUrl().trimEnd('/') + "/ping"
-            val ok = withContext(Dispatchers.IO) {
+            val url = settings.normalizedBaseUrl().trimEnd('/') + "/health?deep=1"
+            val bearer = "Bearer ${settings.apiSecret}"
+            val result = withContext(Dispatchers.IO) {
                 runCatching {
-                    val request = okhttp3.Request.Builder().url(url).get().build()
-                    client.newCall(request).execute().use { it.isSuccessful }
-                }.getOrDefault(false)
+                    val request = okhttp3.Request.Builder()
+                        .url(url)
+                        .header("Authorization", bearer)
+                        .get()
+                        .build()
+                    container.httpClient.newCall(request).execute().use { response ->
+                        val elapsed = System.currentTimeMillis() - started
+                        when {
+                            response.isSuccessful -> ConnectionStatus.Online(elapsed)
+                            response.code == 401 || response.code == 403 ->
+                                ConnectionStatus.Unauthorized
+                            else -> {
+                                // 503 carries the failing check in `error.message`.
+                                val body = response.body?.string().orEmpty()
+                                val message = runCatching {
+                                    org.json.JSONObject(body)
+                                        .getJSONObject("error")
+                                        .getString("message")
+                                }.getOrNull()
+                                ConnectionStatus.Broken(
+                                    message ?: "HTTP ${response.code}",
+                                )
+                            }
+                        }
+                    }
+                }.getOrElse { error ->
+                    ConnectionStatus.Broken(error.message ?: "Unreachable")
+                }
             }
-            val elapsed = System.currentTimeMillis() - started
-            _state.value = _state.value.copy(
-                serverStatus = if (ok) ServerStatus.ONLINE else ServerStatus.OFFLINE,
-                serverLatencyMs = if (ok) elapsed else null,
-            )
+            container.connectionStatus.value = result
         }
     }
 

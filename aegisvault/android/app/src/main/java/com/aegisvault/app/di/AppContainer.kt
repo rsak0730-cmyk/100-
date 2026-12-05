@@ -60,6 +60,18 @@ class AppContainer(context: Context) {
     val deleteOriginalUseCase: DeleteOriginalUseCase by lazy { DeleteOriginalUseCase(appContext) }
 
     /**
+     * Result of the last connection test, held at app scope.
+     *
+     * The Settings screen's own ViewModel is scoped to its back-stack entry, so a
+     * status kept in `UiState` was destroyed on navigation and the pill redrew as
+     * "Not checked" — which reads like the server had disconnected. The check
+     * itself is a property of the app's connection, not of one screen, so it
+     * lives here.
+     */
+    val connectionStatus: MutableStateFlow<ConnectionStatus> =
+        MutableStateFlow(ConnectionStatus.Unknown)
+
+    /**
      * A pending "remove the originals" decision, waiting for the Activity.
      *
      * Deliberately *not* on the vault ViewModel: `viewModel()` inside a
@@ -128,4 +140,29 @@ class AppContainer(context: Context) {
         network.invalidate()
         return network.api()
     }
+}
+
+/**
+ * Health of the bridge, as established by the last `/health?deep=1` probe.
+ *
+ * [Authenticated] is distinct from [Reachable] on purpose: `/ping` needs no
+ * credential, so an earlier version reported "Online" for a server that was awake
+ * while the API secret was wrong. Nothing is considered good until the authenticated
+ * call succeeds.
+ */
+sealed interface ConnectionStatus {
+    /** No probe has run since the app started, or the app is on a new server. */
+    data object Unknown : ConnectionStatus
+
+    /** A probe is in flight. */
+    data object Checking : ConnectionStatus
+
+    /** `/health` answered 200: the secret is accepted, store and Telegram are ok. */
+    data class Online(val latencyMs: Long) : ConnectionStatus
+
+    /** The secret was rejected (HTTP 401) — the URL is fine, the secret is not. */
+    data object Unauthorized : ConnectionStatus
+
+    /** The host answered but reported a failing check (HTTP 503), or was unreachable. */
+    data class Broken(val reason: String) : ConnectionStatus
 }

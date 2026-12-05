@@ -66,6 +66,7 @@ import com.aegisvault.app.ui.components.NeumPill
 import com.aegisvault.app.ui.components.NeumSurface
 import com.aegisvault.app.ui.components.ShimmerText
 import com.aegisvault.app.ui.theme.MonoStyle
+import com.aegisvault.app.di.ConnectionStatus
 import com.aegisvault.app.ui.theme.NeumTheme
 import com.aegisvault.app.ui.theme.ThemeMode
 
@@ -91,6 +92,9 @@ fun SettingsScreen(
     var duressRealPin by remember { mutableStateOf("") }
     var duressNewPin by remember { mutableStateOf("") }
     val state by viewModel.state.collectAsStateWithLifecycle()
+    // App-scoped, not screen-scoped: navigating away and back used to reset the
+    // pill to "Not checked".
+    val connection by viewModel.connectionStatus.collectAsStateWithLifecycle()
 
     var baseUrl by remember(state.baseUrl) { mutableStateOf(state.baseUrl) }
     var secret by remember { mutableStateOf("") }
@@ -268,10 +272,12 @@ fun SettingsScreen(
                         modifier = Modifier.weight(1f),
                     )
                     NeumButton(
-                        text = "Wake",
+                        text = "Test",
                         icon = Icons.Outlined.Refresh,
-                        loading = state.serverStatus == SettingsViewModel.ServerStatus.WAKING,
-                        onClick = viewModel::wakeServer,
+                        loading = connection is ConnectionStatus.Checking,
+                        // Passes the field values: the previous version probed the
+                        // *saved* URL, so a typed-but-unsaved address was ignored.
+                        onClick = { viewModel.testConnection(baseUrl, secret) },
                         modifier = Modifier.weight(1f),
                     )
                 }
@@ -279,29 +285,35 @@ fun SettingsScreen(
                 Spacer(Modifier.height(10.dp))
 
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    if (state.serverStatus == SettingsViewModel.ServerStatus.ONLINE) {
-                        NeumPill(text = "Online", color = palette.success)
-                        Spacer(Modifier.width(8.dp))
-                        state.serverLatencyMs?.let { latency ->
-                            Text(
-                                text = "${latency} ms",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = palette.textTertiary,
-                            )
-                        }
-                    } else {
-                        NeumPill(
-                            text = when (state.serverStatus) {
-                                SettingsViewModel.ServerStatus.OFFLINE -> "Unreachable"
-                                SettingsViewModel.ServerStatus.WAKING -> "Waking"
-                                else -> "Not checked"
-                            },
-                            color = if (state.serverStatus == SettingsViewModel.ServerStatus.OFFLINE) {
-                                palette.danger
-                            } else {
-                                palette.textTertiary
-                            },
+                    val (label, pillColor) = when (val c = connection) {
+                        is ConnectionStatus.Online -> "Online" to palette.success
+                        ConnectionStatus.Checking -> "Checking" to palette.textTertiary
+                        ConnectionStatus.Unauthorized -> "Secret rejected" to palette.danger
+                        is ConnectionStatus.Broken -> "Problem" to palette.danger
+                        ConnectionStatus.Unknown -> "Not tested" to palette.textTertiary
+                    }
+                    NeumPill(text = label, color = pillColor)
+                    Spacer(Modifier.width(8.dp))
+                    when (val c = connection) {
+                        is ConnectionStatus.Online -> Text(
+                            text = "${c.latencyMs} ms",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = palette.textTertiary,
                         )
+                        // The failing check name is the whole point of the probe.
+                        is ConnectionStatus.Broken -> Text(
+                            text = c.reason,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = palette.danger,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        ConnectionStatus.Unauthorized -> Text(
+                            text = "Check the API secret",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = palette.danger,
+                        )
+                        else -> Unit
                     }
                 }
             }
