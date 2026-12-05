@@ -1,0 +1,108 @@
+diff --git a/aegisvault/android/app/src/main/java/com/aegisvault/app/ui/components/NeumButton.kt b/aegisvault/android/app/src/main/java/com/aegisvault/app/ui/components/NeumButton.kt
+index 75ff141..212998a 100644
+--- a/aegisvault/android/app/src/main/java/com/aegisvault/app/ui/components/NeumButton.kt
++++ b/aegisvault/android/app/src/main/java/com/aegisvault/app/ui/components/NeumButton.kt
+@@ -7,0 +8,2 @@ import androidx.compose.animation.core.tween
++import androidx.compose.foundation.clickable
++import androidx.compose.foundation.interaction.MutableInteractionSource
+@@ -24,0 +27 @@ import androidx.compose.runtime.getValue
++import androidx.compose.runtime.remember
+@@ -171 +174,9 @@ fun NeumChip(
+-        modifier = modifier.heightIn(min = MIN_TOUCH_TARGET),
++        modifier = modifier
++            .heightIn(min = MIN_TOUCH_TARGET)
++            // The wrapper supplies the height, so it must supply the tap too: a
++            // click handled only by the 38 dp pill left the extra 10 dp dead.
++            .clickable(
++                interactionSource = remember { MutableInteractionSource() },
++                indication = null,
++                onClick = onClick,
++            ),
+diff --git a/aegisvault/android/app/src/main/java/com/aegisvault/app/ui/components/NeumSurface.kt b/aegisvault/android/app/src/main/java/com/aegisvault/app/ui/components/NeumSurface.kt
+index 1501be9..50bc3ef 100644
+--- a/aegisvault/android/app/src/main/java/com/aegisvault/app/ui/components/NeumSurface.kt
++++ b/aegisvault/android/app/src/main/java/com/aegisvault/app/ui/components/NeumSurface.kt
+@@ -5,0 +6 @@ import androidx.compose.foundation.ExperimentalFoundationApi
++import androidx.compose.foundation.clickable
+@@ -146,0 +148,4 @@ fun NeumCircleButton(
++    // The outer box owns the click as well. Previously only the drawn circle was
++    // clickable, so a 34 dp button still had a 34 dp target and the 48 dp box
++    // around it was decoration. A tap on the margin now fires the same action;
++    // taps on the circle itself are still handled by the surface (press feedback).
+@@ -148 +153,7 @@ fun NeumCircleButton(
+-        modifier = modifier.size(target),
++        modifier = modifier
++            .size(target)
++            .clickable(
++                interactionSource = remember { MutableInteractionSource() },
++                indication = null,
++                onClick = onClick,
++            ),
+diff --git a/aegisvault/android/app/src/main/java/com/aegisvault/app/ui/screens/settings/SettingsScreen.kt b/aegisvault/android/app/src/main/java/com/aegisvault/app/ui/screens/settings/SettingsScreen.kt
+index 194ce2b..e698d34 100644
+--- a/aegisvault/android/app/src/main/java/com/aegisvault/app/ui/screens/settings/SettingsScreen.kt
++++ b/aegisvault/android/app/src/main/java/com/aegisvault/app/ui/screens/settings/SettingsScreen.kt
+@@ -19,0 +20 @@ import androidx.compose.foundation.layout.width
++import androidx.compose.foundation.horizontalScroll
+@@ -25,0 +27 @@ import androidx.compose.material.icons.outlined.ArrowBack
++import androidx.compose.material.icons.outlined.BugReport
+@@ -60,0 +63 @@ import com.aegisvault.app.ui.components.NeumButton
++import com.aegisvault.app.ui.components.NeumChip
+@@ -446,0 +450,57 @@ fun SettingsScreen(
++        // --- storage & diagnostics ---------------------------------------
++        SectionLabel("STORAGE & DIAGNOSTICS")
++        NeumSurface(
++            modifier = Modifier.fillMaxWidth(),
++            shape = RoundedCornerShape(16.dp),
++            elevation = 8.dp,
++        ) {
++            Column(Modifier.padding(16.dp)) {
++                Row(verticalAlignment = Alignment.CenterVertically) {
++                    Icon(
++                        imageVector = Icons.Outlined.Storage,
++                        contentDescription = null,
++                        tint = palette.accent,
++                        modifier = Modifier.size(18.dp),
++                    )
++                    Spacer(Modifier.width(12.dp))
++                    Column(Modifier.weight(1f)) {
++                        Text(
++                            text = "Offline music cache",
++                            style = MaterialTheme.typography.bodyMedium,
++                            fontWeight = FontWeight.Medium,
++                            color = palette.textPrimary,
++                        )
++                        Text(
++                            text = "Encrypted tracks kept on this phone. Oldest are removed first.",
++                            style = MaterialTheme.typography.labelSmall,
++                            color = palette.textTertiary,
++                        )
++                    }
++                }
++                Row(
++                    modifier = Modifier
++                        .fillMaxWidth()
++                        .horizontalScroll(rememberScrollState()),
++                    horizontalArrangement = Arrangement.spacedBy(8.dp),
++                ) {
++                    listOf(250 to "250 MB", 500 to "500 MB", 1024 to "1 GB", 2048 to "2 GB").forEach { (mb, label) ->
++                        NeumChip(
++                            label = label,
++                            selected = state.cacheLimitMb == mb,
++                            onClick = { viewModel.setCacheLimitMb(mb) },
++                        )
++                    }
++                }
++                NeumDivider(Modifier.padding(vertical = 12.dp))
++                ToggleRow(
++                    icon = Icons.Outlined.BugReport,
++                    title = "Connection diagnostics",
++                    subtitle = "Logs request lines to help fix connection problems. Never the secret.",
++                    checked = state.verboseLogging,
++                    onCheckedChange = viewModel::setVerboseLogging,
++                )
++            }
++        }
++
++        Spacer(Modifier.height(16.dp))
++
