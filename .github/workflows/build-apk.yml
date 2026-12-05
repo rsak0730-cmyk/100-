@@ -104,6 +104,36 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
+      # Artifacts live behind the run page and need a signed-in download, which
+      # makes "find the APK" a scavenger hunt through a list of green ticks. A
+      # release asset has one stable, bookmarkable URL that always points at the
+      # newest build, so publish one too. Only for branch pushes: a pull_request
+      # run has a read-only token and would fail here.
+      - name: Publish APK to the rolling release
+        if: github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          TAG="apk-latest"
+          APK=$(ls aegisvault/android/app/build/outputs/apk/debug/*.apk | head -1)
+          SHA_SHORT=${GITHUB_SHA:0:7}
+          if ! gh release view "$TAG" >/dev/null 2>&1; then
+            gh release create "$TAG" \
+              --title "AegisVault latest debug APK" \
+              --notes "Always the newest successful build. Debug-signed; the asset name never changes." \
+              --prerelease
+          fi
+          gh release upload "$TAG" "$APK#aegisvault-debug-apk.apk" --clobber
+          gh release edit "$TAG" \
+            --notes "Newest successful debug build.
+
+          Commit: $SHA_SHORT
+          Branch: ${GITHUB_REF_NAME}
+          Built: $(date -u +%Y-%m-%dT%H:%MZ)
+
+          Download \`aegisvault-debug-apk.apk\` below. Debug-signed, so allow install from unknown sources."
+
       - name: Upload test report on failure
         if: failure()
         uses: actions/upload-artifact@v4
