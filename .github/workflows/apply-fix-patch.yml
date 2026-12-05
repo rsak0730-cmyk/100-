@@ -1,16 +1,16 @@
 name: Apply AegisVault fix patch
 
-# One-shot helper. Applies patches/aegisvault-fixes.patch to this branch, commits
-# the result, then starts the APK build and the backend checks. On failure it
-# commits patches/apply-error.txt with git's exact complaint instead of leaving
-# a silent red run. Safe to re-run: with no patch file present it does nothing.
+# One-shot helper. Verifies patches/part-*.patch against patches/SHA256SUMS, applies
+# them, commits the result, then starts the APK build and the backend checks.
+# It only runs when patches/go.txt is pushed, so the parts can be uploaded one at
+# a time first. On any failure it commits patches/apply-error.txt with the exact
+# complaint instead of leaving a silent red run.
 
 on:
   push:
     branches: ["fix/connection-ui-polish"]
     paths:
-      - "patches/aegisvault-fixes.patch"
-      - ".github/workflows/apply-fix-patch.yml"
+      - "patches/go.txt"
   workflow_dispatch:
 
 permissions:
@@ -27,35 +27,47 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Apply patch
+      - name: Verify and apply
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -u
-          PATCH=patches/aegisvault-fixes.patch
-          if [ ! -f "$PATCH" ]; then
-            echo "No patch file present; nothing to do."
+          if [ ! -f patches/go.txt ]; then
+            echo "No go.txt present; nothing to do."
             exit 0
           fi
           git config user.name "aegisvault-bot"
           git config user.email "aegisvault-bot@users.noreply.github.com"
 
-          if git apply --unidiff-zero --check "$PATCH" 2> /tmp/apply-error.txt; then
-            git apply --unidiff-zero "$PATCH"
-            git rm -q -f "$PATCH"
-            rm -f patches/apply-error.txt
-            git add -A
-            git commit -q -m "Apply connection, upload and UI fixes" \
-              -m "Applied from patches/aegisvault-fixes.patch: empty-trash route, live API base URL, per-request secret, channel verification, health error detail, cold-start retry, readable network errors, upload queueing, 48dp hit areas, connection banner, cache and diagnostics settings, tests."
-            git push
-            gh workflow run build-apk.yml --ref "${GITHUB_REF_NAME}"
-            gh workflow run verify-backend.yml --ref "${GITHUB_REF_NAME}"
-          else
+          fail() {
             mkdir -p patches
             cp /tmp/apply-error.txt patches/apply-error.txt
             git add patches/apply-error.txt
-            git commit -q -m "Patch did not apply: see patches/apply-error.txt"
+            git commit -q -m "Patch step failed: see patches/apply-error.txt"
             git push
             cat /tmp/apply-error.txt
             exit 1
+          }
+
+          : > /tmp/apply-error.txt
+          if ! (cd patches && sha256sum -c SHA256SUMS) >> /tmp/apply-error.txt 2>&1; then
+            echo "CHECKSUM MISMATCH (a part was corrupted in transit)" >> /tmp/apply-error.txt
+            fail
           fi
+          for part in $(ls patches/part-*.patch | sort); do
+            if ! git apply --unidiff-zero --check "$part" >> /tmp/apply-error.txt 2>&1; then
+              echo "DOES NOT APPLY: $part" >> /tmp/apply-error.txt
+              fail
+            fi
+          done
+          for part in $(ls patches/part-*.patch | sort); do
+            git apply --unidiff-zero "$part"
+          done
+
+          git rm -q -rf patches
+          git add -A
+          git commit -q -m "Apply connection, upload and UI fixes" \
+            -m "Empty-trash route, live API base URL, per-request secret, channel verification, health error detail, cold-start retry, readable network errors, upload queueing, 48dp hit areas, connection banner, cache and diagnostics settings, tests."
+          git push
+          gh workflow run build-apk.yml --ref "${GITHUB_REF_NAME}"
+          gh workflow run verify-backend.yml --ref "${GITHUB_REF_NAME}"
