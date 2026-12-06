@@ -99,7 +99,6 @@ fun SettingsScreen(
     // pill to "Not checked".
     val connection by viewModel.connectionStatus.collectAsStateWithLifecycle()
 
-    var baseUrl by remember(state.baseUrl) { mutableStateOf(state.baseUrl) }
     var secret by remember { mutableStateOf("") }
     var showPinSection by remember { mutableStateOf(false) }
     var oldPin by remember { mutableStateOf("") }
@@ -190,42 +189,53 @@ fun SettingsScreen(
             elevation = 8.dp,
         ) {
             Column(Modifier.padding(16.dp)) {
-                FieldLabel("Backend base URL")
+                // The server is fixed at build time. The URL used to be a free
+                // text field pre-filled with the `your-service.onrender.com`
+                // placeholder, which is a *valid-looking* host: typing over it and
+                // forgetting to save produced a DNS failure that read exactly like a
+                // wrong secret. Now it is a read-only display of the deployed bridge
+                // and the bearer token is the only thing to type.
+                FieldLabel("Server")
                 NeumInset(
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(12.dp),
                     elevation = 5.dp,
                 ) {
-                    androidx.compose.foundation.text.BasicTextField(
-                        value = baseUrl,
-                        onValueChange = { baseUrl = it },
-                        singleLine = true,
-                        textStyle = MaterialTheme.typography.bodyMedium.copy(color = palette.textPrimary),
-                        cursorBrush = androidx.compose.ui.graphics.SolidColor(palette.accent),
-                        keyboardOptions = KeyboardOptions(
-                            keyboardType = KeyboardType.Uri,
-                            imeAction = ImeAction.Done,
-                        ),
+                    Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 12.dp, vertical = 12.dp),
-                        decorationBox = { inner ->
-                            Box {
-                                if (baseUrl.isEmpty()) {
-                                    Text(
-                                        text = "https://your-service.onrender.com",
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        color = palette.textTertiary,
-                                    )
-                                }
-                                inner()
-                            }
-                        },
-                    )
+                            .padding(horizontal = 12.dp, vertical = 13.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.CloudQueue,
+                            contentDescription = null,
+                            tint = palette.success,
+                            modifier = Modifier.size(15.dp),
+                        )
+                        Spacer(Modifier.width(9.dp))
+                        Text(
+                            text = SettingsViewModel.DEFAULT_SERVER_URL
+                                .removePrefix("https://"),
+                            style = MaterialTheme.typography.bodyMedium,
+                            // textPrimary, not textTertiary: the previous field's
+                            // hint grey on a recessed well measured under 4.5:1 and
+                            // the host was unreadable against it.
+                            color = palette.textPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Text(
+                            text = "fixed",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = palette.textTertiary,
+                        )
+                    }
                 }
 
-                Spacer(Modifier.height(10.dp))
-                FieldLabel("Vault API secret")
+                Spacer(Modifier.height(12.dp))
+                FieldLabel("Bearer token")
                 NeumInset(
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(12.dp),
@@ -249,9 +259,11 @@ fun SettingsScreen(
                             Box {
                                 if (secret.isEmpty()) {
                                     Text(
-                                        text = if (state.hasSecret) state.apiSecretMasked else "Bearer token",
+                                        text = if (state.hasSecret) state.apiSecretMasked else "Paste the VAULT_API_SECRET",
                                         style = MaterialTheme.typography.bodyMedium,
                                         color = palette.textTertiary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
                                     )
                                 }
                                 inner()
@@ -263,24 +275,15 @@ fun SettingsScreen(
                 Spacer(Modifier.height(12.dp))
 
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    // One button, not two. "Save" and "Test" as separate actions is
+                    // what created the original bug: a token typed and not saved was
+                    // silently ignored. Test saves first, so there is only ever one
+                    // way to be connected and one way to find out.
                     NeumButton(
-                        text = "Save",
-                        onClick = {
-                            viewModel.updateBaseUrl(baseUrl)
-                            if (secret.isNotBlank()) {
-                                viewModel.updateSecret(secret)
-                                secret = ""
-                            }
-                        },
-                        modifier = Modifier.weight(1f),
-                    )
-                    NeumButton(
-                        text = "Test",
+                        text = "Test connection",
                         icon = Icons.Outlined.Refresh,
                         loading = connection is ConnectionStatus.Checking,
-                        // Passes the field values: the previous version probed the
-                        // *saved* URL, so a typed-but-unsaved address was ignored.
-                        onClick = { viewModel.testConnection(baseUrl, secret) },
+                        onClick = { viewModel.testConnection(secret) },
                         modifier = Modifier.weight(1f),
                     )
                 }

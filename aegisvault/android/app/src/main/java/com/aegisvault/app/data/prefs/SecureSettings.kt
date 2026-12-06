@@ -171,7 +171,16 @@ class SecureSettings(context: Context) {
     }
 
     companion object {
-        const val DEFAULT_BASE_URL = "https://your-service.onrender.com"
+        /**
+         * The deployed bridge.
+         *
+         * This used to be the `your-service.onrender.com` placeholder, which is a
+         * valid-looking host: the app would dial it, fail at DNS, and report
+         * "unreachable" as though the token were wrong. Shipping the real address
+         * means a fresh install is pointed at the right server before the user
+         * touches anything.
+         */
+        const val DEFAULT_BASE_URL = "https://one00-hrzf.onrender.com"
         private const val PREFS_NAME = "aegisvault_settings"
         private const val KEY_BASE_URL = "base_url"
         private const val KEY_API_SECRET = "api_secret"

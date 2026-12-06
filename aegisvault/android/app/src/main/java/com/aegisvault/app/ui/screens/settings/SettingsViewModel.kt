@@ -424,23 +424,10 @@ class SettingsViewModel(private val container: AppContainer) : ViewModel() {
      *  - the verdict goes into [AppContainer.connectionStatus], so leaving the
      *    screen no longer discards it.
      */
-    fun testConnection(baseUrl: String, secret: String) {
-        // Save first: the probe must test what the user just typed. If the
-        // address is unusable, stop here — carrying on would probe the *old*
-        // saved address (often the factory placeholder) and report on that.
-        if (!saveBaseUrl(baseUrl)) {
-            container.connectionStatus.value = ConnectionStatus.Broken(
-                "That server address isn't valid. Use something like https://my-bridge.onrender.com",
-            )
-            return
-        }
-        if (SecureSettings.isPlaceholderUrl(settings.baseUrl)) {
-            container.connectionStatus.value = ConnectionStatus.Broken(
-                "Enter your own server address — the example one isn't a real server",
-            )
-            return
-        }
-        if (secret.isNotBlank()) updateSecret(secret)
+    fun testConnection(secret: String) {
+        // Always probe the shipped address. A saved override from an older build
+        // must not be able to redirect the check somewhere the user did not intend.
+        saveBaseUrl(DEFAULT_SERVER_URL)
 
         // Report a malformed secret here rather than letting OkHttp throw
         // "Unexpected char 0xd7 at 8 in authorization value", which names neither
@@ -528,6 +515,16 @@ class SettingsViewModel(private val container: AppContainer) : ViewModel() {
     fun maskedSecret(): String = mask(settings.apiSecret)
 
     companion object {
+        /**
+         * The deployed bridge.
+         *
+         * Fixed at build time. It used to be a free-text field pre-filled with the
+         * `your-service.onrender.com` placeholder, which resolves like a real host,
+         * so an unsaved edit produced a DNS failure that was indistinguishable from
+         * a wrong token. One backend, one address.
+         */
+        const val DEFAULT_SERVER_URL = "https://one00-hrzf.onrender.com"
+
         /** Short fingerprint of the master key, shown in Settings. */
         fun fingerprint(vaultKey: ByteArray?): String {
             if (vaultKey == null) return "locked"

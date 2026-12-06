@@ -57,6 +57,12 @@ import com.aegisvault.app.di.AppContainer
 import com.aegisvault.app.di.containerFactory
 import com.aegisvault.app.domain.model.VaultItem
 import com.aegisvault.app.playback.AudioEffects
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.Canvas
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import com.aegisvault.app.ui.components.HeroBackdrop
 import com.aegisvault.app.ui.components.NeumSurface
 import com.aegisvault.app.ui.player.MiniPlayer
 import com.aegisvault.app.ui.player.NowPlayingScreen
@@ -293,7 +299,11 @@ fun AegisNavHost(
         currentRoute != Routes.SETTINGS &&
         !currentRoute.orEmpty().startsWith(Routes.VIEWER)
 
-    Box(modifier.fillMaxSize()) {
+    // The backdrop wraps the whole graph, so every destination inherits the same
+    // artwork without any screen needing to know about it. A screen that wants a
+    // plain surface just paints over it, which is why this is a Box and not a
+    // theme-level background.
+    HeroBackdrop(modifier = modifier) {
         NavHost(
             navController = navController,
             startDestination = if (unlockState.unlocked) Routes.VAULT else Routes.UNLOCK,
@@ -647,6 +657,25 @@ private fun BottomBar(
     onLock: () -> Unit,
 ) {
     val palette = NeumTheme.colors
+    val tabs = Tab.entries
+    val selectedIndex = tabs.indexOfFirst { it.route == currentRoute }
+
+    // Where the liquid indicator should sit, in fractions of the row. Derived from
+    // the index rather than from measured positions so the spring can be seeded
+    // before the first layout — a pill that jumps into place on open reads as a
+    // glitch, not as liquid.
+    val target = if (selectedIndex < 0) 0f else (selectedIndex + 0.5f) / (tabs.size + 2)
+
+    // AnimateFloatAsState with a spring is integrated against elapsed time, so the
+    // deformation is the same on a 60 Hz and a 165 Hz panel; only the sampling
+    // improves. `Motion.liquid` is deliberately under-damped so the blob overshoots
+    // and settles instead of sliding.
+    val position by animateFloatAsState(
+        targetValue = target,
+        animationSpec = Motion.liquid(),
+        label = "liquidPill",
+    )
+
     NeumSurface(
         modifier = Modifier
             .fillMaxWidth()
@@ -655,22 +684,50 @@ private fun BottomBar(
         elevation = 14.dp,
         sheen = true,
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 8.dp, vertical = 8.dp),
-            horizontalArrangement = Arrangement.SpaceEvenly,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Tab.entries.forEach { tab ->
-                BarItem(
-                    tab = tab,
-                    selected = currentRoute == tab.route,
-                    onClick = { onSelect(tab) },
+        Box(Modifier.fillMaxWidth()) {
+            // The indicator is drawn *behind* the items, as a soft accent pool. It is
+            // not a filled pill with a hard edge: a hard shape competing with the
+            // neomorphic wells is what made the old selection unreadable, so this is
+            // a radial bloom that fades before it reaches the next tab.
+            Canvas(
+                modifier = Modifier
+                    .matchParentSize()
+                    .padding(horizontal = 8.dp, vertical = 8.dp),
+            ) {
+                val cx = size.width * position
+                val radius = size.height * 0.95f
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        colors = listOf(
+                            palette.accent.copy(alpha = 0.26f),
+                            palette.accent.copy(alpha = 0.10f),
+                            Color.Transparent,
+                        ),
+                        center = Offset(cx, size.height / 2f),
+                        radius = radius * 2.1f,
+                    ),
+                    radius = radius * 2.1f,
+                    center = Offset(cx, size.height / 2f),
                 )
             }
-            BarAction(Icons.Outlined.Settings, "Settings", onClick = onSettings)
-            BarAction(Icons.Outlined.Lock, "Lock", onClick = onLock)
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 8.dp, vertical = 8.dp),
+                horizontalArrangement = Arrangement.SpaceEvenly,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Tab.entries.forEach { tab ->
+                    BarItem(
+                        tab = tab,
+                        selected = currentRoute == tab.route,
+                        onClick = { onSelect(tab) },
+                    )
+                }
+                BarAction(Icons.Outlined.Settings, "Settings", onClick = onSettings)
+                BarAction(Icons.Outlined.Lock, "Lock", onClick = onLock)
+            }
         }
     }
 }

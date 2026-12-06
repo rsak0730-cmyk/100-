@@ -1,7 +1,6 @@
 package com.aegisvault.app.ui.components
 
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
@@ -22,6 +21,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.aegisvault.app.ui.theme.Motion
 import com.aegisvault.app.ui.theme.NeumState
 import com.aegisvault.app.ui.theme.NeumTheme
 import com.aegisvault.app.ui.theme.neumorphic
@@ -58,9 +58,13 @@ fun NeumSurface(
 
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
+    // Spring, not tween. A tween's duration is measured in milliseconds, so the same
+    // 110 ms press shows 7 frames on a 60 Hz panel and 18 on a 165 Hz one and the
+    // motion visibly differs between devices. A spring integrates against elapsed
+    // time, so the motion is identical and only the sampling gets finer.
     val animatedScale by animateFloatAsState(
-        targetValue = if (pressed) 0.978f else 1f,
-        animationSpec = tween(durationMillis = 110),
+        targetValue = if (pressed) Motion.PRESS_SCALE else 1f,
+        animationSpec = Motion.standard(),
         label = "neumPress",
     )
 
@@ -70,7 +74,6 @@ fun NeumSurface(
     Box(
         modifier = modifier
             .scale(animatedScale)
-            .clip(shape)
             .neumorphic(
                 state = effectiveState,
                 palette = palette,
@@ -78,6 +81,15 @@ fun NeumSurface(
                 elevation = elevation,
                 backgroundColor = fill,
             )
+            // Clip *after* the shadows, not before.
+            //
+            // `neumorphic` paints its two offset shadows with `drawBehind`, and they
+            // deliberately extend past the node's bounds — that fringe is the entire
+            // depth cue. Clipping first cut them off, so every card lost its shadow
+            // while the recessed wells kept theirs, and a card next to an inset no
+            // longer looked like the same family. The clip still exists, so children
+            // cannot paint over the fringes.
+            .clip(shape)
             .then(if (sheen) Modifier.neumorphicSheen(palette) else Modifier)
             .then(
                 if (interactive) {
