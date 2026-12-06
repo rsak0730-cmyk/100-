@@ -23,6 +23,11 @@ export default defineConfig({
   server: {
     host: '0.0.0.0',
     port: 5173,
+    // The preview proxy forwards the browser's Host header, which is not localhost,
+    // and Vite 7 rejects unknown hosts by default (HTTP 403 "Blocked request").
+    // `preview` already sets this; the dev server needs it too or the live preview
+    // shows nothing but that 403.
+    allowedHosts: true,
   },
   preview: {
     host: '0.0.0.0',
