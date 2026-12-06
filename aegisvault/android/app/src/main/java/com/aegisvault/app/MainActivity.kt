@@ -5,6 +5,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.util.Log
+import android.widget.Toast
 import androidx.activity.compose.setContent
 import androidx.activity.result.ActivityResultLauncher
 import androidx.activity.result.IntentSenderRequest
@@ -275,11 +276,10 @@ class MainActivity : AppCompatActivity() {
         photoPicker = registerForActivityResult(
             ActivityResultContracts.PickMultipleVisualMedia(MAX_PICK),
         ) { uris ->
-            if (uris.isNotEmpty()) {
-                sharedUris = uris.map(Uri::toString)
-            } else {
-                openDocumentPicker()
-            }
+            // An empty result is the user backing out. It used to call
+            // openDocumentPicker(), which launched this same picker again, so
+            // pressing Back could never leave it.
+            if (uris.isNotEmpty()) sharedUris = uris.map(Uri::toString)
         }
 
         documentPicker = registerForActivityResult(
@@ -304,14 +304,27 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    /** Opens the photo picker first, falling back to the document picker. */
+    /**
+     * Opens the system file picker.
+     *
+     * The photo picker only lists photos and videos, so a vault could never be
+     * handed a PDF, a track or a zip through the + button, and a failed launch
+     * was swallowed silently. The document picker lists everything (photos,
+     * videos, music, documents), so it is the primary path; the photo picker is
+     * only a fallback, and if neither exists the user is told instead of left
+     * tapping a button that does nothing.
+     */
     private fun openDocumentPicker() {
-        runCatching {
-            photoPicker.launch(
-                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo),
-            )
-        }.onFailure {
-            documentPicker.launch(arrayOf("*/*"))
+        runCatching { documentPicker.launch(arrayOf("*/*")) }.onFailure { first ->
+            Log.w(TAG, "document picker unavailable", first)
+            runCatching {
+                photoPicker.launch(
+                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo),
+                )
+            }.onFailure { second ->
+                Log.e(TAG, "no file picker available", second)
+                Toast.makeText(this, "No file picker found on this phone", Toast.LENGTH_LONG).show()
+            }
         }
     }
 

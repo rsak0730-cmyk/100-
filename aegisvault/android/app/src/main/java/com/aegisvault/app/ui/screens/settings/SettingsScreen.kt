@@ -499,6 +499,20 @@ fun SettingsScreen(
                     checked = state.verboseLogging,
                     onCheckedChange = viewModel::setVerboseLogging,
                 )
+                NeumDivider(Modifier.padding(vertical = 12.dp))
+                Text(
+                    text = "Sends a tiny generated file through the real upload path, without the file picker. Use it to tell whether uploading or choosing a file is what fails.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = palette.textTertiary,
+                )
+                Spacer(Modifier.height(10.dp))
+                NeumButton(
+                    text = "Send a test file",
+                    icon = Icons.Outlined.Refresh,
+                    loading = state.uploadTestBusy,
+                    onClick = { viewModel.sendTestUpload() },
+                    modifier = Modifier.fillMaxWidth(),
+                )
             }
         }
 
