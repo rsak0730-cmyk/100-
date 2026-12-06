@@ -49,7 +49,22 @@ class BaseUrlInputTest {
 
     @Test
     fun `the factory placeholder is recognised`() {
-        assertTrue(SecureSettings.isPlaceholderUrl(SecureSettings.DEFAULT_BASE_URL))
+        // The placeholder is still recognised as a placeholder — that is what the
+        // function is for. What changed is that it is no longer the *shipped default*:
+        // defaulting to a resolvable-but-wrong host made a fresh install dial nothing
+        // and report it as a credential failure. The old assertion pinned that bug in
+        // place.
+        assertFalse(SecureSettings.isPlaceholderUrl(SecureSettings.DEFAULT_BASE_URL))
+        assertTrue(SecureSettings.isPlaceholderUrl("https://your-service.onrender.com"))
         assertFalse(SecureSettings.isPlaceholderUrl("https://my-bridge.onrender.com"))
+    }
+
+    @Test
+    fun `the shipped default points at the real bridge`() {
+        assertTrue(SecureSettings.isValidBaseUrl(SecureSettings.DEFAULT_BASE_URL))
+        assertEquals(
+            "https://one00-hrzf.onrender.com",
+            SecureSettings.DEFAULT_BASE_URL,
+        )
     }
 }
