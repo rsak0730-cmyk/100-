@@ -6,8 +6,6 @@ import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.core.FiniteAnimationSpec
-import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.dp
 
 /**
  * The app's motion language.
@@ -61,7 +59,6 @@ object Motion {
 
     /** Press feedback. Deliberately short — a long press-down feels unresponsive. */
     const val PRESS_SCALE = 0.972f
-    const val PRESS_DP = 1.5.dp
 
     /** Hover/lift for interactive cards. */
     const val LIFT_SCALE = 1.012f
