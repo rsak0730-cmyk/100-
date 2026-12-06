@@ -5,7 +5,6 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.matchParentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -84,12 +83,7 @@ fun HeroBackdrop(
         // The scrim. Opaque at the centre band and the bottom, transparent at the
         // top corners where the artwork is allowed to show. Without this the art at
         // 30% still costs roughly 1.5:1 of contrast on the text ramp.
-        Box(
-            Modifier
-                .matchParentSize()
-                .alpha(1f)
-                .then(Modifier.fillMaxSize()),
-        ) {
+        Box(Modifier.fillMaxSize()) {
             Canvas(Modifier.fillMaxSize()) {
                 drawRect(
                     brush = Brush.verticalGradient(

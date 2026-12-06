@@ -85,6 +85,7 @@ import com.aegisvault.app.ui.screens.vault.VaultScreen
 import com.aegisvault.app.ui.screens.vault.VaultViewModel
 import com.aegisvault.app.ui.screens.viewer.MediaViewerScreen
 import com.aegisvault.app.ui.screens.viewer.ViewerViewModel
+import com.aegisvault.app.ui.theme.Motion
 import com.aegisvault.app.ui.theme.NeumTheme
 import com.aegisvault.app.ui.theme.ThemeMode
 import kotlinx.coroutines.Dispatchers

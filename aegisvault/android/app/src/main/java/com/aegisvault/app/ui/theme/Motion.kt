@@ -7,6 +7,7 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.core.FiniteAnimationSpec
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
 
 /**
  * The app's motion language.
@@ -41,22 +42,19 @@ object Motion {
      * Damping ratio ~0.85. Anything under 0.6 reads as bouncy and cheap on a button
      * press; anything over 0.95 loses the sense of momentum entirely.
      */
-    val <T> standard: FiniteAnimationSpec<T>
-        get() = spring(
+    fun <T> standard(): FiniteAnimationSpec<T> = spring(
             dampingRatio = 0.85f,
             stiffness = 900f,
         )
 
     /** For things that arrive: slightly softer, more travel, a hint of settle. */
-    val <T> arrival: FiniteAnimationSpec<T>
-        get() = spring(
+    fun <T> arrival(): FiniteAnimationSpec<T> = spring(
             dampingRatio = 0.78f,
             stiffness = 420f,
         )
 
     /** For the liquid pill: elastic enough to deform, not enough to look broken. */
-    val <T> liquid: FiniteAnimationSpec<T>
-        get() = spring(
+    fun <T> liquid(): FiniteAnimationSpec<T> = spring(
             dampingRatio = 0.62f,
             stiffness = 260f,
         )
