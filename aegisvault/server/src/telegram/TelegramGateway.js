@@ -93,6 +93,44 @@ export class TelegramGateway {
     return this.channels ? this.channels.forCategory(category) : this.channel;
   }
 
+  /**
+   * Resolves a configured channel to a real Telegram entity (with its access hash).
+   *
+   * Passing the bare `-100...` number to sendFile/getMessages/deleteMessages makes
+   * the library look the channel up in its entity cache. A session restored from
+   * TG_SESSION_STRING starts with an empty cache, so the first upload died inside
+   * teleproto with "Cannot cast undefined to any kind of undefined" and nothing
+   * was ever stored. Resolving once, and handing the library the entity itself,
+   * removes that dependency. If the direct lookup fails, loading the account's
+   * dialogs teaches the client every channel it can see, then the lookup retries.
+   */
+  async resolveEntity(ref) {
+    const key = ref.display;
+    const cached = this._entities?.get(key);
+    if (cached) return cached;
+    // A client without entity lookup (a minimal stand-in) keeps the old behaviour:
+    // the library is handed the raw reference and resolves it itself.
+    if (typeof this.client.getEntity !== 'function') return ref.value;
+    let entity;
+    try {
+      entity = await this.client.getEntity(ref.value);
+    } catch (firstError) {
+      log.warn('channel not in the entity cache; loading dialogs', {
+        channel: key,
+        reason: firstError?.errorMessage || firstError?.message,
+      });
+      if (typeof this.client.getDialogs === 'function') {
+        await this.client.getDialogs({ limit: 200 }).catch((dialogError) => {
+          log.warn('could not load dialogs', { message: dialogError?.message });
+        });
+      }
+      entity = await this.client.getEntity(ref.value);
+    }
+    if (!this._entities) this._entities = new Map();
+    this._entities.set(key, entity);
+    return entity;
+  }
+
   /** Resolves the channel an existing item lives in, falling back to default. */
   channelForItem(channelId) {
     const resolved = this.channels ? this.channels.byId(channelId) : null;
@@ -148,7 +186,8 @@ export class TelegramGateway {
     const wanted = ids.filter((id) => Number.isInteger(id) && id > 0);
     if (wanted.length === 0) return [];
     await this.ensureConnected();
-    const messages = await this.client.getMessages(channelRef.value, { ids: wanted });
+    const peer = await this.resolveEntity(channelRef);
+    const messages = await this.client.getMessages(peer, { ids: wanted });
     return messages.filter(Boolean);
   }
 
@@ -178,13 +217,14 @@ export class TelegramGateway {
     const target = channelRef ?? this.channelFor(category);
     const { CustomFile } = await import('teleproto/client/uploads');
     const file = new CustomFile(fileName, size, path);
+    const peer = await this.resolveEntity(target);
 
     // Serialised: one upload at a time, 1200 ms apart by default. `workers`
     // parallelises the *chunks of this one file* across the DC, which is a
     // different limit from the per-account write rate the queue protects.
     const message = await this.writeQueue.run(
       () =>
-        this.client.sendFile(target.value, {
+        this.client.sendFile(peer, {
           file,
           caption: caption ?? '',
           // Never let Telegram transcode/re-compress ciphertext, and never let it
@@ -322,8 +362,9 @@ export class TelegramGateway {
     if (wanted.length === 0) return { deleted: [] };
     await this.ensureConnected();
     try {
+      const peer = await this.resolveEntity(channelRef);
       await this.writeQueue.run(
-        () => this.client.deleteMessages(channelRef.value, wanted, { revoke: true }),
+        () => this.client.deleteMessages(peer, wanted, { revoke: true }),
         `delete:${wanted.length}`,
       );
       log.info('deleted Telegram messages', { ids: wanted, channel: channelRef.display });
@@ -351,7 +392,7 @@ export class TelegramGateway {
     // Telegram's raw RPC code into something the app can show.
     let entity;
     try {
-      entity = await this.client.getEntity(this.channel.value);
+      entity = await this.resolveEntity(this.channel);
     } catch (error) {
       throw new Error(describeChannelError(error, this.channel.display));
     }
