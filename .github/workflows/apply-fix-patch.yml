@@ -1,0 +1,72 @@
+name: Apply AegisVault fix patch
+
+# One-shot helper. Verifies patches/part-*.patch against patches/SHA256SUMS, applies
+# them, commits the result, then starts the APK build and the backend checks.
+# It only runs when patches/go.txt is pushed. On any failure it commits
+# patches/apply-error.txt with the exact complaint.
+
+on:
+  push:
+    branches: ["fix/picker-and-selftest"]
+    paths:
+      - "patches/go.txt"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  actions: write
+
+concurrency:
+  group: apply-fix-patch
+  cancel-in-progress: false
+
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Verify and apply
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -u
+          if [ ! -f patches/go.txt ]; then
+            echo "No go.txt present; nothing to do."
+            exit 0
+          fi
+          git config user.name "aegisvault-bot"
+          git config user.email "aegisvault-bot@users.noreply.github.com"
+
+          fail() {
+            mkdir -p patches
+            cp /tmp/apply-error.txt patches/apply-error.txt
+            git add patches/apply-error.txt
+            git commit -q -m "Patch step failed: see patches/apply-error.txt"
+            git push
+            cat /tmp/apply-error.txt
+            exit 1
+          }
+
+          : > /tmp/apply-error.txt
+          if ! (cd patches && sha256sum -c SHA256SUMS) >> /tmp/apply-error.txt 2>&1; then
+            echo "CHECKSUM MISMATCH (a part was corrupted in transit)" >> /tmp/apply-error.txt
+            fail
+          fi
+          for part in $(ls patches/part-*.patch | sort); do
+            if ! git apply --unidiff-zero --check "$part" >> /tmp/apply-error.txt 2>&1; then
+              echo "DOES NOT APPLY: $part" >> /tmp/apply-error.txt
+              fail
+            fi
+          done
+          for part in $(ls patches/part-*.patch | sort); do
+            git apply --unidiff-zero "$part"
+          done
+
+          git rm -q -rf patches
+          git add -A
+          git commit -q -m "Fix file picker and add upload self-test" \
+            -m "The + button now opens the system file picker (any file type) and Back no longer re-opens it. Settings gains a Send a test file button that exercises the real upload path without the picker."
+          git push
+          gh workflow run build-apk.yml --ref "${GITHUB_REF_NAME}"
+          gh workflow run verify-backend.yml --ref "${GITHUB_REF_NAME}"

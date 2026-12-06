@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.aegisvault.app.core.crypto.VaultCryptoEngine
 import com.aegisvault.app.core.network.ApiResult
+import com.aegisvault.app.domain.usecase.UploadFileUseCase
 import com.aegisvault.app.data.prefs.SecureSettings
 import com.aegisvault.app.data.remote.VaultApi
 import com.aegisvault.app.di.AppContainer
@@ -40,6 +41,8 @@ class SettingsViewModel(private val container: AppContainer) : ViewModel() {
         /** Log request lines (never the secret) for diagnosing connection trouble. */
         val verboseLogging: Boolean = false,
         val duressBusy: Boolean = false,
+        /** A diagnostic test upload is in flight. */
+        val uploadTestBusy: Boolean = false,
         /** True when the open vault is the decoy; changes here are not the real ones. */
         val decoyActive: Boolean = false,
         val error: String? = null,
@@ -327,6 +330,67 @@ class SettingsViewModel(private val container: AppContainer) : ViewModel() {
                     )
                 },
             )
+        }
+    }
+
+    /**
+     * Uploads a tiny generated text file through the real upload path.
+     *
+     * It needs no file picker, so it separates "the upload pipeline works" from
+     * "I could not choose a file", and it reports the exact failure instead of
+     * leaving the user guessing. The file lands in the vault like any other
+     * and can be deleted from there.
+     */
+    fun sendTestUpload() {
+        if (_state.value.uploadTestBusy) return
+        val keys = container.session.keysOrNull()
+        if (keys == null) {
+            _state.value = _state.value.copy(error = "Unlock the vault first")
+            return
+        }
+        if (!settings.state.value.isConfigured) {
+            _state.value = _state.value.copy(error = "Set the server address and secret first")
+            return
+        }
+        _state.value = _state.value.copy(uploadTestBusy = true, error = null, message = null)
+        viewModelScope.launch {
+            val file = java.io.File(container.appContext.cacheDir, "aegis-test-${System.currentTimeMillis()}.txt")
+            val outcome: ApiResult<com.aegisvault.app.domain.model.UploadReceipt> = try {
+                withContext(Dispatchers.IO) {
+                    file.writeText("AegisVault upload test ${java.util.Date()}\n".repeat(20))
+                }
+                container.uploadUseCase.execute(
+                    UploadFileUseCase.Request(
+                        uri = android.net.Uri.fromFile(file),
+                        metasKey = keys.metaKey,
+                        aesKey = keys.aesKey,
+                        folderId = null,
+                        stripExif = false,
+                    ),
+                ) { }
+            } catch (t: kotlinx.coroutines.CancellationException) {
+                throw t
+            } catch (t: Throwable) {
+                ApiResult.Failure(t.message ?: t.javaClass.simpleName, cause = t)
+            } finally {
+                runCatching { file.delete() }
+            }
+            when (outcome) {
+                is ApiResult.Success -> {
+                    container.repository.sync()
+                    _state.value = _state.value.copy(
+                        uploadTestBusy = false,
+                        message = "Test upload worked. A small text file is now in your vault.",
+                    )
+                }
+                is ApiResult.Failure -> {
+                    val detail = outcome.cause?.javaClass?.simpleName?.let { " [$it]" }.orEmpty()
+                    _state.value = _state.value.copy(
+                        uploadTestBusy = false,
+                        error = "Test upload failed: ${outcome.message}$detail",
+                    )
+                }
+            }
         }
     }
 
