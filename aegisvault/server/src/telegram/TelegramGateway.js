@@ -108,6 +108,9 @@ export class TelegramGateway {
     const key = ref.display;
     const cached = this._entities?.get(key);
     if (cached) return cached;
+    // A client without entity lookup (a minimal stand-in) keeps the old behaviour:
+    // the library is handed the raw reference and resolves it itself.
+    if (typeof this.client.getEntity !== 'function') return ref.value;
     let entity;
     try {
       entity = await this.client.getEntity(ref.value);
@@ -116,9 +119,11 @@ export class TelegramGateway {
         channel: key,
         reason: firstError?.errorMessage || firstError?.message,
       });
-      await this.client.getDialogs({ limit: 200 }).catch((dialogError) => {
-        log.warn('could not load dialogs', { message: dialogError?.message });
-      });
+      if (typeof this.client.getDialogs === 'function') {
+        await this.client.getDialogs({ limit: 200 }).catch((dialogError) => {
+          log.warn('could not load dialogs', { message: dialogError?.message });
+        });
+      }
       entity = await this.client.getEntity(ref.value);
     }
     if (!this._entities) this._entities = new Map();
