@@ -118,9 +118,13 @@ export function createUploadService({ store, gateway, config, tempStorage }) {
           });
         });
       }
-      throw error instanceof Error && 'status' in error
-        ? error
-        : upstream('Upload failed', errorContext(error));
+      // Keep Telegram's own reason. Every failure here used to surface as a bare
+      // "Upload failed" and the cause (wrong channel, no posting rights, a flood
+      // wait, a dead session) was thrown away, so nobody could tell them apart.
+      log.error('upload failed after reaching Telegram', errorContext(error));
+      if (error instanceof Error && 'status' in error) throw error;
+      const reason = String(error?.errorMessage || error?.message || 'unknown error').slice(0, 160);
+      throw upstream(`Upload failed: ${reason}`, { reason });
     }
   }
 
