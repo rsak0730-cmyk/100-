@@ -41,7 +41,7 @@ export function isFileReferenceExpired(error) {
 /** Turns Telegram's RPC codes for a bad channel into an actionable sentence. */
 export function describeChannelError(error, display) {
   const raw = String(error?.errorMessage || error?.message || error || 'unknown error');
-  if (/CHANNEL_INVALID|CHANNEL_PRIVATE|PEER_ID_INVALID|CHAT_ID_INVALID|Could not find the input entity/i.test(raw)) {
+  if (/CHANNEL_INVALID|CHANNEL_PRIVATE|PEER_ID_INVALID|CHAT_ID_INVALID|Could not find the input entity|Could not resolve channel/i.test(raw)) {
     return `CHANNEL_INVALID: TG_CHANNEL_ID (${display}) is not a channel this Telegram account can see. Run \`npm run resolve-channel\` and copy the -100... id.`;
   }
   if (/CHAT_WRITE_FORBIDDEN|CHAT_ADMIN_REQUIRED/i.test(raw)) {
@@ -96,13 +96,14 @@ export class TelegramGateway {
   /**
    * Resolves a configured channel to a real Telegram entity (with its access hash).
    *
-   * Passing the bare `-100...` number to sendFile/getMessages/deleteMessages makes
-   * the library look the channel up in its entity cache. A session restored from
-   * TG_SESSION_STRING starts with an empty cache, so the first upload died inside
-   * teleproto with "Cannot cast undefined to any kind of undefined" and nothing
-   * was ever stored. Resolving once, and handing the library the entity itself,
-   * removes that dependency. If the direct lookup fails, loading the account's
-   * dialogs teaches the client every channel it can see, then the lookup retries.
+   * Handing teleproto the bare `-100...` number fails: even `getEntity(-100585...)`
+   * throws "Cannot cast undefined to any kind of undefined", because the id is
+   * larger than the library's plain-number handling and a session restored from
+   * TG_SESSION_STRING has no entity cache to look it up in. So the channel is
+   * found where Telegram actually lists it: in the account's own dialogs, which
+   * come back as full entities. If it is not there, a BigInt lookup is tried,
+   * then the raw value. The result is cached and the *entity* is what gets passed
+   * to sendFile, getMessages and deleteMessages.
    */
   async resolveEntity(ref) {
     const key = ref.display;
@@ -111,24 +112,46 @@ export class TelegramGateway {
     // A client without entity lookup (a minimal stand-in) keeps the old behaviour:
     // the library is handed the raw reference and resolves it itself.
     if (typeof this.client.getEntity !== 'function') return ref.value;
-    let entity;
-    try {
-      entity = await this.client.getEntity(ref.value);
-    } catch (firstError) {
-      log.warn('channel not in the entity cache; loading dialogs', {
-        channel: key,
-        reason: firstError?.errorMessage || firstError?.message,
-      });
-      if (typeof this.client.getDialogs === 'function') {
-        await this.client.getDialogs({ limit: 200 }).catch((dialogError) => {
-          log.warn('could not load dialogs', { message: dialogError?.message });
-        });
+
+    const failures = [];
+    let entity = null;
+    if (ref.kind === 'id') {
+      try {
+        entity = await this.findInDialogs(ref);
+      } catch (error) {
+        failures.push(`dialogs: ${error?.errorMessage || error?.message}`);
       }
-      entity = await this.client.getEntity(ref.value);
+    }
+    if (!entity) {
+      const candidates = ref.kind === 'id' ? [BigInt(ref.value), ref.value] : [ref.value];
+      for (const candidate of candidates) {
+        try {
+          entity = await this.client.getEntity(candidate);
+          break;
+        } catch (error) {
+          failures.push(`${typeof candidate}: ${error?.errorMessage || error?.message}`);
+        }
+      }
+    }
+    if (!entity) {
+      log.error('could not resolve the Telegram channel', { channel: key, failures });
+      throw new Error(`Could not resolve channel ${key} (${failures.join('; ')})`);
     }
     if (!this._entities) this._entities = new Map();
     this._entities.set(key, entity);
     return entity;
+  }
+
+  /** Finds a numeric channel id in the account's dialogs; null when absent. */
+  async findInDialogs(ref) {
+    if (typeof this.client.getDialogs !== 'function') return null;
+    const bare = String(ref.value).replace(/^-100/, '').replace(/^-/, '');
+    const dialogs = await this.client.getDialogs({ limit: 500 });
+    const hit = dialogs.find((dialog) => {
+      const entity = dialog?.entity;
+      return entity && String(entity.id) === bare;
+    });
+    return hit?.entity ?? null;
   }
 
   /** Resolves the channel an existing item lives in, falling back to default. */
