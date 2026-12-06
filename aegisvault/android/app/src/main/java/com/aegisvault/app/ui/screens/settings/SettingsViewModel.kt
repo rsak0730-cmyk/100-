@@ -348,7 +348,7 @@ class SettingsViewModel(private val container: AppContainer) : ViewModel() {
             _state.value = _state.value.copy(error = "Unlock the vault first")
             return
         }
-        if (!settings.isConfigured) {
+        if (!settings.state.value.isConfigured) {
             _state.value = _state.value.copy(error = "Set the server address and secret first")
             return
         }

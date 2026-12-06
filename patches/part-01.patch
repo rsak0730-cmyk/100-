@@ -1,7 +1,0 @@
-diff --git a/aegisvault/android/app/src/main/java/com/aegisvault/app/ui/screens/settings/SettingsViewModel.kt b/aegisvault/android/app/src/main/java/com/aegisvault/app/ui/screens/settings/SettingsViewModel.kt
-index a1465d0..7e23f8c 100644
---- a/aegisvault/android/app/src/main/java/com/aegisvault/app/ui/screens/settings/SettingsViewModel.kt
-+++ b/aegisvault/android/app/src/main/java/com/aegisvault/app/ui/screens/settings/SettingsViewModel.kt
-@@ -351 +351 @@ class SettingsViewModel(private val container: AppContainer) : ViewModel() {
--        if (!settings.isConfigured) {
-+        if (!settings.state.value.isConfigured) {
