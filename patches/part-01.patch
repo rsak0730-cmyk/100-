@@ -1,0 +1,222 @@
+diff --git a/aegisvault/android/app/src/main/java/com/aegisvault/app/di/AppContainer.kt b/aegisvault/android/app/src/main/java/com/aegisvault/app/di/AppContainer.kt
+index bcda8f1..f21e882 100644
+--- a/aegisvault/android/app/src/main/java/com/aegisvault/app/di/AppContainer.kt
++++ b/aegisvault/android/app/src/main/java/com/aegisvault/app/di/AppContainer.kt
+@@ -18,7 +18,10 @@ import com.aegisvault.app.domain.usecase.DeleteOriginalUseCase
+ import com.aegisvault.app.domain.usecase.UploadFileUseCase
+ import com.aegisvault.app.core.network.describeNetworkError
+ import com.aegisvault.app.core.network.httpFailureMessage
++import com.aegisvault.app.core.upload.UploadTracker
++import kotlinx.coroutines.CoroutineScope
+ import kotlinx.coroutines.Dispatchers
++import kotlinx.coroutines.SupervisorJob
+ import kotlinx.coroutines.flow.MutableStateFlow
+ import kotlinx.coroutines.withContext
+ import okhttp3.OkHttpClient
+@@ -45,6 +48,17 @@ class AppContainer(context: Context) {
+     val session: VaultSession by lazy { VaultSession() }
+     val database: AegisDatabase by lazy { AegisDatabase.build(appContext) }
+     val network: NetworkModule by lazy { NetworkModule(settings) }
++    /**
++     * Work that must outlive any one screen.
++     *
++     * Uploads were started in a ViewModel scope, so leaving or re-creating the
++     * Vault destination cancelled them mid-flight and nothing was recorded.
++     */
++    val appScope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
++
++    /** Live record of every upload; drives the Uploads tab. */
++    val uploadTracker: UploadTracker = UploadTracker()
++
+     /**
+      * A VaultApi that always talks to the *current* base URL.
+      *
+diff --git a/aegisvault/android/app/src/main/java/com/aegisvault/app/ui/navigation/AegisNavHost.kt b/aegisvault/android/app/src/main/java/com/aegisvault/app/ui/navigation/AegisNavHost.kt
+index 03f9a39..89d55ef 100644
+--- a/aegisvault/android/app/src/main/java/com/aegisvault/app/ui/navigation/AegisNavHost.kt
++++ b/aegisvault/android/app/src/main/java/com/aegisvault/app/ui/navigation/AegisNavHost.kt
+@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.width
+ import androidx.compose.foundation.shape.RoundedCornerShape
+ import androidx.compose.material.icons.Icons
+ import androidx.compose.material.icons.outlined.Folder
++import androidx.compose.material.icons.outlined.Timeline
+ import androidx.compose.material.icons.outlined.LibraryMusic
+ import androidx.compose.material.icons.outlined.Lock
+ import androidx.compose.material.icons.outlined.Settings
+@@ -64,6 +65,7 @@ import com.aegisvault.app.ui.player.QueueScreen
+ import com.aegisvault.app.ui.screens.downloads.DownloadViewModel
+ import com.aegisvault.app.ui.screens.folders.FoldersScreen
+ import com.aegisvault.app.ui.screens.music.MusicScreen
++import com.aegisvault.app.ui.screens.timeline.UploadTimelineScreen
+ import com.aegisvault.app.ui.screens.music.MusicViewModel
+ import com.aegisvault.app.ui.screens.music.PlaylistScreen
+ import com.aegisvault.app.ui.screens.settings.SettingsScreen
+@@ -98,6 +100,7 @@ object Routes {
+     const val PLAYLIST = "playlist"
+     const val QUEUE = "queue"
+     const val TRASH = "trash"
++    const val TIMELINE = "timeline"
+ 
+     const val ARG_ITEM_ID = "itemId"
+     const val ARG_PLAYLIST_ID = "playlistId"
+@@ -110,6 +113,7 @@ object Routes {
+ private enum class Tab(val route: String, val label: String, val icon: ImageVector) {
+     VAULT(Routes.VAULT, "Vault", Icons.Outlined.VideoLibrary),
+     MUSIC(Routes.MUSIC, "Music", Icons.Outlined.LibraryMusic),
++    TIMELINE(Routes.TIMELINE, "Uploads", Icons.Outlined.Timeline),
+     FOLDERS(Routes.FOLDERS, "Folders", Icons.Outlined.Folder),
+ }
+ 
+@@ -277,9 +281,16 @@ fun AegisNavHost(
+     // uploads silently did nothing. The vault screen is the single consumer, and it
+     // clears the list only after handing the URIs to the upload queue.
+     LaunchedEffect(sharedUris) {
+-        if (sharedUris.isNotEmpty()) {
++        // Only move to the Vault when the user is somewhere else. Re-navigating
++        // with popUpTo(inclusive) while already on it destroyed the destination
++        // that was in the middle of starting the upload, so picked files were
++        // dropped without a trace.
++        val here = navController.currentDestination?.route
++        if (sharedUris.isNotEmpty() && unlockState.unlocked && here != Routes.VAULT) {
+             navController.navigate(Routes.VAULT) {
+-                popUpTo(Routes.VAULT) { inclusive = true }
++                popUpTo(Routes.VAULT) { saveState = true }
++                launchSingleTop = true
++                restoreState = true
+             }
+         }
+     }
+@@ -421,6 +432,14 @@ fun AegisNavHost(
+             }
+ 
+             // --- folders --------------------------------------------------
++            // --- uploads timeline -----------------------------------------
++            composable(Routes.TIMELINE) {
++                UploadTimelineScreen(
++                    tracker = container.uploadTracker,
++                    onPickFiles = onRequestPickFiles,
++                )
++            }
++
+             composable(Routes.FOLDERS) {
+                 FoldersScreen(
+                     container = container,
+diff --git a/aegisvault/android/app/src/main/java/com/aegisvault/app/ui/screens/vault/VaultScreen.kt b/aegisvault/android/app/src/main/java/com/aegisvault/app/ui/screens/vault/VaultScreen.kt
+index f79e027..26adcdb 100644
+--- a/aegisvault/android/app/src/main/java/com/aegisvault/app/ui/screens/vault/VaultScreen.kt
++++ b/aegisvault/android/app/src/main/java/com/aegisvault/app/ui/screens/vault/VaultScreen.kt
+@@ -64,6 +64,7 @@ import com.aegisvault.app.core.download.VaultDownloader
+ import com.aegisvault.app.di.AppContainer
+ import com.aegisvault.app.di.ConnectionStatus
+ import com.aegisvault.app.ui.components.ConnectionBanner
++import com.aegisvault.app.ui.components.SkeletonGrid
+ import kotlinx.coroutines.flow.MutableStateFlow
+ import kotlinx.coroutines.launch
+ import com.aegisvault.app.domain.model.VaultCategory
+@@ -509,6 +510,8 @@ fun VaultScreen(
+         Box(Modifier.weight(1f)) {
+             when {
+                 items.isEmpty() && filters.query.isNotBlank() -> NoResults(filters.query)
++                items.isEmpty() && backup.syncing ->
++                    SkeletonGrid(Modifier.padding(horizontal = 18.dp, vertical = 10.dp))
+                 items.isEmpty() -> EmptyVault(onPickFiles = onPickFiles)
+                 gridMode -> LazyVerticalGrid(
+                     columns = GridCells.Adaptive(minSize = 148.dp),
+diff --git a/aegisvault/android/app/src/main/java/com/aegisvault/app/ui/screens/vault/VaultViewModel.kt b/aegisvault/android/app/src/main/java/com/aegisvault/app/ui/screens/vault/VaultViewModel.kt
+index e26399c..2e76a36 100644
+--- a/aegisvault/android/app/src/main/java/com/aegisvault/app/ui/screens/vault/VaultViewModel.kt
++++ b/aegisvault/android/app/src/main/java/com/aegisvault/app/ui/screens/vault/VaultViewModel.kt
+@@ -4,6 +4,7 @@ import android.net.Uri
+ import androidx.lifecycle.ViewModel
+ import androidx.lifecycle.viewModelScope
+ import com.aegisvault.app.core.network.ApiResult
++import com.aegisvault.app.core.upload.UploadStage
+ import com.aegisvault.app.data.repository.VaultRepository
+ import com.aegisvault.app.di.AppContainer
+ import com.aegisvault.app.domain.model.VaultCategory
+@@ -188,7 +189,10 @@ class VaultViewModel(private val container: AppContainer) : ViewModel() {
+         // A second pick used to cancel the upload already in flight and silently
+         // drop it. Queue behind it instead: the previous batch finishes first.
+         val previous = uploadJob
+-        uploadJob = viewModelScope.launch {
++        // Runs in the app scope, not viewModelScope: re-creating the Vault destination
++        // (which picking files used to do) cleared this ViewModel and cancelled the
++        // upload before it sent a byte.
++        uploadJob = container.appScope.launch {
+             previous?.join()
+             _upload.value = UploadState(active = true, total = uris.size)
+             var failures = 0
+@@ -203,6 +207,7 @@ class VaultViewModel(private val container: AppContainer) : ViewModel() {
+                 // keeping the latest one lets a 409 name the file it skipped
+                 // without a second content-resolver query.
+                 var lastName = ""
++                val entryId = container.uploadTracker.begin("File ${index + 1} of ${uris.size}")
+                 val request = UploadFileUseCase.Request(
+                     uri = uri,
+                     metasKey = keys.metaKey,
+@@ -223,6 +228,17 @@ class VaultViewModel(private val container: AppContainer) : ViewModel() {
+                 )
+                 val onProgress: (UploadFileUseCase.Progress) -> Unit = { progress ->
+                     lastName = progress.displayName
++                    container.uploadTracker.progress(
++                        id = entryId,
++                        name = progress.displayName,
++                        stage = when (progress.stage) {
++                            UploadFileUseCase.Progress.Stage.PREPARING -> UploadStage.PREPARING
++                            UploadFileUseCase.Progress.Stage.FINALISING -> UploadStage.FINALISING
++                            else -> UploadStage.UPLOADING
++                        },
++                        fraction = progress.fraction,
++                        detail = progress.partLabel,
++                    )
+                     _upload.value = _upload.value.copy(
+                         active = true,
+                         fileName = progress.displayName,
+@@ -237,6 +253,7 @@ class VaultViewModel(private val container: AppContainer) : ViewModel() {
+                 // more instead of failing the file.
+                 if (result is ApiResult.Failure && neverReachedServer(result)) {
+                     _upload.value = _upload.value.copy(fileName = "Waking the server…")
++                    container.uploadTracker.note(entryId, "Server was asleep; waking it and retrying")
+                     repository.ping()
+                     kotlinx.coroutines.delay(4_000)
+                     result = container.uploadUseCase.execute(request, onProgress)
+@@ -244,6 +261,7 @@ class VaultViewModel(private val container: AppContainer) : ViewModel() {
+                 when (result) {
+                     is ApiResult.Success -> {
+                         uploaded += uri
++                        container.uploadTracker.succeed(entryId)
+                         _upload.value = _upload.value.copy(completed = index + 1)
+                         repository.sync()
+                     }
+@@ -253,9 +271,11 @@ class VaultViewModel(private val container: AppContainer) : ViewModel() {
+                         // a transport failure. Counting it as a failure would tell
+                         // the user something went wrong when nothing did.
+                         if (result.status == 409) {
++                            container.uploadTracker.duplicate(entryId)
+                             duplicates += lastName.ifBlank { "a file" }
+                         } else {
+                             failures += 1
++                            container.uploadTracker.fail(entryId, result.message)
+                             lastError = result.message
+                             _upload.value = _upload.value.copy(error = result.message)
+                         }
+@@ -316,7 +336,7 @@ class VaultViewModel(private val container: AppContainer) : ViewModel() {
+      * recreated in the meantime.
+      */
+     private fun requestOriginalDeletion(uris: List<Uri>) {
+-        viewModelScope.launch {
++        container.appScope.launch {
+             val plan = withContext(Dispatchers.IO) {
+                 container.deleteOriginalUseCase.prepare(uris)
+             }
+@@ -411,7 +431,9 @@ class VaultViewModel(private val container: AppContainer) : ViewModel() {
+     }
+ 
+     override fun onCleared() {
+-        uploadJob?.cancel()
++        // The upload job is deliberately left running: it belongs to the app scope
++        // and is tracked in container.uploadTracker, so it can finish after this
++        // screen is gone.
+         super.onCleared()
+     }
+ 
