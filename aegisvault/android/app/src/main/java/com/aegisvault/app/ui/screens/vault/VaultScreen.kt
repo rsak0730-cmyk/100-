@@ -64,6 +64,7 @@ import com.aegisvault.app.core.download.VaultDownloader
 import com.aegisvault.app.di.AppContainer
 import com.aegisvault.app.di.ConnectionStatus
 import com.aegisvault.app.ui.components.ConnectionBanner
+import com.aegisvault.app.ui.components.SkeletonGrid
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import com.aegisvault.app.domain.model.VaultCategory
@@ -509,6 +510,8 @@ fun VaultScreen(
         Box(Modifier.weight(1f)) {
             when {
                 items.isEmpty() && filters.query.isNotBlank() -> NoResults(filters.query)
+                items.isEmpty() && backup.syncing ->
+                    SkeletonGrid(Modifier.padding(horizontal = 18.dp, vertical = 10.dp))
                 items.isEmpty() -> EmptyVault(onPickFiles = onPickFiles)
                 gridMode -> LazyVerticalGrid(
                     columns = GridCells.Adaptive(minSize = 148.dp),

@@ -18,7 +18,10 @@ import com.aegisvault.app.domain.usecase.DeleteOriginalUseCase
 import com.aegisvault.app.domain.usecase.UploadFileUseCase
 import com.aegisvault.app.core.network.describeNetworkError
 import com.aegisvault.app.core.network.httpFailureMessage
+import com.aegisvault.app.core.upload.UploadTracker
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
@@ -45,6 +48,17 @@ class AppContainer(context: Context) {
     val session: VaultSession by lazy { VaultSession() }
     val database: AegisDatabase by lazy { AegisDatabase.build(appContext) }
     val network: NetworkModule by lazy { NetworkModule(settings) }
+    /**
+     * Work that must outlive any one screen.
+     *
+     * Uploads were started in a ViewModel scope, so leaving or re-creating the
+     * Vault destination cancelled them mid-flight and nothing was recorded.
+     */
+    val appScope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+
+    /** Live record of every upload; drives the Uploads tab. */
+    val uploadTracker: UploadTracker = UploadTracker()
+
     /**
      * A VaultApi that always talks to the *current* base URL.
      *

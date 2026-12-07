@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Folder
+import androidx.compose.material.icons.outlined.Timeline
 import androidx.compose.material.icons.outlined.LibraryMusic
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Settings
@@ -70,6 +71,7 @@ import com.aegisvault.app.ui.player.QueueScreen
 import com.aegisvault.app.ui.screens.downloads.DownloadViewModel
 import com.aegisvault.app.ui.screens.folders.FoldersScreen
 import com.aegisvault.app.ui.screens.music.MusicScreen
+import com.aegisvault.app.ui.screens.timeline.UploadTimelineScreen
 import com.aegisvault.app.ui.screens.music.MusicViewModel
 import com.aegisvault.app.ui.screens.music.PlaylistScreen
 import com.aegisvault.app.ui.screens.settings.SettingsScreen
@@ -105,6 +107,7 @@ object Routes {
     const val PLAYLIST = "playlist"
     const val QUEUE = "queue"
     const val TRASH = "trash"
+    const val TIMELINE = "timeline"
 
     const val ARG_ITEM_ID = "itemId"
     const val ARG_PLAYLIST_ID = "playlistId"
@@ -117,6 +120,7 @@ object Routes {
 private enum class Tab(val route: String, val label: String, val icon: ImageVector) {
     VAULT(Routes.VAULT, "Vault", Icons.Outlined.VideoLibrary),
     MUSIC(Routes.MUSIC, "Music", Icons.Outlined.LibraryMusic),
+    TIMELINE(Routes.TIMELINE, "Uploads", Icons.Outlined.Timeline),
     FOLDERS(Routes.FOLDERS, "Folders", Icons.Outlined.Folder),
 }
 
@@ -284,9 +288,16 @@ fun AegisNavHost(
     // uploads silently did nothing. The vault screen is the single consumer, and it
     // clears the list only after handing the URIs to the upload queue.
     LaunchedEffect(sharedUris) {
-        if (sharedUris.isNotEmpty()) {
+        // Only move to the Vault when the user is somewhere else. Re-navigating
+        // with popUpTo(inclusive) while already on it destroyed the destination
+        // that was in the middle of starting the upload, so picked files were
+        // dropped without a trace.
+        val here = navController.currentDestination?.route
+        if (sharedUris.isNotEmpty() && unlockState.unlocked && here != Routes.VAULT) {
             navController.navigate(Routes.VAULT) {
-                popUpTo(Routes.VAULT) { inclusive = true }
+                popUpTo(Routes.VAULT) { saveState = true }
+                launchSingleTop = true
+                restoreState = true
             }
         }
     }
@@ -432,6 +443,14 @@ fun AegisNavHost(
             }
 
             // --- folders --------------------------------------------------
+            // --- uploads timeline -----------------------------------------
+            composable(Routes.TIMELINE) {
+                UploadTimelineScreen(
+                    tracker = container.uploadTracker,
+                    onPickFiles = onRequestPickFiles,
+                )
+            }
+
             composable(Routes.FOLDERS) {
                 FoldersScreen(
                     container = container,
