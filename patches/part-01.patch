@@ -1,0 +1,156 @@
+diff --git a/aegisvault/android/app/src/main/java/com/aegisvault/app/ui/screens/settings/SettingsScreen.kt b/aegisvault/android/app/src/main/java/com/aegisvault/app/ui/screens/settings/SettingsScreen.kt
+index 85294df..c788cc1 100644
+--- a/aegisvault/android/app/src/main/java/com/aegisvault/app/ui/screens/settings/SettingsScreen.kt
++++ b/aegisvault/android/app/src/main/java/com/aegisvault/app/ui/screens/settings/SettingsScreen.kt
+@@ -34,6 +34,7 @@ import androidx.compose.material.icons.outlined.Calculate
+ import androidx.compose.material.icons.outlined.FolderShared
+ import androidx.compose.material.icons.outlined.HideImage
+ import androidx.compose.material.icons.outlined.Key
++import androidx.compose.material.icons.outlined.Visibility
+ import androidx.compose.material.icons.outlined.VisibilityOff
+ import androidx.compose.material.icons.outlined.Lock
+ import androidx.compose.material.icons.outlined.Palette
+@@ -56,6 +57,7 @@ import androidx.compose.ui.text.font.FontWeight
+ import androidx.compose.ui.text.input.ImeAction
+ import androidx.compose.ui.text.input.KeyboardType
+ import androidx.compose.ui.text.input.PasswordVisualTransformation
++import androidx.compose.ui.text.input.VisualTransformation
+ import androidx.compose.ui.text.style.TextOverflow
+ import androidx.compose.ui.unit.dp
+ import androidx.lifecycle.compose.collectAsStateWithLifecycle
+@@ -101,6 +103,7 @@ fun SettingsScreen(
+ 
+     var baseUrl by remember(state.baseUrl) { mutableStateOf(state.baseUrl) }
+     var secret by remember { mutableStateOf("") }
++    var revealSecret by remember { mutableStateOf(false) }
+     var showPinSection by remember { mutableStateOf(false) }
+     var oldPin by remember { mutableStateOf("") }
+     var newPin by remember { mutableStateOf("") }
+@@ -231,11 +234,16 @@ fun SettingsScreen(
+                     shape = RoundedCornerShape(12.dp),
+                     elevation = 5.dp,
+                 ) {
++                    Row(verticalAlignment = Alignment.CenterVertically) {
+                     androidx.compose.foundation.text.BasicTextField(
+                         value = secret,
+                         onValueChange = { secret = it },
+                         singleLine = true,
+-                        visualTransformation = PasswordVisualTransformation(),
++                        visualTransformation = if (revealSecret) {
++                            VisualTransformation.None
++                        } else {
++                            PasswordVisualTransformation()
++                        },
+                         textStyle = MaterialTheme.typography.bodyMedium.copy(color = palette.textPrimary),
+                         cursorBrush = androidx.compose.ui.graphics.SolidColor(palette.accent),
+                         keyboardOptions = KeyboardOptions(
+@@ -243,8 +251,8 @@ fun SettingsScreen(
+                             imeAction = ImeAction.Done,
+                         ),
+                         modifier = Modifier
+-                            .fillMaxWidth()
+-                            .padding(horizontal = 12.dp, vertical = 12.dp),
++                            .weight(1f)
++                            .padding(start = 12.dp, top = 12.dp, bottom = 12.dp),
+                         decorationBox = { inner ->
+                             Box {
+                                 if (secret.isEmpty()) {
+@@ -258,6 +266,31 @@ fun SettingsScreen(
+                             }
+                         },
+                     )
++                    // Show what was actually pasted. The field hides everything, so a
++                    // paste that arrived short or with stray characters could not be
++                    // told apart from a correct one.
++                    Box(
++                        modifier = Modifier
++                            .size(48.dp)
++                            .clickable { revealSecret = !revealSecret },
++                        contentAlignment = Alignment.Center,
++                    ) {
++                        Icon(
++                            imageVector = if (revealSecret) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
++                            contentDescription = if (revealSecret) "Hide secret" else "Show secret",
++                            tint = palette.textTertiary,
++                            modifier = Modifier.size(20.dp),
++                        )
++                    }
++                    }
++                }
++                if (secret.isNotEmpty()) {
++                    Text(
++                        text = "${secret.trim().length} characters entered",
++                        style = MaterialTheme.typography.labelSmall,
++                        color = palette.textTertiary,
++                        modifier = Modifier.padding(start = 4.dp, top = 4.dp),
++                    )
+                 }
+ 
+                 Spacer(Modifier.height(12.dp))
+diff --git a/aegisvault/android/app/src/main/java/com/aegisvault/app/ui/screens/settings/SettingsViewModel.kt b/aegisvault/android/app/src/main/java/com/aegisvault/app/ui/screens/settings/SettingsViewModel.kt
+index 7e23f8c..68dfbca 100644
+--- a/aegisvault/android/app/src/main/java/com/aegisvault/app/ui/screens/settings/SettingsViewModel.kt
++++ b/aegisvault/android/app/src/main/java/com/aegisvault/app/ui/screens/settings/SettingsViewModel.kt
+@@ -440,26 +440,38 @@ class SettingsViewModel(private val container: AppContainer) : ViewModel() {
+             )
+             return
+         }
+-        if (secret.isNotBlank()) updateSecret(secret)
+ 
+-        // Report a malformed secret here rather than letting OkHttp throw
+-        // "Unexpected char 0xd7 at 8 in authorization value", which names neither
+-        // the field nor the fix. Any non-printable-ASCII character makes the
+-        // secret impossible to send in a header at all.
+-        settings.apiSecret.firstHeaderHostileChar()?.let { char ->
+-            container.connectionStatus.value = ConnectionStatus.Broken(
+-                "The secret contains '$char' (U+%04X) — use plain ASCII only"
+-                    .format(char.code),
+-            )
+-            return
++        // Judge what was typed BEFORE saving it. A paste that arrived cut short used
++        // to overwrite the working saved secret and then fail the length check,
++        // leaving nothing usable and a message that blamed the key.
++        val typed = secret.trim()
++        if (typed.isNotEmpty()) {
++            // Report a malformed secret here rather than letting OkHttp throw
++            // "Unexpected char 0xd7 at 8 in authorization value", which names neither
++            // the field nor the fix.
++            typed.firstHeaderHostileChar()?.let { char ->
++                container.connectionStatus.value = ConnectionStatus.Broken(
++                    "The secret contains '$char' (U+%04X) — use plain ASCII only"
++                        .format(char.code),
++                )
++                return
++            }
++            // The server refuses to start with a secret under 16 characters, so a
++            // shorter one cannot be right. Say how much actually arrived: that tells
++            // the user at once whether the paste was cut off.
++            if (typed.length < MIN_SECRET_LENGTH) {
++                container.connectionStatus.value = ConnectionStatus.Broken(
++                    "Only ${typed.length} characters reached the app, but the server's secret " +
++                        "is at least $MIN_SECRET_LENGTH, so it was probably cut off when pasting. " +
++                        "Tap the eye icon to see what was received. Your saved secret was not changed.",
++                )
++                return
++            }
++            updateSecret(typed)
+         }
+-
+-        // A secret that is not the server's value can only come back 401, so say
+-        // so before spending a network round-trip — and, on a free tier, a cold
+-        // start.
+-        if (settings.apiSecret.length < 16) {
++        if (settings.apiSecret.isBlank()) {
+             container.connectionStatus.value = ConnectionStatus.Broken(
+-                "The secret must be at least 16 characters",
++                "No secret saved yet. Paste it into the secret box, then tap Test.",
+             )
+             return
+         }
+@@ -548,3 +560,6 @@ class SettingsViewModel(private val container: AppContainer) : ViewModel() {
+  */
+ private fun String.firstHeaderHostileChar(): Char? =
+     firstOrNull { it.code !in 0x20..0x7E && it != '\t' }
++
++/** The bridge refuses to boot with a shorter VAULT_API_SECRET. */
++private const val MIN_SECRET_LENGTH = 16
