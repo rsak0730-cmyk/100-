@@ -110,3 +110,40 @@ describe('channel entity resolution', () => {
     assert.equal(await gateway.resolveEntity(CHANNEL), CHANNEL.value);
   });
 });
+
+describe('channel references from the category router', () => {
+  /** The router is built from the raw config block: { kind, value, raw }, no display. */
+  const RAW_CONFIG_CHANNEL = Object.freeze({ kind: 'id', value: -1005851023136, raw: '-1005851023136' });
+
+  function gatewayWithRouter(ref) {
+    return new TelegramGateway({
+      client: makeClient(),
+      channel: CHANNEL,
+      channels: { forCategory: () => ref },
+      writeGapMs: 0,
+    });
+  }
+
+  test('a router reference with no display is rebuilt from its raw text', () => {
+    const ref = gatewayWithRouter(RAW_CONFIG_CHANNEL).channelFor('DOCS');
+
+    assert.equal(ref.display, '-1005851023136');
+    assert.equal(ref.value, -1005851023136);
+    assert.equal(ref.kind, 'id');
+  });
+
+  test('an unusable router reference falls back to the primary channel', () => {
+    assert.equal(gatewayWithRouter({}).channelFor('DOCS'), CHANNEL);
+    assert.equal(gatewayWithRouter(undefined).channelFor('DOCS'), CHANNEL);
+  });
+
+  test('the upload path resolves the channel even when the router reference is incomplete', async () => {
+    const gateway = gatewayWithRouter(RAW_CONFIG_CHANNEL);
+
+    const entity = await gateway.resolveEntity(gateway.channelFor('DOCS'));
+    assert.equal(entity, ENTITY);
+
+    const broken = gatewayWithRouter({});
+    assert.equal(await broken.resolveEntity({}), ENTITY);
+  });
+});

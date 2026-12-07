@@ -13,6 +13,7 @@
 import { logger, errorContext } from '../lib/logger.js';
 import { upstream } from '../lib/errors.js';
 import { FloodQueue, floodWaitSeconds } from '../lib/floodQueue.js';
+import { resolveChannelRef } from './channelRef.js';
 
 const log = logger.child({ mod: 'telegram' });
 
@@ -90,7 +91,32 @@ export class TelegramGateway {
 
   /** Resolves the channel a category should be written to. */
   channelFor(category) {
-    return this.channels ? this.channels.forCategory(category) : this.channel;
+    return this.normalizeRef(this.channels ? this.channels.forCategory(category) : this.channel);
+  }
+
+  /**
+   * Returns a channel reference in the one shape the gateway understands:
+   * `{ kind, value, display }`.
+   *
+   * The category router is built from the raw config block, whose channel is
+   * `{ kind, value, raw }` with no `display`; the gateway's own channel comes from
+   * resolveChannelRef and has one. Handing the router's object straight to the
+   * upload path gave `display === undefined`, and the lookup then asked Telegram
+   * to resolve "undefined". Anything that is not already complete is rebuilt from
+   * its `raw` text, and anything unusable falls back to the primary channel.
+   */
+  normalizeRef(ref) {
+    if (ref && ref.display && ref.value !== undefined && ref.value !== null) return ref;
+    if (ref?.raw) {
+      try {
+        return resolveChannelRef(ref.raw);
+      } catch (error) {
+        log.warn('could not normalise channel reference; using the primary channel', {
+          message: error?.message,
+        });
+      }
+    }
+    return this.channel;
   }
 
   /**
@@ -105,7 +131,8 @@ export class TelegramGateway {
    * then the raw value. The result is cached and the *entity* is what gets passed
    * to sendFile, getMessages and deleteMessages.
    */
-  async resolveEntity(ref) {
+  async resolveEntity(input) {
+    const ref = this.normalizeRef(input);
     const key = ref.display;
     const cached = this._entities?.get(key);
     if (cached) return cached;
