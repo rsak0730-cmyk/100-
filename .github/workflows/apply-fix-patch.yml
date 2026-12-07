@@ -65,7 +65,7 @@ jobs:
 
           git rm -q -rf patches
           git add -A
-          git commit -q -m "Find the Telegram channel through the account's dialogs" \
-            -m "teleproto cannot take the bare -100 channel id: even getEntity(-100585...) throws 'Cannot cast undefined'. The gateway now resolves the channel from the dialog list (full entities), falls back to a BigInt lookup, and passes the entity itself to every call."
+          git commit -q -m "Normalise channel references so uploads resolve the real channel" \
+            -m "The category router hands out the raw config channel ({kind, value, raw}) with no display, so the upload path asked Telegram to resolve 'undefined'. The gateway now rebuilds any incomplete reference from its raw text and falls back to the primary channel."
           git push
           gh workflow run verify-backend.yml --ref "${GITHUB_REF_NAME}"

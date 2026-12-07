@@ -1,0 +1,80 @@
+diff --git a/aegisvault/server/src/telegram/TelegramGateway.js b/aegisvault/server/src/telegram/TelegramGateway.js
+index ad95313..2bb1c35 100644
+--- a/aegisvault/server/src/telegram/TelegramGateway.js
++++ b/aegisvault/server/src/telegram/TelegramGateway.js
+@@ -15,0 +16 @@ import { FloodQueue, floodWaitSeconds } from '../lib/floodQueue.js';
++import { resolveChannelRef } from './channelRef.js';
+@@ -93 +94,26 @@ export class TelegramGateway {
+-    return this.channels ? this.channels.forCategory(category) : this.channel;
++    return this.normalizeRef(this.channels ? this.channels.forCategory(category) : this.channel);
++  }
++
++  /**
++   * Returns a channel reference in the one shape the gateway understands:
++   * `{ kind, value, display }`.
++   *
++   * The category router is built from the raw config block, whose channel is
++   * `{ kind, value, raw }` with no `display`; the gateway's own channel comes from
++   * resolveChannelRef and has one. Handing the router's object straight to the
++   * upload path gave `display === undefined`, and the lookup then asked Telegram
++   * to resolve "undefined". Anything that is not already complete is rebuilt from
++   * its `raw` text, and anything unusable falls back to the primary channel.
++   */
++  normalizeRef(ref) {
++    if (ref && ref.display && ref.value !== undefined && ref.value !== null) return ref;
++    if (ref?.raw) {
++      try {
++        return resolveChannelRef(ref.raw);
++      } catch (error) {
++        log.warn('could not normalise channel reference; using the primary channel', {
++          message: error?.message,
++        });
++      }
++    }
++    return this.channel;
+@@ -108 +134,2 @@ export class TelegramGateway {
+-  async resolveEntity(ref) {
++  async resolveEntity(input) {
++    const ref = this.normalizeRef(input);
+diff --git a/aegisvault/server/tests/telegramPeer.test.js b/aegisvault/server/tests/telegramPeer.test.js
+index 08174f6..95c0cd7 100644
+--- a/aegisvault/server/tests/telegramPeer.test.js
++++ b/aegisvault/server/tests/telegramPeer.test.js
+@@ -112,0 +113,37 @@ describe('channel entity resolution', () => {
++
++describe('channel references from the category router', () => {
++  /** The router is built from the raw config block: { kind, value, raw }, no display. */
++  const RAW_CONFIG_CHANNEL = Object.freeze({ kind: 'id', value: -1005851023136, raw: '-1005851023136' });
++
++  function gatewayWithRouter(ref) {
++    return new TelegramGateway({
++      client: makeClient(),
++      channel: CHANNEL,
++      channels: { forCategory: () => ref },
++      writeGapMs: 0,
++    });
++  }
++
++  test('a router reference with no display is rebuilt from its raw text', () => {
++    const ref = gatewayWithRouter(RAW_CONFIG_CHANNEL).channelFor('DOCS');
++
++    assert.equal(ref.display, '-1005851023136');
++    assert.equal(ref.value, -1005851023136);
++    assert.equal(ref.kind, 'id');
++  });
++
++  test('an unusable router reference falls back to the primary channel', () => {
++    assert.equal(gatewayWithRouter({}).channelFor('DOCS'), CHANNEL);
++    assert.equal(gatewayWithRouter(undefined).channelFor('DOCS'), CHANNEL);
++  });
++
++  test('the upload path resolves the channel even when the router reference is incomplete', async () => {
++    const gateway = gatewayWithRouter(RAW_CONFIG_CHANNEL);
++
++    const entity = await gateway.resolveEntity(gateway.channelFor('DOCS'));
++    assert.equal(entity, ENTITY);
++
++    const broken = gatewayWithRouter({});
++    assert.equal(await broken.resolveEntity({}), ENTITY);
++  });
++});
