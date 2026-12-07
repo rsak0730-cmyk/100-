@@ -1,0 +1,6 @@
+part-01.patch: OK
+error: patch failed: aegisvault/android/app/src/main/java/com/aegisvault/app/ui/screens/settings/SettingsScreen.kt:101
+error: aegisvault/android/app/src/main/java/com/aegisvault/app/ui/screens/settings/SettingsScreen.kt: patch does not apply
+error: patch failed: aegisvault/android/app/src/main/java/com/aegisvault/app/ui/screens/settings/SettingsViewModel.kt:440
+error: aegisvault/android/app/src/main/java/com/aegisvault/app/ui/screens/settings/SettingsViewModel.kt: patch does not apply
+DOES NOT APPLY: patches/part-01.patch
