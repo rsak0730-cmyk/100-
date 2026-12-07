@@ -1,9 +1,9 @@
 name: Apply AegisVault fix patch
 
 # One-shot helper. Verifies patches/part-*.patch against patches/SHA256SUMS, applies
-# them, commits the result, then starts the backend checks. It only runs when
-# patches/go.txt is pushed. On any failure it commits patches/apply-error.txt with
-# the exact complaint.
+# them, commits the result, then starts the APK build and the backend checks. It
+# only runs when patches/go.txt is pushed. On any failure it commits
+# patches/apply-error.txt with the exact complaint.
 
 on:
   push:
@@ -54,18 +54,19 @@ jobs:
             fail
           fi
           for part in $(ls patches/part-*.patch | sort); do
-            if ! git apply --unidiff-zero --check "$part" >> /tmp/apply-error.txt 2>&1; then
+            if ! git apply --check "$part" >> /tmp/apply-error.txt 2>&1; then
               echo "DOES NOT APPLY: $part" >> /tmp/apply-error.txt
               fail
             fi
           done
           for part in $(ls patches/part-*.patch | sort); do
-            git apply --unidiff-zero "$part"
+            git apply "$part"
           done
 
           git rm -q -rf patches
           git add -A
-          git commit -q -m "Normalise channel references so uploads resolve the real channel" \
-            -m "The category router hands out the raw config channel ({kind, value, raw}) with no display, so the upload path asked Telegram to resolve 'undefined'. The gateway now rebuilds any incomplete reference from its raw text and falls back to the primary channel."
+          git commit -q -m "Add Uploads timeline tab, loading animations, and fix picked files being dropped" \
+            -m "Picking files re-created the Vault destination, which cleared its ViewModel and cancelled the upload before it sent anything. Uploads now run in an app scope and report to a shared UploadTracker that drives the new Uploads tab (animated timeline, per-step history, progress). Adds shimmer skeletons while the first sync runs."
           git push
+          gh workflow run build-apk.yml --ref "${GITHUB_REF_NAME}"
           gh workflow run verify-backend.yml --ref "${GITHUB_REF_NAME}"
