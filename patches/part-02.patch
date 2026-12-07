@@ -1,0 +1,423 @@
+diff --git a/aegisvault/android/app/src/main/java/com/aegisvault/app/core/upload/UploadTracker.kt b/aegisvault/android/app/src/main/java/com/aegisvault/app/core/upload/UploadTracker.kt
+new file mode 100644
+index 0000000..1f7e9b3
+--- /dev/null
++++ b/aegisvault/android/app/src/main/java/com/aegisvault/app/core/upload/UploadTracker.kt
+@@ -0,0 +1,151 @@
++package com.aegisvault.app.core.upload
++
++import kotlinx.coroutines.flow.MutableStateFlow
++import kotlinx.coroutines.flow.StateFlow
++import kotlinx.coroutines.flow.asStateFlow
++import kotlinx.coroutines.flow.update
++
++/** Where a file is on its way into the vault. */
++enum class UploadStage(val label: String) {
++    QUEUED("Waiting"),
++    PREPARING("Reading file"),
++    UPLOADING("Encrypting and sending"),
++    FINALISING("Saving to your vault"),
++    DONE("Stored"),
++    DUPLICATE("Already in your vault"),
++    FAILED("Failed"),
++}
++
++/** One line on a file's timeline: what happened, and when. */
++data class UploadStep(
++    val label: String,
++    val atMillis: Long,
++    val isError: Boolean = false,
++)
++
++data class UploadEntry(
++    val id: Long,
++    val name: String,
++    val stage: UploadStage,
++    /** 0..1 while [stage] is [UploadStage.UPLOADING]. */
++    val fraction: Float,
++    val startedAtMillis: Long,
++    val finishedAtMillis: Long? = null,
++    val error: String? = null,
++    /** Extra detail such as "part 2 of 3" for a split file. */
++    val detail: String? = null,
++    val steps: List<UploadStep> = emptyList(),
++) {
++    val isActive: Boolean
++        get() = stage != UploadStage.DONE && stage != UploadStage.FAILED && stage != UploadStage.DUPLICATE
++}
++
++/**
++ * The single place every upload reports to.
++ *
++ * It lives on the container rather than a ViewModel for two reasons. Uploads
++ * now outlive the screen that started them (a navigation change used to cancel a
++ * running upload and leave no trace), so their progress has to outlive it too.
++ * And the Uploads tab and the Vault screen must agree about what is happening,
++ * which they can only do by reading the same source.
++ *
++ * All mutation goes through [MutableStateFlow.update], so concurrent progress
++ * callbacks from the upload thread and the main thread cannot lose each other's
++ * writes.
++ */
++class UploadTracker(private val clock: () -> Long = System::currentTimeMillis) {
++
++    private val _entries = MutableStateFlow<List<UploadEntry>>(emptyList())
++
++    /** Newest first. */
++    val entries: StateFlow<List<UploadEntry>> = _entries.asStateFlow()
++
++    private var nextId = 1L
++
++    /** Registers a file the moment it is accepted, before any work starts. */
++    @Synchronized
++    fun begin(name: String): Long {
++        val id = nextId++
++        val now = clock()
++        val entry = UploadEntry(
++            id = id,
++            name = name,
++            stage = UploadStage.QUEUED,
++            fraction = 0f,
++            startedAtMillis = now,
++            steps = listOf(UploadStep("Added to the queue", now)),
++        )
++        _entries.update { current -> (listOf(entry) + current).take(MAX_ENTRIES) }
++        return id
++    }
++
++    /** Called from the upload thread for every chunk. */
++    fun progress(id: Long, name: String, stage: UploadStage, fraction: Float, detail: String? = null) {
++        change(id) { entry ->
++            val moved = entry.stage != stage
++            entry.copy(
++                name = name.ifBlank { entry.name },
++                stage = stage,
++                fraction = fraction.coerceIn(0f, 1f),
++                detail = detail,
++                steps = if (moved) entry.steps + UploadStep(stage.label, clock()) else entry.steps,
++            )
++        }
++    }
++
++    /** A note that is not a stage change, e.g. "Waking the server". */
++    fun note(id: Long, text: String) {
++        change(id) { entry -> entry.copy(steps = entry.steps + UploadStep(text, clock())) }
++    }
++
++    fun succeed(id: Long) {
++        change(id) { entry ->
++            val now = clock()
++            entry.copy(
++                stage = UploadStage.DONE,
++                fraction = 1f,
++                finishedAtMillis = now,
++                steps = entry.steps + UploadStep("Encrypted and stored", now),
++            )
++        }
++    }
++
++    /** The bytes were already in the vault, so nothing was sent. */
++    fun duplicate(id: Long) {
++        change(id) { entry ->
++            val now = clock()
++            entry.copy(
++                stage = UploadStage.DUPLICATE,
++                finishedAtMillis = now,
++                steps = entry.steps + UploadStep("Skipped: identical file already stored", now),
++            )
++        }
++    }
++
++    fun fail(id: Long, message: String) {
++        change(id) { entry ->
++            val now = clock()
++            entry.copy(
++                stage = UploadStage.FAILED,
++                finishedAtMillis = now,
++                error = message,
++                steps = entry.steps + UploadStep(message, now, isError = true),
++            )
++        }
++    }
++
++    /** Removes everything that is no longer running. */
++    fun clearFinished() {
++        _entries.update { current -> current.filter { it.isActive } }
++    }
++
++    private fun change(id: Long, transform: (UploadEntry) -> UploadEntry) {
++        _entries.update { current ->
++            current.map { entry -> if (entry.id == id) transform(entry) else entry }
++        }
++    }
++
++    private companion object {
++        const val MAX_ENTRIES = 100
++    }
++}
+diff --git a/aegisvault/android/app/src/main/java/com/aegisvault/app/ui/components/Shimmer.kt b/aegisvault/android/app/src/main/java/com/aegisvault/app/ui/components/Shimmer.kt
+new file mode 100644
+index 0000000..a10b5ce
+--- /dev/null
++++ b/aegisvault/android/app/src/main/java/com/aegisvault/app/ui/components/Shimmer.kt
+@@ -0,0 +1,139 @@
++package com.aegisvault.app.ui.components
++
++import androidx.compose.animation.core.LinearEasing
++import androidx.compose.animation.core.RepeatMode
++import androidx.compose.animation.core.animateFloat
++import androidx.compose.animation.core.StartOffset
++import androidx.compose.animation.core.infiniteRepeatable
++import androidx.compose.animation.core.rememberInfiniteTransition
++import androidx.compose.animation.core.tween
++import androidx.compose.foundation.background
++import androidx.compose.foundation.layout.Arrangement
++import androidx.compose.foundation.layout.Box
++import androidx.compose.foundation.layout.Column
++import androidx.compose.foundation.layout.Row
++import androidx.compose.foundation.layout.fillMaxWidth
++import androidx.compose.foundation.layout.height
++import androidx.compose.foundation.layout.size
++import androidx.compose.foundation.shape.CircleShape
++import androidx.compose.foundation.shape.RoundedCornerShape
++import androidx.compose.runtime.Composable
++import androidx.compose.runtime.getValue
++import androidx.compose.ui.Alignment
++import androidx.compose.ui.Modifier
++import androidx.compose.ui.draw.clip
++import androidx.compose.ui.draw.scale
++import androidx.compose.ui.geometry.Offset
++import androidx.compose.ui.graphics.Brush
++import androidx.compose.ui.graphics.Color
++import androidx.compose.ui.graphics.Shape
++import androidx.compose.ui.unit.Dp
++import androidx.compose.ui.unit.dp
++import com.aegisvault.app.ui.theme.NeumTheme
++
++/**
++ * A moving highlight for placeholder shapes.
++ *
++ * One infinite transition per call site; the brush is cheap to build and the
++ * sweep is just an offset, so a screenful of skeleton cards costs a single
++ * animated float each.
++ */
++@Composable
++fun rememberShimmerBrush(): Brush {
++    val palette = NeumTheme.colors
++    val transition = rememberInfiniteTransition(label = "shimmer")
++    val sweep by transition.animateFloat(
++        initialValue = -500f,
++        targetValue = 1300f,
++        animationSpec = infiniteRepeatable(
++            animation = tween(durationMillis = 1300, easing = LinearEasing),
++            repeatMode = RepeatMode.Restart,
++        ),
++        label = "shimmer-sweep",
++    )
++    val colors = if (palette.shimmer.size >= 2) {
++        palette.shimmer
++    } else {
++        listOf(palette.surface, palette.accentSoft, palette.surface)
++    }
++    return Brush.linearGradient(
++        colors = colors,
++        start = Offset(sweep, 0f),
++        end = Offset(sweep + 500f, 260f),
++    )
++}
++
++/** A rounded placeholder block with the shimmer sweep. */
++@Composable
++fun ShimmerBlock(
++    modifier: Modifier = Modifier,
++    shape: Shape = RoundedCornerShape(12.dp),
++) {
++    val brush = rememberShimmerBrush()
++    Box(modifier = modifier.clip(shape).background(brush))
++}
++
++/**
++ * Placeholder cards shown while the first sync is still running, so a slow
++ * server wake-up reads as "loading" and not as an empty vault.
++ */
++@Composable
++fun SkeletonGrid(modifier: Modifier = Modifier, rows: Int = 3) {
++    Column(
++        modifier = modifier.fillMaxWidth(),
++        verticalArrangement = Arrangement.spacedBy(14.dp),
++    ) {
++        repeat(rows) {
++            Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
++                repeat(2) {
++                    Column(
++                        modifier = Modifier.weight(1f),
++                        verticalArrangement = Arrangement.spacedBy(8.dp),
++                    ) {
++                        ShimmerBlock(
++                            modifier = Modifier.fillMaxWidth().height(110.dp),
++                            shape = RoundedCornerShape(18.dp),
++                        )
++                        ShimmerBlock(modifier = Modifier.fillMaxWidth(0.7f).height(12.dp))
++                        ShimmerBlock(modifier = Modifier.fillMaxWidth(0.4f).height(10.dp))
++                    }
++                }
++            }
++        }
++    }
++}
++
++/** Three dots that rise and fall in turn: for "working…" beside a label. */
++@Composable
++fun LoadingDots(
++    modifier: Modifier = Modifier,
++    color: Color = NeumTheme.colors.accent,
++    dotSize: Dp = 6.dp,
++) {
++    val transition = rememberInfiniteTransition(label = "dots")
++    Row(
++        modifier = modifier,
++        horizontalArrangement = Arrangement.spacedBy(4.dp),
++        verticalAlignment = Alignment.CenterVertically,
++    ) {
++        repeat(3) { index ->
++            val scale by transition.animateFloat(
++                initialValue = 0.5f,
++                targetValue = 1f,
++                animationSpec = infiniteRepeatable(
++                    animation = tween(durationMillis = 450, easing = LinearEasing),
++                    repeatMode = RepeatMode.Reverse,
++                    initialStartOffset = StartOffset(index * 150),
++                ),
++                label = "dot-$index",
++            )
++            Box(
++                Modifier
++                    .size(dotSize)
++                    .scale(scale)
++                    .clip(CircleShape)
++                    .background(color),
++            )
++        }
++    }
++}
+diff --git a/aegisvault/android/app/src/test/java/com/aegisvault/app/core/upload/UploadTrackerTest.kt b/aegisvault/android/app/src/test/java/com/aegisvault/app/core/upload/UploadTrackerTest.kt
+new file mode 100644
+index 0000000..e1d49fc
+--- /dev/null
++++ b/aegisvault/android/app/src/test/java/com/aegisvault/app/core/upload/UploadTrackerTest.kt
+@@ -0,0 +1,115 @@
++package com.aegisvault.app.core.upload
++
++import org.junit.Assert.assertEquals
++import org.junit.Assert.assertFalse
++import org.junit.Assert.assertNull
++import org.junit.Assert.assertTrue
++import org.junit.Test
++
++/**
++ * The Uploads tab is only as trustworthy as this record: every transition must
++ * land on the right row, in order, with a timestamp, and a finished upload must
++ * never read as running.
++ */
++class UploadTrackerTest {
++
++    private var now = 1_000L
++    private fun tracker() = UploadTracker(clock = { now++ })
++
++    @Test
++    fun `a new upload starts queued at the top`() {
++        val tracker = tracker()
++        val first = tracker.begin("a.jpg")
++        val second = tracker.begin("b.jpg")
++
++        val entries = tracker.entries.value
++        assertEquals(listOf(second, first), entries.map { it.id })
++        assertEquals(UploadStage.QUEUED, entries.first().stage)
++        assertTrue(entries.first().isActive)
++    }
++
++    @Test
++    fun `progress updates the name stage and fraction and logs each stage once`() {
++        val tracker = tracker()
++        val id = tracker.begin("File 1 of 1")
++
++        tracker.progress(id, "holiday.mp4", UploadStage.PREPARING, 0f)
++        tracker.progress(id, "holiday.mp4", UploadStage.UPLOADING, 0.25f)
++        tracker.progress(id, "holiday.mp4", UploadStage.UPLOADING, 0.75f)
++
++        val entry = tracker.entries.value.single()
++        assertEquals("holiday.mp4", entry.name)
++        assertEquals(UploadStage.UPLOADING, entry.stage)
++        assertEquals(0.75f, entry.fraction, 0.0001f)
++        // queued, preparing, uploading: the repeated UPLOADING event adds no step
++        assertEquals(3, entry.steps.size)
++    }
++
++    @Test
++    fun `success finishes the entry`() {
++        val tracker = tracker()
++        val id = tracker.begin("a")
++        tracker.succeed(id)
++
++        val entry = tracker.entries.value.single()
++        assertEquals(UploadStage.DONE, entry.stage)
++        assertEquals(1f, entry.fraction, 0.0001f)
++        assertFalse(entry.isActive)
++        assertTrue(entry.finishedAtMillis != null)
++    }
++
++    @Test
++    fun `failure keeps the reason on the entry and in its timeline`() {
++        val tracker = tracker()
++        val id = tracker.begin("a")
++        tracker.fail(id, "The secret was rejected.")
++
++        val entry = tracker.entries.value.single()
++        assertEquals(UploadStage.FAILED, entry.stage)
++        assertEquals("The secret was rejected.", entry.error)
++        assertTrue(entry.steps.last().isError)
++        assertFalse(entry.isActive)
++    }
++
++    @Test
++    fun `a duplicate is finished but not an error`() {
++        val tracker = tracker()
++        val id = tracker.begin("a")
++        tracker.duplicate(id)
++
++        val entry = tracker.entries.value.single()
++        assertEquals(UploadStage.DUPLICATE, entry.stage)
++        assertNull(entry.error)
++        assertFalse(entry.isActive)
++    }
++
++    @Test
++    fun `clearing removes only finished entries`() {
++        val tracker = tracker()
++        val running = tracker.begin("running")
++        val done = tracker.begin("done")
++        tracker.succeed(done)
++
++        tracker.clearFinished()
++
++        assertEquals(listOf(running), tracker.entries.value.map { it.id })
++    }
++
++    @Test
++    fun `an update for an unknown id changes nothing`() {
++        val tracker = tracker()
++        tracker.begin("a")
++        tracker.fail(999L, "nope")
++
++        assertEquals(UploadStage.QUEUED, tracker.entries.value.single().stage)
++    }
++
++    @Test
++    fun `the list is capped so a long session cannot grow without bound`() {
++        val tracker = tracker()
++        repeat(150) { tracker.begin("file $it") }
++
++        assertEquals(100, tracker.entries.value.size)
++        assertEquals("file 149", tracker.entries.value.first().name)
++    }
++}
