@@ -75,8 +75,11 @@ val NeonSkyPalette = NeumPalette(
     textPrimary = Color(0xFFEAF2FF),
     textSecondary = Color(0xFF93A4BE),
     // #5A6880 measured 2.97:1 on `surface` and 3.12:1 on `base` — under the 3:1
-    // floor for even large text.
-    textTertiary = Color(0xFF7A8A9F),
+    // floor for even large text. #7A8A9F cleared base and surface (5.00 and 4.75)
+    // but measured 4.19:1 on `highlight`, which is the colour of every raised card's
+    // top-left rim; hint text sitting there was the "text and background mixed"
+    // report. #869BB2 clears all three (worst 5.17:1) and the contrast test pins it.
+    textTertiary = Color(0xFF869BB2),
     success = Color(0xFF34D399),
     warning = Color(0xFFFBBF24),
     danger = Color(0xFFFB7185),

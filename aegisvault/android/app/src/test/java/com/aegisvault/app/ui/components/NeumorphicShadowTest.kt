@@ -56,6 +56,14 @@ class NeumorphicShadowTest {
     val compose = createComposeRule()
 
     /**
+     * Device pixels per dp, captured from inside composition.
+     *
+     * `LocalDensity` is a composition local and cannot be read from a plain method,
+     * so the value is read once in the theme wrapper and stored.
+     */
+    private var densityFromComposition: Float = 1f
+
+    /**
      * Captures the composed scene and returns the darkest and lightest luminance in a
      * thin ring just outside [tag]'s bounds.
      *
@@ -65,16 +73,22 @@ class NeumorphicShadowTest {
      */
     private fun fringeRange(tag: String): IntRange {
         val node = compose.onNodeWithTag(tag).fetchSemanticsNode()
+        // `boundsInRoot` is in *dp*; `captureToImage` returns *device pixels*. At
+        // xxhdpi those differ by 3x, so measuring with the raw bounds sampled a ring
+        // nowhere near the card and every assertion failed for the wrong reason.
+        // Scaling by the real density is what makes the ring land on the fringe.
+        val density = densityFromComposition
         val bounds = node.boundsInRoot
         val image = compose.onRoot().captureToImage().toPixelMap()
-        val pad = 6
+        // 6 dp of fringe, in device pixels.
+        val pad = (6f * density).toInt().coerceAtLeast(4)
 
         var min = 255
         var max = 0
-        val left = (bounds.left.toInt() - pad).coerceAtLeast(0)
-        val right = (bounds.right.toInt() + pad).coerceAtMost(image.width - 1)
-        val top = (bounds.top.toInt() - pad).coerceAtLeast(0)
-        val bottom = (bounds.bottom.toInt() + pad).coerceAtMost(image.height - 1)
+        val left = (bounds.left * density - pad).toInt().coerceAtLeast(0)
+        val right = (bounds.right * density + pad).toInt().coerceAtMost(image.width - 1)
+        val top = (bounds.top * density - pad).toInt().coerceAtLeast(0)
+        val bottom = (bounds.bottom * density + pad).toInt().coerceAtMost(image.height - 1)
 
         fun scan(x: Int, y: Int) {
             if (x !in 0 until image.width || y !in 0 until image.height) return
@@ -99,6 +113,7 @@ class NeumorphicShadowTest {
     @Composable
     private fun Scene(content: @Composable () -> Unit) {
         AegisVaultTheme(mode = ThemeMode.NEON_SKY) {
+            densityFromComposition = androidx.compose.ui.platform.LocalDensity.current.density
             Box(Modifier.size(320.dp).background(NeumTheme.colors.base)) {
                 content()
             }
