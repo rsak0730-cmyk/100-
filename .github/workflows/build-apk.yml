@@ -107,7 +107,8 @@ jobs:
           # Gradle's exact directory is not stable across AGP versions (`testDebugUnitTest`
           # vs `testDebugUnitTest<TaskName>`), so glob the whole tree rather than guess.
           found=0
-          for f in aegisvault/android/app/build/test-results/*/*.xml; do
+          # The job's working-directory is already aegisvault/android.
+          for f in app/build/test-results/*/*.xml; do
             found=$((found + 1))
             python3 - "$f" <<'PYEOF'
           import sys, xml.etree.ElementTree as ET, textwrap
