@@ -143,6 +143,11 @@ dependencies {
     testImplementation("org.robolectric:robolectric:4.14.1")
     testImplementation(platform(libs.androidx.compose.bom))
     testImplementation(libs.androidx.compose.ui.test.junit4.local)
+    // Puts `androidx.activity.ComponentActivity` in the merged manifest that
+    // Robolectric reads. `createComposeRule()` needs a host Activity; without this the
+    // tests die during setup with "Unable to resolve activity" and the failure has no
+    // assertion message, only an exception.
+    testImplementation(libs.androidx.compose.ui.test.manifest)
 
     androidTestImplementation(libs.androidx.junit)
     androidTestImplementation(libs.androidx.espresso.core)
