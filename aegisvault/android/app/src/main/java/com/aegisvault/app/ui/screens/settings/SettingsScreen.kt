@@ -34,6 +34,7 @@ import androidx.compose.material.icons.outlined.Calculate
 import androidx.compose.material.icons.outlined.FolderShared
 import androidx.compose.material.icons.outlined.HideImage
 import androidx.compose.material.icons.outlined.Key
+import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Palette
@@ -56,6 +57,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -100,6 +102,7 @@ fun SettingsScreen(
     val connection by viewModel.connectionStatus.collectAsStateWithLifecycle()
 
     var secret by remember { mutableStateOf("") }
+    var revealSecret by remember { mutableStateOf(false) }
     var showPinSection by remember { mutableStateOf(false) }
     var oldPin by remember { mutableStateOf("") }
     var newPin by remember { mutableStateOf("") }
@@ -241,11 +244,16 @@ fun SettingsScreen(
                     shape = RoundedCornerShape(12.dp),
                     elevation = 5.dp,
                 ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
                     androidx.compose.foundation.text.BasicTextField(
                         value = secret,
                         onValueChange = { secret = it },
                         singleLine = true,
-                        visualTransformation = PasswordVisualTransformation(),
+                        visualTransformation = if (revealSecret) {
+                            VisualTransformation.None
+                        } else {
+                            PasswordVisualTransformation()
+                        },
                         textStyle = MaterialTheme.typography.bodyMedium.copy(color = palette.textPrimary),
                         cursorBrush = androidx.compose.ui.graphics.SolidColor(palette.accent),
                         keyboardOptions = KeyboardOptions(
@@ -253,8 +261,8 @@ fun SettingsScreen(
                             imeAction = ImeAction.Done,
                         ),
                         modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 12.dp, vertical = 12.dp),
+                            .weight(1f)
+                            .padding(start = 12.dp, top = 12.dp, bottom = 12.dp),
                         decorationBox = { inner ->
                             Box {
                                 if (secret.isEmpty()) {
@@ -270,6 +278,31 @@ fun SettingsScreen(
                             }
                         },
                     )
+                    // Show what was actually pasted. The field hides everything, so a
+                    // paste that arrived short or with stray characters could not be
+                    // told apart from a correct one.
+                    Box(
+                        modifier = Modifier
+                            .size(48.dp)
+                            .clickable { revealSecret = !revealSecret },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            imageVector = if (revealSecret) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
+                            contentDescription = if (revealSecret) "Hide secret" else "Show secret",
+                            tint = palette.textTertiary,
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
+                    }
+                }
+                if (secret.isNotEmpty()) {
+                    Text(
+                        text = "${secret.trim().length} characters entered",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = palette.textTertiary,
+                        modifier = Modifier.padding(start = 4.dp, top = 4.dp),
+                    )
                 }
 
                 Spacer(Modifier.height(12.dp))
@@ -283,7 +316,7 @@ fun SettingsScreen(
                         text = "Test connection",
                         icon = Icons.Outlined.Refresh,
                         loading = connection is ConnectionStatus.Checking,
-                        onClick = { viewModel.testConnection(secret) },
+                        onClick = { if (viewModel.testConnection(secret)) secret = "" },
                         modifier = Modifier.weight(1f),
                     )
                 }
