@@ -1,5 +1,6 @@
 package com.aegisvault.app.ui.components
 
+import java.io.File
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -45,10 +46,10 @@ class NeumorphicShadowTest {
 
     @Test
     fun `NeumSurface paints its shadows before it clips`() {
-        val file = candidates.map(::java.io.File).firstOrNull { it.exists() }
+        val file = candidates.map(::File).firstOrNull { it.exists() }
         assertTrue(
             "NeumSurface.kt not found; looked in ${candidates.joinToString()} from " +
-                java.io.File(".").absolutePath,
+                File(".").absolutePath,
             file != null,
         )
 
@@ -71,7 +72,7 @@ class NeumorphicShadowTest {
     fun `the clip is still applied at all`() {
         // The fix moved the clip, it did not delete it. Without a clip, a card's
         // children can paint over the shadow fringe and the card looks smudged.
-        val file = candidates.map(::java.io.File).firstOrNull { it.exists() }
+        val file = candidates.map(::File).firstOrNull { it.exists() }
         assertTrue("NeumSurface.kt not found", file != null)
         assertTrue(
             "NeumSurface no longer clips at all — children will paint over the shadow",
@@ -85,12 +86,12 @@ class NeumorphicShadowTest {
         // drawWithContent that paints inside the node), the ordering rule above stops
         // being the thing that matters and this test should be revisited rather than
         // trusted blindly.
-        val file = candidates.map(::java.io.File).firstOrNull { it.exists() }
+        val file = candidates.map(::File).firstOrNull { it.exists() }
         assertTrue("NeumSurface.kt not found", file != null)
         val neumorphism = listOf(
             "src/main/java/com/aegisvault/app/ui/theme/Neumorphism.kt",
             "aegisvault/android/app/src/main/java/com/aegisvault/app/ui/theme/Neumorphism.kt",
-        ).map(::java.io.File).firstOrNull { it.exists() }
+        ).map(::File).firstOrNull { it.exists() }
         assertTrue("Neumorphism.kt not found", neumorphism != null)
         assertTrue(
             "neumorphic() no longer uses drawBehind; re-check whether the " +
