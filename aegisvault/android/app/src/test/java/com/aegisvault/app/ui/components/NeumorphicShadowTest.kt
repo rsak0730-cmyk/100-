@@ -138,6 +138,7 @@ class NeumorphicShadowTest {
             }
         }
         val range = fringeRange("card")
+        println("PROBE card: imageW=${compose.onRoot().captureToImage().width} density=$densityFromComposition range=${range.first}..${range.last}")
         // A shadow means the ring is not uniform: the dark side is darker than the
         // page, the light side is lighter. `spread` must be comfortably wider than
         // antialiasing noise.
@@ -161,6 +162,7 @@ class NeumorphicShadowTest {
             }
         }
         val range = fringeRange("surface")
+        println("PROBE surface: range=${range.first}..${range.last}")
         assertTrue(
             "NeumSurface lost its depth cue — clip() is probably before neumorphic() again; " +
                 "luminance ${range.first}..${range.last}",
@@ -182,6 +184,7 @@ class NeumorphicShadowTest {
             }
         }
         val range = fringeRange("well")
+        println("PROBE well: range=${range.first}..${range.last}")
         // The inset draws its own rim inside the bounds, so the comparison that
         // matters is against a flat fill: any groove produces a range.
         assertTrue(
