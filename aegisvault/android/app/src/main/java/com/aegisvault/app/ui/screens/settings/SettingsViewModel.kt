@@ -424,37 +424,54 @@ class SettingsViewModel(private val container: AppContainer) : ViewModel() {
      *  - the verdict goes into [AppContainer.connectionStatus], so leaving the
      *    screen no longer discards it.
      */
-    fun testConnection(secret: String) {
+    fun testConnection(secret: String): Boolean {
         // Always probe the shipped address. A saved override from an older build
         // must not be able to redirect the check somewhere the user did not intend.
         saveBaseUrl(DEFAULT_SERVER_URL)
 
-        // Report a malformed secret here rather than letting OkHttp throw
-        // "Unexpected char 0xd7 at 8 in authorization value", which names neither
-        // the field nor the fix. Any non-printable-ASCII character makes the
-        // secret impossible to send in a header at all.
-        settings.apiSecret.firstHeaderHostileChar()?.let { char ->
-            container.connectionStatus.value = ConnectionStatus.Broken(
-                "The secret contains '$char' (U+%04X) — use plain ASCII only"
-                    .format(char.code),
-            )
-            return
+        // The pasted secret is judged and then SAVED here. The Settings screen has no
+        // separate Save button (its comment says "Test saves first"), but nothing ever
+        // saved it: the checks below read the previously stored secret, so a correct
+        // paste was reported as "must be at least 16 characters" because the old,
+        // empty or short value was what got measured.
+        val typed = secret.trim()
+        if (typed.isNotEmpty()) {
+            // Report a malformed secret here rather than letting OkHttp throw
+            // "Unexpected char 0xd7 at 8 in authorization value", which names neither
+            // the field nor the fix.
+            typed.firstHeaderHostileChar()?.let { char ->
+                container.connectionStatus.value = ConnectionStatus.Broken(
+                    "The secret contains '$char' (U+%04X) — use plain ASCII only"
+                        .format(char.code),
+                )
+                return false
+            }
+            // The bridge refuses to start with a secret under 16 characters, so a
+            // shorter one cannot be right. Say how much arrived: that shows at once
+            // whether the paste was cut off. Nothing is saved in this case.
+            val minLength = 16
+            if (typed.length < minLength) {
+                container.connectionStatus.value = ConnectionStatus.Broken(
+                    "Only ${typed.length} characters reached the app, but the server's secret " +
+                        "is at least $minLength, so it was probably cut off when pasting. " +
+                        "Tap the eye icon to see what was received. Your saved secret was not changed.",
+                )
+                return false
+            }
+            updateSecret(typed)
         }
-
-        // A secret that is not the server's value can only come back 401, so say
-        // so before spending a network round-trip — and, on a free tier, a cold
-        // start.
-        if (settings.apiSecret.length < 16) {
+        if (settings.apiSecret.isBlank()) {
             container.connectionStatus.value = ConnectionStatus.Broken(
-                "The secret must be at least 16 characters",
+                "No secret saved yet. Paste it into the token box, then tap Test connection.",
             )
-            return
+            return false
         }
 
         container.connectionStatus.value = ConnectionStatus.Checking
         viewModelScope.launch {
             container.connectionStatus.value = container.probeConnection()
         }
+        return true
     }
 
     /** Rotates the master PIN by re-wrapping the in-memory vault key. */

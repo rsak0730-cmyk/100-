@@ -12,7 +12,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 concurrency:
   group: backend-${{ github.ref }}
@@ -45,10 +45,38 @@ jobs:
         run: npm ci
 
       - name: Module import check
-        run: npm run check
+        run: |
+          set -o pipefail
+          npm run check 2>&1 | tee "$HOME/server-check.log"
 
       - name: Unit + HTTP contract tests
-        run: npm test
+        run: |
+          set -o pipefail
+          npm test 2>&1 | tee "$HOME/server-test.log"
+
+      # Failure output as a plain file on a throwaway branch, readable with git.
+      - name: Save error summary to ci-logs-server branch
+        if: failure()
+        continue-on-error: true
+        working-directory: ${{ github.workspace }}
+        run: |
+          mkdir -p /tmp/ci
+          {
+            echo "run ${{ github.run_id }}  commit ${{ github.sha }}  ref ${{ github.ref_name }}"
+            for f in "$HOME"/server-*.log; do
+              [ -f "$f" ] || continue
+              echo "--- $f"
+              grep -nE "not ok|Error|error:|ERR_|AssertionError|expected|actual|failed|SyntaxError|Cannot find" "$f" | head -60
+            done
+          } > /tmp/ci/server-error.txt
+          git config user.name "ci-bot"
+          git config user.email "ci-bot@users.noreply.github.com"
+          git checkout --orphan ci-logs-server-tmp
+          git rm -rf . -q
+          cp /tmp/ci/server-error.txt server-error.txt
+          git add server-error.txt
+          git commit -q -m "Server errors for run ${{ github.run_id }}"
+          git push -f origin HEAD:refs/heads/ci-logs-server
 
       - name: Verify schema.sql is present and non-trivial
         run: |

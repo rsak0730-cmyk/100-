@@ -4,6 +4,7 @@ import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.aegisvault.app.core.network.ApiResult
+import com.aegisvault.app.core.upload.UploadStage
 import com.aegisvault.app.data.repository.VaultRepository
 import com.aegisvault.app.di.AppContainer
 import com.aegisvault.app.domain.model.VaultCategory
@@ -188,7 +189,10 @@ class VaultViewModel(private val container: AppContainer) : ViewModel() {
         // A second pick used to cancel the upload already in flight and silently
         // drop it. Queue behind it instead: the previous batch finishes first.
         val previous = uploadJob
-        uploadJob = viewModelScope.launch {
+        // Runs in the app scope, not viewModelScope: re-creating the Vault destination
+        // (which picking files used to do) cleared this ViewModel and cancelled the
+        // upload before it sent a byte.
+        uploadJob = container.appScope.launch {
             previous?.join()
             _upload.value = UploadState(active = true, total = uris.size)
             var failures = 0
@@ -203,6 +207,7 @@ class VaultViewModel(private val container: AppContainer) : ViewModel() {
                 // keeping the latest one lets a 409 name the file it skipped
                 // without a second content-resolver query.
                 var lastName = ""
+                val entryId = container.uploadTracker.begin("File ${index + 1} of ${uris.size}")
                 val request = UploadFileUseCase.Request(
                     uri = uri,
                     metasKey = keys.metaKey,
@@ -223,6 +228,17 @@ class VaultViewModel(private val container: AppContainer) : ViewModel() {
                 )
                 val onProgress: (UploadFileUseCase.Progress) -> Unit = { progress ->
                     lastName = progress.displayName
+                    container.uploadTracker.progress(
+                        id = entryId,
+                        name = progress.displayName,
+                        stage = when (progress.stage) {
+                            UploadFileUseCase.Progress.Stage.PREPARING -> UploadStage.PREPARING
+                            UploadFileUseCase.Progress.Stage.FINALISING -> UploadStage.FINALISING
+                            else -> UploadStage.UPLOADING
+                        },
+                        fraction = progress.fraction,
+                        detail = progress.partLabel,
+                    )
                     _upload.value = _upload.value.copy(
                         active = true,
                         fileName = progress.displayName,
@@ -237,6 +253,7 @@ class VaultViewModel(private val container: AppContainer) : ViewModel() {
                 // more instead of failing the file.
                 if (result is ApiResult.Failure && neverReachedServer(result)) {
                     _upload.value = _upload.value.copy(fileName = "Waking the server…")
+                    container.uploadTracker.note(entryId, "Server was asleep; waking it and retrying")
                     repository.ping()
                     kotlinx.coroutines.delay(4_000)
                     result = container.uploadUseCase.execute(request, onProgress)
@@ -244,6 +261,7 @@ class VaultViewModel(private val container: AppContainer) : ViewModel() {
                 when (result) {
                     is ApiResult.Success -> {
                         uploaded += uri
+                        container.uploadTracker.succeed(entryId)
                         _upload.value = _upload.value.copy(completed = index + 1)
                         repository.sync()
                     }
@@ -253,9 +271,11 @@ class VaultViewModel(private val container: AppContainer) : ViewModel() {
                         // a transport failure. Counting it as a failure would tell
                         // the user something went wrong when nothing did.
                         if (result.status == 409) {
+                            container.uploadTracker.duplicate(entryId)
                             duplicates += lastName.ifBlank { "a file" }
                         } else {
                             failures += 1
+                            container.uploadTracker.fail(entryId, result.message)
                             lastError = result.message
                             _upload.value = _upload.value.copy(error = result.message)
                         }
@@ -316,7 +336,7 @@ class VaultViewModel(private val container: AppContainer) : ViewModel() {
      * recreated in the meantime.
      */
     private fun requestOriginalDeletion(uris: List<Uri>) {
-        viewModelScope.launch {
+        container.appScope.launch {
             val plan = withContext(Dispatchers.IO) {
                 container.deleteOriginalUseCase.prepare(uris)
             }
@@ -411,7 +431,9 @@ class VaultViewModel(private val container: AppContainer) : ViewModel() {
     }
 
     override fun onCleared() {
-        uploadJob?.cancel()
+        // The upload job is deliberately left running: it belongs to the app scope
+        // and is tracked in container.uploadTracker, so it can finish after this
+        // screen is gone.
         super.onCleared()
     }
 

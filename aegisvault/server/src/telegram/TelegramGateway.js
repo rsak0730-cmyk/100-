@@ -13,6 +13,7 @@
 import { logger, errorContext } from '../lib/logger.js';
 import { upstream } from '../lib/errors.js';
 import { FloodQueue, floodWaitSeconds } from '../lib/floodQueue.js';
+import { resolveChannelRef } from './channelRef.js';
 
 const log = logger.child({ mod: 'telegram' });
 
@@ -41,7 +42,7 @@ export function isFileReferenceExpired(error) {
 /** Turns Telegram's RPC codes for a bad channel into an actionable sentence. */
 export function describeChannelError(error, display) {
   const raw = String(error?.errorMessage || error?.message || error || 'unknown error');
-  if (/CHANNEL_INVALID|CHANNEL_PRIVATE|PEER_ID_INVALID|CHAT_ID_INVALID|Could not find the input entity/i.test(raw)) {
+  if (/CHANNEL_INVALID|CHANNEL_PRIVATE|PEER_ID_INVALID|CHAT_ID_INVALID|Could not find the input entity|Could not resolve channel/i.test(raw)) {
     return `CHANNEL_INVALID: TG_CHANNEL_ID (${display}) is not a channel this Telegram account can see. Run \`npm run resolve-channel\` and copy the -100... id.`;
   }
   if (/CHAT_WRITE_FORBIDDEN|CHAT_ADMIN_REQUIRED/i.test(raw)) {
@@ -90,7 +91,94 @@ export class TelegramGateway {
 
   /** Resolves the channel a category should be written to. */
   channelFor(category) {
-    return this.channels ? this.channels.forCategory(category) : this.channel;
+    return this.normalizeRef(this.channels ? this.channels.forCategory(category) : this.channel);
+  }
+
+  /**
+   * Returns a channel reference in the one shape the gateway understands:
+   * `{ kind, value, display }`.
+   *
+   * The category router is built from the raw config block, whose channel is
+   * `{ kind, value, raw }` with no `display`; the gateway's own channel comes from
+   * resolveChannelRef and has one. Handing the router's object straight to the
+   * upload path gave `display === undefined`, and the lookup then asked Telegram
+   * to resolve "undefined". Anything that is not already complete is rebuilt from
+   * its `raw` text, and anything unusable falls back to the primary channel.
+   */
+  normalizeRef(ref) {
+    if (ref && ref.display && ref.value !== undefined && ref.value !== null) return ref;
+    if (ref?.raw) {
+      try {
+        return resolveChannelRef(ref.raw);
+      } catch (error) {
+        log.warn('could not normalise channel reference; using the primary channel', {
+          message: error?.message,
+        });
+      }
+    }
+    return this.channel;
+  }
+
+  /**
+   * Resolves a configured channel to a real Telegram entity (with its access hash).
+   *
+   * Handing teleproto the bare `-100...` number fails: even `getEntity(-100585...)`
+   * throws "Cannot cast undefined to any kind of undefined", because the id is
+   * larger than the library's plain-number handling and a session restored from
+   * TG_SESSION_STRING has no entity cache to look it up in. So the channel is
+   * found where Telegram actually lists it: in the account's own dialogs, which
+   * come back as full entities. If it is not there, a BigInt lookup is tried,
+   * then the raw value. The result is cached and the *entity* is what gets passed
+   * to sendFile, getMessages and deleteMessages.
+   */
+  async resolveEntity(input) {
+    const ref = this.normalizeRef(input);
+    const key = ref.display;
+    const cached = this._entities?.get(key);
+    if (cached) return cached;
+    // A client without entity lookup (a minimal stand-in) keeps the old behaviour:
+    // the library is handed the raw reference and resolves it itself.
+    if (typeof this.client.getEntity !== 'function') return ref.value;
+
+    const failures = [];
+    let entity = null;
+    if (ref.kind === 'id') {
+      try {
+        entity = await this.findInDialogs(ref);
+      } catch (error) {
+        failures.push(`dialogs: ${error?.errorMessage || error?.message}`);
+      }
+    }
+    if (!entity) {
+      const candidates = ref.kind === 'id' ? [BigInt(ref.value), ref.value] : [ref.value];
+      for (const candidate of candidates) {
+        try {
+          entity = await this.client.getEntity(candidate);
+          break;
+        } catch (error) {
+          failures.push(`${typeof candidate}: ${error?.errorMessage || error?.message}`);
+        }
+      }
+    }
+    if (!entity) {
+      log.error('could not resolve the Telegram channel', { channel: key, failures });
+      throw new Error(`Could not resolve channel ${key} (${failures.join('; ')})`);
+    }
+    if (!this._entities) this._entities = new Map();
+    this._entities.set(key, entity);
+    return entity;
+  }
+
+  /** Finds a numeric channel id in the account's dialogs; null when absent. */
+  async findInDialogs(ref) {
+    if (typeof this.client.getDialogs !== 'function') return null;
+    const bare = String(ref.value).replace(/^-100/, '').replace(/^-/, '');
+    const dialogs = await this.client.getDialogs({ limit: 500 });
+    const hit = dialogs.find((dialog) => {
+      const entity = dialog?.entity;
+      return entity && String(entity.id) === bare;
+    });
+    return hit?.entity ?? null;
   }
 
   /** Resolves the channel an existing item lives in, falling back to default. */
@@ -148,7 +236,8 @@ export class TelegramGateway {
     const wanted = ids.filter((id) => Number.isInteger(id) && id > 0);
     if (wanted.length === 0) return [];
     await this.ensureConnected();
-    const messages = await this.client.getMessages(channelRef.value, { ids: wanted });
+    const peer = await this.resolveEntity(channelRef);
+    const messages = await this.client.getMessages(peer, { ids: wanted });
     return messages.filter(Boolean);
   }
 
@@ -178,13 +267,14 @@ export class TelegramGateway {
     const target = channelRef ?? this.channelFor(category);
     const { CustomFile } = await import('teleproto/client/uploads');
     const file = new CustomFile(fileName, size, path);
+    const peer = await this.resolveEntity(target);
 
     // Serialised: one upload at a time, 1200 ms apart by default. `workers`
     // parallelises the *chunks of this one file* across the DC, which is a
     // different limit from the per-account write rate the queue protects.
     const message = await this.writeQueue.run(
       () =>
-        this.client.sendFile(target.value, {
+        this.client.sendFile(peer, {
           file,
           caption: caption ?? '',
           // Never let Telegram transcode/re-compress ciphertext, and never let it
@@ -322,8 +412,9 @@ export class TelegramGateway {
     if (wanted.length === 0) return { deleted: [] };
     await this.ensureConnected();
     try {
+      const peer = await this.resolveEntity(channelRef);
       await this.writeQueue.run(
-        () => this.client.deleteMessages(channelRef.value, wanted, { revoke: true }),
+        () => this.client.deleteMessages(peer, wanted, { revoke: true }),
         `delete:${wanted.length}`,
       );
       log.info('deleted Telegram messages', { ids: wanted, channel: channelRef.display });
@@ -351,7 +442,7 @@ export class TelegramGateway {
     // Telegram's raw RPC code into something the app can show.
     let entity;
     try {
-      entity = await this.client.getEntity(this.channel.value);
+      entity = await this.resolveEntity(this.channel);
     } catch (error) {
       throw new Error(describeChannelError(error, this.channel.display));
     }

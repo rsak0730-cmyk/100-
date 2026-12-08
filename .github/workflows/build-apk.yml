@@ -74,31 +74,6 @@ jobs:
                 done
           done
 
-      # Compiler errors as a plain file on a throwaway branch, so they can be read
-      # with ordinary git tooling when the job log is not reachable.
-      - name: Save error summary to ci-logs branch
-        if: failure()
-        continue-on-error: true
-        working-directory: ${{ github.workspace }}
-        run: |
-          mkdir -p /tmp/ci
-          {
-            echo "run ${{ github.run_id }}  commit ${{ github.sha }}  ref ${{ github.ref_name }}"
-            for f in "$HOME"/gradle-*.log; do
-              [ -f "$f" ] || continue
-              echo "--- $f"
-              grep -E "^e: |^w: .*error|FAILURE: Build failed|What went wrong|FAILED|Execution failed|Could not |error:" "$f" | head -60
-            done
-          } > /tmp/ci/build-error.txt
-          git config user.name "ci-bot"
-          git config user.email "ci-bot@users.noreply.github.com"
-          git checkout --orphan ci-logs-tmp
-          git rm -rf . -q
-          cp /tmp/ci/build-error.txt build-error.txt
-          git add build-error.txt
-          git commit -q -m "Build errors for run ${{ github.run_id }}"
-          git push -f origin HEAD:refs/heads/ci-logs
-
       # The raw log is the ground truth and the API cannot serve it to every
       # client, so commit it where it can be fetched with plain git.
       # Failure logs are published two other ways: compiler errors as check-run
@@ -137,3 +112,28 @@ jobs:
           path: aegisvault/android/app/build/reports/tests/**
           if-no-files-found: ignore
           retention-days: 7
+
+      # The outcome of every build as a plain file on a throwaway branch, written last
+      # so the status is final, readable with ordinary git tooling.
+      - name: Save build status to ci-logs branch
+        if: always()
+        continue-on-error: true
+        working-directory: ${{ github.workspace }}
+        run: |
+          mkdir -p /tmp/ci
+          {
+            echo "status ${{ job.status }}  run ${{ github.run_id }}  commit ${{ github.sha }}  ref ${{ github.ref_name }}"
+            for f in "$HOME"/gradle-*.log; do
+              [ -f "$f" ] || continue
+              echo "--- $f"
+              grep -E "^e: |^w: .*error|FAILURE: Build failed|What went wrong|FAILED|Execution failed|Could not |error:" "$f" | head -60
+            done
+          } > /tmp/ci/build-error.txt
+          git config user.name "ci-bot"
+          git config user.email "ci-bot@users.noreply.github.com"
+          git checkout --orphan ci-logs-tmp
+          git rm -rf . -q
+          cp /tmp/ci/build-error.txt build-error.txt
+          git add build-error.txt
+          git commit -q -m "Build errors for run ${{ github.run_id }}"
+          git push -f origin HEAD:refs/heads/ci-logs
