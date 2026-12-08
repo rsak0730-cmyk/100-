@@ -91,6 +91,40 @@ jobs:
             app/build/test-results/**/*.xml
           retention-days: 7
 
+      # Surface failing test messages as annotations.
+      #
+      # The JUnit XML holds the real assertion text — the measured luminance range,
+      # the actual ratio — but it is only reachable as an artifact download, which is
+      # blocked in the environment this project is developed in. Check-run
+      # annotations are not, so this lifts each <failure> message up where it can be
+      # read. Without it a UI assertion failure says only "AssertionError at line 57".
+      - name: Publish test failures as annotations
+        if: failure()
+        continue-on-error: true
+        run: |
+          set -eu
+          shopt -s nullglob
+          for f in aegisvault/android/app/build/test-results/testDebugUnitTest/*.xml; do
+            python3 - "$f" <<'PYEOF'
+          import sys, xml.etree.ElementTree as ET, textwrap
+          path = sys.argv[1]
+          try:
+              root = ET.parse(path).getroot()
+          except Exception:
+              sys.exit(0)
+          for case in root.iter('testcase'):
+              for failure in case.iter('failure'):
+                  msg = (failure.get('message') or '').strip()
+                  detail = (failure.text or '').strip()
+                  # The first two lines carry the assertion text; the rest is stack.
+                  body = msg if msg else detail.split('\n')[0]
+                  body = body.replace('\n', ' ')
+                  title = f"{case.get('classname','?').split('.')[-1]} > {case.get('name','?')}"
+                  escaped = body.replace('%', '%25').replace('\r', '%0D').replace('\n', '%0A')
+                  print(f"::error title={title}::{escaped[:900]}")
+          PYEOF
+          done
+
       - name: Assemble debug APK
         run: |
           set -o pipefail
@@ -109,7 +143,9 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: unit-test-report
-          path: aegisvault/android/app/build/reports/tests/**
+          path: |
+            aegisvault/android/app/build/reports/tests/**
+            aegisvault/android/app/build/test-results/**
           if-no-files-found: ignore
           retention-days: 7
 
