@@ -136,6 +136,14 @@ dependencies {
     implementation(libs.coil.compose)
 
     testImplementation(libs.junit)
+    // Compose UI tests on the JVM. Robolectric renders the real Compose tree with a
+    // real measure/layout/draw pass, so shadow geometry and text colour can be
+    // asserted without an emulator — which is the only way this project can have UI
+    // tests at all, since CI has no emulator and this sandbox has no Android SDK.
+    testImplementation("org.robolectric:robolectric:4.14.1")
+    testImplementation(platform(libs.androidx.compose.bom))
+    testImplementation(libs.androidx.compose.ui.test.junit4.local)
+
     androidTestImplementation(libs.androidx.junit)
     androidTestImplementation(libs.androidx.espresso.core)
     androidTestImplementation(platform(libs.androidx.compose.bom))
