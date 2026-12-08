@@ -104,7 +104,11 @@ jobs:
         run: |
           set -eu
           shopt -s nullglob
-          for f in aegisvault/android/app/build/test-results/testDebugUnitTest/*.xml; do
+          # Gradle's exact directory is not stable across AGP versions (`testDebugUnitTest`
+          # vs `testDebugUnitTest<TaskName>`), so glob the whole tree rather than guess.
+          found=0
+          for f in aegisvault/android/app/build/test-results/*/*.xml; do
+            found=$((found + 1))
             python3 - "$f" <<'PYEOF'
           import sys, xml.etree.ElementTree as ET, textwrap
           path = sys.argv[1]
@@ -124,6 +128,10 @@ jobs:
                   print(f"::error title={title}::{escaped[:900]}")
           PYEOF
           done
+          echo "parsed $found result file(s)"
+          if [ "$found" -eq 0 ]; then
+            echo "::warning::no JUnit XML found — test failures cannot be annotated"
+          fi
 
       - name: Assemble debug APK
         run: |
