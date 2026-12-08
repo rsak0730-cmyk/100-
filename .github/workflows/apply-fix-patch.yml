@@ -41,6 +41,7 @@ jobs:
           fail() {
             mkdir -p patches
             cp /tmp/apply-error.txt patches/apply-error.txt
+            git rm -q -f patches/part-*.patch patches/SHA256SUMS patches/go.txt 2>/dev/null || true
             git add patches/apply-error.txt
             git commit -q -m "Patch step failed: see patches/apply-error.txt"
             git push
@@ -54,18 +55,18 @@ jobs:
             fail
           fi
           for part in $(ls patches/part-*.patch | sort); do
-            if ! git apply --check "$part" >> /tmp/apply-error.txt 2>&1; then
+            if ! git apply --recount --check "$part" >> /tmp/apply-error.txt 2>&1; then
               echo "DOES NOT APPLY: $part" >> /tmp/apply-error.txt
               fail
             fi
           done
           for part in $(ls patches/part-*.patch | sort); do
-            git apply "$part"
+            git apply --recount "$part"
           done
 
           git rm -q -rf patches
           git add -A
-          git commit -q -m "Secret field: show what was pasted and stop a short paste overwriting the saved secret" \
-            -m "The secret box hides everything, so a paste that arrived cut short could not be told from a correct one, and Test saved it over the working secret before failing the length check. The field now has a show/hide eye and a character count, a too-short paste is rejected without being saved, and the error says how many characters arrived."
+          git commit -q -m "Test connection now saves the pasted secret; show what was pasted" \
+            -m "The Settings screen has a single Test connection button documented as saving first, but nothing saved the token. The checks read the previously stored secret, so a correct paste was reported as shorter than 16 characters. Test now validates the typed token, saves it, and probes; a too-short paste is rejected without overwriting the saved secret, and the field gains a show/hide eye and a character count."
           git push
           gh workflow run build-apk.yml --ref "${GITHUB_REF_NAME}"
