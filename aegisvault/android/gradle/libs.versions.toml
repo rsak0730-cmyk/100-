@@ -22,7 +22,6 @@ camerax = "1.4.1"
 work = "2.9.1"
 coroutines = "1.9.0"
 junit = "4.13.2"
-robolectric = "4.14.1"
 androidxJunit = "1.2.1"
 espresso = "3.6.1"
 
@@ -68,8 +67,6 @@ coil-compose = { group = "io.coil-kt", name = "coil-compose", version.ref = "coi
 junit = { group = "junit", name = "junit", version.ref = "junit" }
 androidx-junit = { group = "androidx.test.ext", name = "junit", version.ref = "androidxJunit" }
 androidx-espresso-core = { group = "androidx.test.espresso", name = "espresso-core", version.ref = "espresso" }
-robolectric = { group = "org.robolectric", name = "robolectric", version.ref = "robolectric" }
-androidx-compose-ui-test-junit4-local = { group = "androidx.compose.ui", name = "ui-test-junit4" }
 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }
