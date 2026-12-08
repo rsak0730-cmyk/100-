@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Test-only manifest, used solely by Robolectric.
+
+  `createComposeRule()` launches a host activity. The Compose test manifest that
+  declares `ComponentActivity` is a `debugImplementation` dependency, so it is absent
+  from the unit-test classpath and Robolectric fails to resolve it before any test
+  body runs — which is why the failures read as "AssertionError" with no assertion
+  text.
+
+  Declaring the activity here gives the JVM tests a host without adding anything to
+  the shipped APK.
+-->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application>
+        <activity
+            android:name="androidx.activity.ComponentActivity"
+            android:exported="true"
+            android:theme="@style/Theme.AppCompat.NoActionBar" />
+    </application>
+</manifest>
