@@ -138,7 +138,7 @@ export function createItemsRouter({ store, gateway }) {
         ].filter((value) => Number.isInteger(value) && value > 0);
 
         const channelRef = gateway.channelForItem
-          ? gateway.channelForItem(item.channel_id)
+          ? await gateway.channelForItem(item.channel_id)
           : undefined;
         await gateway.deleteMessages(ids, channelRef);
         await store.remove(item.id);
@@ -166,7 +166,7 @@ export function createItemsRouter({ store, gateway }) {
       // Multi-channel: an item uploaded while MUSIC pointed at another channel
       // must be deleted from *that* channel, not the current default.
       const channelRef = gateway.channelForItem
-        ? gateway.channelForItem(item.channel_id)
+        ? await gateway.channelForItem(item.channel_id)
         : undefined;
       const deleted = await gateway.deleteMessages(ids, channelRef);
 

@@ -91,7 +91,7 @@ export function createBackupRouter({ gateway, tempStorage, config }) {
           version: latest.version,
           created_at: latest.createdAt,
           sha256: latest.sha256,
-          channel_id: gateway.channel.display,
+          channel_id: (await gateway.primaryChannel()).display,
         },
       });
     } catch (error) {
@@ -187,7 +187,7 @@ export function createBackupRouter({ gateway, tempStorage, config }) {
         caption: buildBackupCaption({ createdAt, sha256 }),
         // Always the primary channel: the index has to be findable when every
         // other setting is gone, so it must not depend on category routing.
-        channelRef: gateway.channel,
+        channelRef: await gateway.primaryChannel(),
       });
 
       log.info('index snapshot stored', {
@@ -207,7 +207,7 @@ export function createBackupRouter({ gateway, tempStorage, config }) {
           sha256,
           version: BACKUP_VERSION,
           created_at: createdAt,
-          channel_id: gateway.channel.display,
+          channel_id: (await gateway.primaryChannel()).display,
         },
       });
     } catch (error) {
@@ -236,7 +236,7 @@ export function createBackupRouter({ gateway, tempStorage, config }) {
           version: latest.version,
           created_at: latest.createdAt,
           sha256: latest.sha256,
-          channel_id: gateway.channel.display,
+          channel_id: (await gateway.primaryChannel()).display,
         },
       });
     } catch (error) {
@@ -268,9 +268,10 @@ export function createBackupRouter({ gateway, tempStorage, config }) {
       // Small enough to stream through without Range support: snapshots are
       // metadata, capped at MAX_BACKUP_BYTES. `iterRange` resolves the document
       // handle (and a fresh file reference) itself when given a message id.
-      for await (const chunk of gateway.iterRange(latest.messageId, 0, latest.size, {
-        channelRef: gateway.channel,
-      })) {
+      const chunks = await gateway.iterRange(latest.messageId, 0, latest.size, {
+        channelRef: await gateway.primaryChannel(),
+      });
+      for await (const chunk of chunks) {
         if (!res.write(chunk)) {
           await new Promise((resolve) => res.once('drain', resolve));
         }
@@ -314,10 +315,7 @@ async function hashFile(filePath) {
  * @returns {Promise<{ messageId: number, size: number, version: string, createdAt: string, sha256: string } | null>}
  */
 async function findLatestBackup(gateway, { limit = 200 } = {}) {
-  await gateway.ensureConnected();
-  const channel = gateway.channel;
-
-  const messages = await gateway.client.getMessages(channel.value, { limit });
+  const messages = await gateway.recentMessages(limit);
   let best = null;
 
   for (const message of messages) {

@@ -181,6 +181,25 @@ export class TelegramGateway {
     return hit?.entity ?? null;
   }
 
+  /**
+   * The primary channel reference.
+   *
+   * A method rather than a property on purpose. Behind lazyDependency every
+   * property read becomes an async function, so `gateway.channel.display` was
+   * `undefined` and `gateway.channel.value` threw. A method call is awaited and
+   * returns the real object.
+   */
+  primaryChannel() {
+    return this.channel;
+  }
+
+  /** Most recent messages in the primary channel, newest first (backup lookup). */
+  async recentMessages(limit = 200) {
+    await this.ensureConnected();
+    const peer = await this.resolveEntity(this.channel);
+    return this.client.getMessages(peer, { limit });
+  }
+
   /** Resolves the channel an existing item lives in, falling back to default. */
   channelForItem(channelId) {
     const resolved = this.channels ? this.channels.byId(channelId) : null;

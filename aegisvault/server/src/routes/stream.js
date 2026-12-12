@@ -110,7 +110,12 @@ export function createStreamRouter({ store, gateway, config }) {
     try {
       await gate.run(async () => {
         if (abort.signal.aborted) return;
-        const iterator = gateway.iterRange(
+        // `await` is required: in production `gateway` is the lazy proxy, whose methods
+        // all return a Promise, and `for await` over a Promise throws "iterator is
+        // not async iterable" (every stream, thumbnail and download was a 500).
+        // Awaiting a real async generator just returns the same generator, so this
+        // is also correct for a plain gateway.
+        const iterator = await gateway.iterRange(
           { location, size, messageId },
           start,
           end + 1,

@@ -22,7 +22,7 @@ export function createHealthHandlers({ store, gateway, config, startedAt = Date.
     try {
       const deep = req.query.deep === '1' || req.query.deep === 'true';
       const checks = { store: 'skipped', telegram: 'skipped' };
-      const telegram = typeof gateway.status === 'function' ? gateway.status() : {};
+      const telegram = typeof gateway.status === 'function' ? await gateway.status() : {};
 
       try {
         const stats = await store.stats();

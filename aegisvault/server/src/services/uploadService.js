@@ -52,7 +52,7 @@ export function createUploadService({ store, gateway, config, tempStorage }) {
     // persisted with the row so the item still streams after the override is
     // changed or removed.
     const channelRef =
-      typeof gateway.channelFor === 'function' ? gateway.channelFor(fields.category) : null;
+      typeof gateway.channelFor === 'function' ? await gateway.channelFor(fields.category) : null;
     const channelId = channelRef ? channelRef.display : null;
 
     try {
