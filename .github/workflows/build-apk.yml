@@ -92,7 +92,7 @@ jobs:
           path: |
             ~/gradle-*.log
             app/build/test-results/**/*.xml
-          retention-days: 7
+          retention-days: 3
 
       # Surface failing test messages as annotations.
       #
@@ -143,17 +143,43 @@ jobs:
           set -o pipefail
           ./gradlew --no-daemon assembleDebug 2>&1 | tee "$HOME/gradle-assemble.log"
 
+      # The APK as a release asset. Actions artifacts count against a storage quota
+      # (27 MB per build, kept 30 days) and the upload started failing once it was
+      # used up, so a green build produced no downloadable file. Release assets are
+      # outside that quota and download as a plain .apk, not a zip. One rolling
+      # pre-release is updated in place; it is never created without the file.
+      - name: Publish APK to the apk-latest release
+        id: release
+        if: github.event_name != 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        working-directory: ${{ github.workspace }}
+        run: |
+          set -eu
+          APK=aegisvault/android/app/build/outputs/apk/debug/app-debug.apk
+          test -s "$APK"
+          NOTES="Debug APK built from commit ${{ github.sha }} on ${{ github.ref_name }} (run ${{ github.run_id }})."
+          if gh release view apk-latest >/dev/null 2>&1; then
+            gh release upload apk-latest "$APK" --clobber
+            gh release edit apk-latest --notes "$NOTES"
+          else
+            gh release create apk-latest "$APK" --prerelease --title "Latest debug APK" \
+              --notes "$NOTES" --target "${{ github.sha }}"
+          fi
+
       - name: Upload APK artifact
         id: apk
+        continue-on-error: true
         uses: actions/upload-artifact@v4
         with:
           name: aegisvault-debug-apk
           path: aegisvault/android/app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
-          retention-days: 30
+          retention-days: 3
 
       - name: Upload test report on failure
         if: failure()
+        continue-on-error: true
         uses: actions/upload-artifact@v4
         with:
           name: unit-test-report
@@ -161,7 +187,7 @@ jobs:
             aegisvault/android/app/build/reports/tests/**
             aegisvault/android/app/build/test-results/**
           if-no-files-found: ignore
-          retention-days: 7
+          retention-days: 3
 
       # The outcome of every build as a plain file on a throwaway branch, written last
       # so the status is final, readable with ordinary git tooling. It names the step
@@ -175,7 +201,7 @@ jobs:
           mkdir -p /tmp/ci
           {
             echo "status ${{ job.status }}  run ${{ github.run_id }}  commit ${{ github.sha }}  ref ${{ github.ref_name }}"
-            echo "steps: wrapper=${{ steps.wrapper.outcome }} setupgradle=${{ steps.setupgradle.outcome }} tests=${{ steps.tests.outcome }} assemble=${{ steps.assemble.outcome }} apk=${{ steps.apk.outcome }}"
+            echo "steps: wrapper=${{ steps.wrapper.outcome }} setupgradle=${{ steps.setupgradle.outcome }} tests=${{ steps.tests.outcome }} assemble=${{ steps.assemble.outcome }} release=${{ steps.release.outcome }} apk=${{ steps.apk.outcome }}"
             echo "--- apk folder"
             ls -la aegisvault/android/app/build/outputs/apk/debug 2>&1 | head -10
             for f in "$HOME"/gradle-*.log; do
