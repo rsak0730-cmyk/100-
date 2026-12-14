@@ -51,17 +51,11 @@ fun HeroBackdrop(
     val palette = NeumTheme.colors
 
     Box(modifier.fillMaxSize()) {
-        // The art. `alpha` rather than a colour filter keeps the neon hues; a
-        // darkened copy would read as a grey smudge.
-        Image(
-            painter = painterResource(R.drawable.bg_hero_webslinger),
-            contentDescription = null,
-            contentScale = ContentScale.Crop,
-            modifier = Modifier
-                .matchParentSize()
-                .alpha(imageAlpha)
-                .blur(blurRadius),
-        )
+        // The photograph that used to sit here is gone. At any strength it put mid-tone
+        // pixels behind dark-on-light and light-on-dark text alike, and no scrim could
+        // keep every screen above the 4.5:1 contrast ramp the palette is built for.
+        // The page is now its own colour with only a faint glow, as the rest of the
+        // design assumes. [imageAlpha] and [blurRadius] are kept so callers compile.
 
         // Specular "light reflections": two very soft pools of colour that read as
         // light bouncing off the wet asphalt in the artwork. Drawn as radial
@@ -71,12 +65,12 @@ fun HeroBackdrop(
             drawReflectionPool(
                 centre = Offset(size.width * 0.18f, size.height * 0.12f),
                 radius = size.minDimension * 0.55f,
-                colour = palette.accent.copy(alpha = 0.11f),
+                colour = palette.accent.copy(alpha = 0.06f),
             )
             drawReflectionPool(
                 centre = Offset(size.width * 0.92f, size.height * 0.38f),
                 radius = size.minDimension * 0.45f,
-                colour = Color(0xFFE0224B).copy(alpha = 0.09f),
+                colour = Color(0xFFE0224B).copy(alpha = 0.04f),
             )
         }
 

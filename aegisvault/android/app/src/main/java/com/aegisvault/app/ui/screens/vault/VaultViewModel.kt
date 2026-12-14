@@ -186,6 +186,13 @@ class VaultViewModel(private val container: AppContainer) : ViewModel() {
             _events.trySend("Vault is locked")
             return
         }
+        // Register EVERY file now, before any work starts, so the Uploads page lists
+        // the whole batch immediately with the real file names. They used to appear
+        // one at a time as each file's turn came, so a batch of ten looked like one.
+        val entryIds = uris.mapIndexed { index, uri ->
+            container.uploadTracker.begin(displayNameOf(uri) ?: "File ${index + 1} of ${uris.size}")
+        }
+
         // A second pick used to cancel the upload already in flight and silently
         // drop it. Queue behind it instead: the previous batch finishes first.
         val previous = uploadJob
@@ -207,7 +214,7 @@ class VaultViewModel(private val container: AppContainer) : ViewModel() {
                 // keeping the latest one lets a 409 name the file it skipped
                 // without a second content-resolver query.
                 var lastName = ""
-                val entryId = container.uploadTracker.begin("File ${index + 1} of ${uris.size}")
+                val entryId = entryIds[index]
                 val request = UploadFileUseCase.Request(
                     uri = uri,
                     metasKey = keys.metaKey,
@@ -312,6 +319,13 @@ class VaultViewModel(private val container: AppContainer) : ViewModel() {
             }
         }
     }
+
+    /** The file's own name, read cheaply from the provider; null if it will not say. */
+    private fun displayNameOf(uri: Uri): String? = runCatching {
+        container.appContext.contentResolver
+            .query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)
+            ?.use { cursor -> if (cursor.moveToFirst()) cursor.getString(0) else null }
+    }.getOrNull()?.takeIf { it.isNotBlank() }
 
     /**
      * True only when the failure happened before any byte could have been

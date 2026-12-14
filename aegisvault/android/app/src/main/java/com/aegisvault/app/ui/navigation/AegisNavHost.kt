@@ -6,7 +6,12 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.offset
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
@@ -570,6 +575,8 @@ fun AegisNavHost(
 
                 BottomBar(
                     currentRoute = currentRoute,
+                    uploadingCount = container.uploadTracker.entries
+                        .collectAsStateWithLifecycle().value.count { it.isActive },
                     onSelect = { tab ->
                         scope.launch {
                             navController.navigate(tab.route) {
@@ -672,6 +679,7 @@ fun AegisNavHost(
 @Composable
 private fun BottomBar(
     currentRoute: String?,
+    uploadingCount: Int,
     onSelect: (Tab) -> Unit,
     onSettings: () -> Unit,
     onLock: () -> Unit,
@@ -742,6 +750,7 @@ private fun BottomBar(
                     BarItem(
                         tab = tab,
                         selected = currentRoute == tab.route,
+                        badge = if (tab == Tab.TIMELINE) uploadingCount else 0,
                         onClick = { onSelect(tab) },
                     )
                 }
@@ -753,7 +762,7 @@ private fun BottomBar(
 }
 
 @Composable
-private fun RowScope.BarItem(tab: Tab, selected: Boolean, onClick: () -> Unit) {
+private fun RowScope.BarItem(tab: Tab, selected: Boolean, badge: Int, onClick: () -> Unit) {
     val palette = NeumTheme.colors
     // Width was a hard 64.dp. Three tabs plus two 46.dp actions is 284.dp of
     // fixed width before any padding in a `SpaceEvenly` row, which overflowed on
@@ -778,12 +787,37 @@ private fun RowScope.BarItem(tab: Tab, selected: Boolean, onClick: () -> Unit) {
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center,
         ) {
-            Icon(
-                imageVector = tab.icon,
-                contentDescription = tab.label,
-                tint = if (selected) palette.accent else palette.textTertiary,
-                modifier = Modifier.size(17.dp),
-            )
+            Box {
+                Icon(
+                    imageVector = tab.icon,
+                    contentDescription = tab.label,
+                    tint = if (selected) palette.accent else palette.textTertiary,
+                    modifier = Modifier.size(17.dp),
+                )
+                // A pulsing dot while files are uploading, so the tab announces work
+                // that is happening even when it is not the one on screen.
+                if (badge > 0) {
+                    val pulse by androidx.compose.animation.core.rememberInfiniteTransition(label = "badge")
+                        .animateFloat(
+                            initialValue = 0.7f,
+                            targetValue = 1.15f,
+                            animationSpec = androidx.compose.animation.core.infiniteRepeatable(
+                                androidx.compose.animation.core.tween(650),
+                                androidx.compose.animation.core.RepeatMode.Reverse,
+                            ),
+                            label = "badge-pulse",
+                        )
+                    Box(
+                        Modifier
+                            .align(Alignment.TopEnd)
+                            .offset(x = 5.dp, y = (-3).dp)
+                            .size(9.dp)
+                            .scale(pulse)
+                            .clip(androidx.compose.foundation.shape.CircleShape)
+                            .background(palette.accent),
+                    )
+                }
+            }
             Text(
                 text = tab.label,
                 style = MaterialTheme.typography.labelSmall,

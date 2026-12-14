@@ -18,10 +18,17 @@ import com.aegisvault.app.domain.usecase.DeleteOriginalUseCase
 import com.aegisvault.app.domain.usecase.UploadFileUseCase
 import com.aegisvault.app.core.network.describeNetworkError
 import com.aegisvault.app.core.network.httpFailureMessage
+import android.content.Intent
+import android.util.Log
+import androidx.core.content.ContextCompat
+import com.aegisvault.app.core.upload.UploadService
 import com.aegisvault.app.core.upload.UploadTracker
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
@@ -58,6 +65,32 @@ class AppContainer(context: Context) {
 
     /** Live record of every upload; drives the Uploads tab. */
     val uploadTracker: UploadTracker = UploadTracker()
+
+    init {
+        // Uploads must keep going with the screen off or the app closed from
+        // recents. Their coroutines live in [appScope], which only survives while
+        // the process does, so whenever something starts uploading a foreground
+        // service is started to hold the process. It stops itself when idle.
+        appScope.launch {
+            uploadTracker.entries
+                .map { entries -> entries.any { it.isActive } }
+                .distinctUntilChanged()
+                .collect { active ->
+                    if (!active) return@collect
+                    runCatching {
+                        ContextCompat.startForegroundService(
+                            appContext,
+                            Intent(appContext, UploadService::class.java),
+                        )
+                    }.onFailure { error ->
+                        // Android 12+ refuses a foreground start from the background.
+                        // Uploads begin from a user action, so this is not expected;
+                        // log it rather than crash.
+                        Log.w("AppContainer", "could not start the upload service", error)
+                    }
+                }
+        }
+    }
 
     /**
      * A VaultApi that always talks to the *current* base URL.

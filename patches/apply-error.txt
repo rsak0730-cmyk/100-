@@ -1,5 +1,0 @@
-part-01.patch: OK
-part-02.patch: OK
-error: patch failed: aegisvault/android/app/src/main/java/com/aegisvault/app/ui/navigation/AegisNavHost.kt:685
-error: aegisvault/android/app/src/main/java/com/aegisvault/app/ui/navigation/AegisNavHost.kt: patch does not apply
-DOES NOT APPLY: patches/part-01.patch

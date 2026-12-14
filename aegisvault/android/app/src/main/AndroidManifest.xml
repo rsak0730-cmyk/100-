@@ -139,6 +139,14 @@
             </intent-filter>
         </service>
 
+        <!-- Keeps the process alive while files upload (screen off, app swiped away).
+             dataSync is the foreground type Android 14+ requires; the matching
+             FOREGROUND_SERVICE_DATA_SYNC permission is declared above. -->
+        <service
+            android:name=".core.upload.UploadService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
+
         <!-- The virtual drive. Authorities must be "${applicationId}.documents";
              exported=true is mandatory because the system picker is a different
              process, and the permission strings are what restrict it to it. -->
