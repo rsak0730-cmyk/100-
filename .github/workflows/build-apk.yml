@@ -38,9 +38,11 @@ jobs:
           java-version: "17"
 
       - name: Validate Gradle wrapper
+        id: wrapper
         uses: gradle/actions/wrapper-validation@v4
 
       - name: Set up Gradle
+        id: setupgradle
         uses: gradle/actions/setup-gradle@v4
         with:
           # Only write the Gradle cache from the default branch. `main` no longer
@@ -52,6 +54,7 @@ jobs:
         run: chmod +x ./gradlew
 
       - name: Run unit tests
+        id: tests
         run: |
           set -o pipefail
           ./gradlew --no-daemon testDebugUnitTest 2>&1 | tee "$HOME/gradle-test.log"
@@ -135,11 +138,13 @@ jobs:
           fi
 
       - name: Assemble debug APK
+        id: assemble
         run: |
           set -o pipefail
           ./gradlew --no-daemon assembleDebug 2>&1 | tee "$HOME/gradle-assemble.log"
 
       - name: Upload APK artifact
+        id: apk
         uses: actions/upload-artifact@v4
         with:
           name: aegisvault-debug-apk
@@ -159,7 +164,9 @@ jobs:
           retention-days: 7
 
       # The outcome of every build as a plain file on a throwaway branch, written last
-      # so the status is final, readable with ordinary git tooling.
+      # so the status is final, readable with ordinary git tooling. It names the step
+      # that failed and lists the APK folder, because "failure" with an empty Gradle
+      # log means the problem is outside Gradle.
       - name: Save build status to ci-logs branch
         if: always()
         continue-on-error: true
@@ -168,6 +175,9 @@ jobs:
           mkdir -p /tmp/ci
           {
             echo "status ${{ job.status }}  run ${{ github.run_id }}  commit ${{ github.sha }}  ref ${{ github.ref_name }}"
+            echo "steps: wrapper=${{ steps.wrapper.outcome }} setupgradle=${{ steps.setupgradle.outcome }} tests=${{ steps.tests.outcome }} assemble=${{ steps.assemble.outcome }} apk=${{ steps.apk.outcome }}"
+            echo "--- apk folder"
+            ls -la aegisvault/android/app/build/outputs/apk/debug 2>&1 | head -10
             for f in "$HOME"/gradle-*.log; do
               [ -f "$f" ] || continue
               echo "--- $f"
