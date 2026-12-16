@@ -1,0 +1,137 @@
+diff --git a/aegisvault/android/app/src/main/java/com/aegisvault/app/ui/screens/folders/FoldersScreen.kt b/aegisvault/android/app/src/main/java/com/aegisvault/app/ui/screens/folders/FoldersScreen.kt
+index 12ab8b6..4978bbc 100644
+--- a/aegisvault/android/app/src/main/java/com/aegisvault/app/ui/screens/folders/FoldersScreen.kt
++++ b/aegisvault/android/app/src/main/java/com/aegisvault/app/ui/screens/folders/FoldersScreen.kt
+@@ -166,7 +166,7 @@ fun FoldersScreen(
+             }
+         } else {
+             LazyColumn(
+-                contentPadding = PaddingValues(bottom = 100.dp),
++                contentPadding = PaddingValues(bottom = 210.dp),
+                 verticalArrangement = Arrangement.spacedBy(9.dp),
+             ) {
+                 items(folders, key = { it.id }) { folder ->
+diff --git a/aegisvault/android/app/src/main/java/com/aegisvault/app/ui/screens/music/MusicScreen.kt b/aegisvault/android/app/src/main/java/com/aegisvault/app/ui/screens/music/MusicScreen.kt
+index e5f11a6..d72cf9a 100644
+--- a/aegisvault/android/app/src/main/java/com/aegisvault/app/ui/screens/music/MusicScreen.kt
++++ b/aegisvault/android/app/src/main/java/com/aegisvault/app/ui/screens/music/MusicScreen.kt
+@@ -77,7 +77,7 @@ fun MusicScreen(
+         modifier = modifier
+             .fillMaxSize()
+             .statusBarsPadding(),
+-        contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 8.dp, bottom = 140.dp),
++        contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 8.dp, bottom = 210.dp),
+         verticalArrangement = Arrangement.spacedBy(10.dp),
+     ) {
+         item {
+diff --git a/aegisvault/android/app/src/main/java/com/aegisvault/app/ui/screens/music/PlaylistScreen.kt b/aegisvault/android/app/src/main/java/com/aegisvault/app/ui/screens/music/PlaylistScreen.kt
+index 6525b3b..e86190b 100644
+--- a/aegisvault/android/app/src/main/java/com/aegisvault/app/ui/screens/music/PlaylistScreen.kt
++++ b/aegisvault/android/app/src/main/java/com/aegisvault/app/ui/screens/music/PlaylistScreen.kt
+@@ -217,7 +217,7 @@ fun PlaylistScreen(
+             }
+         } else {
+             LazyColumn(
+-                contentPadding = PaddingValues(bottom = 120.dp),
++                contentPadding = PaddingValues(bottom = 210.dp),
+                 verticalArrangement = Arrangement.spacedBy(8.dp),
+             ) {
+                 itemsIndexed(tracks, key = { _, item -> item.id }) { index, track ->
+diff --git a/aegisvault/android/app/src/main/java/com/aegisvault/app/ui/screens/timeline/UploadTimelineScreen.kt b/aegisvault/android/app/src/main/java/com/aegisvault/app/ui/screens/timeline/UploadTimelineScreen.kt
+index 8ff7ebe..44167f2 100644
+--- a/aegisvault/android/app/src/main/java/com/aegisvault/app/ui/screens/timeline/UploadTimelineScreen.kt
++++ b/aegisvault/android/app/src/main/java/com/aegisvault/app/ui/screens/timeline/UploadTimelineScreen.kt
+@@ -148,7 +148,7 @@ fun UploadTimelineScreen(
+             EmptyTimeline(onPickFiles = onPickFiles)
+         } else {
+             LazyColumn(
+-                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 150.dp),
++                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 210.dp),
+                 verticalArrangement = Arrangement.spacedBy(0.dp),
+             ) {
+                 items(entries, key = { it.id }) { entry ->
+diff --git a/aegisvault/android/app/src/main/java/com/aegisvault/app/ui/screens/vault/VaultScreen.kt b/aegisvault/android/app/src/main/java/com/aegisvault/app/ui/screens/vault/VaultScreen.kt
+index 26adcdb..b5662c0 100644
+--- a/aegisvault/android/app/src/main/java/com/aegisvault/app/ui/screens/vault/VaultScreen.kt
++++ b/aegisvault/android/app/src/main/java/com/aegisvault/app/ui/screens/vault/VaultScreen.kt
+@@ -519,7 +519,7 @@ fun VaultScreen(
+                         start = 18.dp,
+                         end = 18.dp,
+                         top = 6.dp,
+-                        bottom = 150.dp,
++                        bottom = 210.dp,
+                     ),
+                     verticalArrangement = Arrangement.spacedBy(12.dp),
+                     horizontalArrangement = Arrangement.spacedBy(12.dp),
+@@ -544,7 +544,7 @@ fun VaultScreen(
+                         start = 18.dp,
+                         end = 18.dp,
+                         top = 6.dp,
+-                        bottom = 150.dp,
++                        bottom = 210.dp,
+                     ),
+                     verticalArrangement = Arrangement.spacedBy(9.dp),
+                 ) {
+diff --git a/aegisvault/android/app/src/test/java/com/aegisvault/app/ui/theme/PaletteContrastTest.kt b/aegisvault/android/app/src/test/java/com/aegisvault/app/ui/theme/PaletteContrastTest.kt
+new file mode 100644
+index 0000000..472dbc3
+--- /dev/null
++++ b/aegisvault/android/app/src/test/java/com/aegisvault/app/ui/theme/PaletteContrastTest.kt
+@@ -0,0 +1,57 @@
++package com.aegisvault.app.ui.theme
++
++import androidx.compose.ui.graphics.Color
++import androidx.compose.ui.graphics.luminance
++import org.junit.Assert.assertTrue
++import org.junit.Test
++
++/**
++ * Text must stay readable on the surfaces it is drawn on, in BOTH themes.
++ *
++ * "Fix the text colour according to the background" was a recurring complaint, and
++ * each time the cause was a background the palette was not designed for (a photo
++ * behind the header, a scrim that let mid-tones through) rather than a wrong text
++ * colour. This pins the palette side of the contract: every text token against the
++ * two page colours it is meant for, at the WCAG AA ratios. If someone retunes a
++ * colour and breaks readability, this fails with the pair and the ratio.
++ */
++class PaletteContrastTest {
++
++    private fun ratio(a: Color, b: Color): Double {
++        val l1 = a.luminance().toDouble()
++        val l2 = b.luminance().toDouble()
++        val hi = maxOf(l1, l2)
++        val lo = minOf(l1, l2)
++        return (hi + 0.05) / (lo + 0.05)
++    }
++
++    private fun check(name: String, palette: NeumPalette) {
++        val pages = mapOf("base" to palette.base, "surface" to palette.surface)
++        // token -> minimum ratio. Primary text gets the AAA ramp; secondary, hint and
++        // status colours (used as small labels) get AA.
++        val tokens = listOf(
++            Triple("textPrimary", palette.textPrimary, 7.0),
++            Triple("textSecondary", palette.textSecondary, 4.5),
++            Triple("textTertiary", palette.textTertiary, 4.5),
++            Triple("accent", palette.accent, 4.5),
++            Triple("success", palette.success, 4.5),
++            Triple("warning", palette.warning, 4.5),
++            Triple("danger", palette.danger, 4.5),
++        )
++        for ((pageName, page) in pages) {
++            for ((tokenName, color, minimum) in tokens) {
++                val actual = ratio(color, page)
++                assertTrue(
++                    "$name: $tokenName on $pageName is %.2f:1, needs at least %.1f:1".format(actual, minimum),
++                    actual >= minimum,
++                )
++            }
++        }
++    }
++
++    @Test
++    fun `dark theme text is readable on its page colours`() = check("NeonSky", NeonSkyPalette)
++
++    @Test
++    fun `light theme text is readable on its page colours`() = check("Porcelain", PorcelainPalette)
++}
