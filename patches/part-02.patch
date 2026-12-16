@@ -1,0 +1,30 @@
+diff --git a/aegisvault/android/app/src/main/java/com/aegisvault/app/ui/navigation/AegisNavHost.kt b/aegisvault/android/app/src/main/java/com/aegisvault/app/ui/navigation/AegisNavHost.kt
+--- a/aegisvault/android/app/src/main/java/com/aegisvault/app/ui/navigation/AegisNavHost.kt
++++ b/aegisvault/android/app/src/main/java/com/aegisvault/app/ui/navigation/AegisNavHost.kt
+@@ -66,5 +66,6 @@
+ import com.aegisvault.app.ui.screens.music.MusicScreen
+ import com.aegisvault.app.ui.screens.timeline.UploadTimelineScreen
++import com.aegisvault.app.ui.components.UploadFab
+ import com.aegisvault.app.ui.screens.music.MusicViewModel
+ import com.aegisvault.app.ui.screens.music.PlaylistScreen
+@@ -562,5 +563,18 @@
+ 
++                // One floating Upload button for every tab. It sits in the same stack as the
++                // mini player and the tab bar, so neither can ever cover it (the old "+" was
++                // drawn by the Vault screen alone, 104 dp up, and hid behind the player).
++                Box(
++                    modifier = Modifier
++                        .fillMaxWidth()
++                        .padding(end = 18.dp, bottom = 10.dp),
++                    contentAlignment = Alignment.CenterEnd,
++                ) {
++                    UploadFab(
++                        activeCount = container.uploadTracker.entries
++                            .collectAsStateWithLifecycle().value.count { it.isActive },
++                        onClick = onRequestPickFiles,
++                    )
++                }
++
+                 BottomBar(
+                     currentRoute = currentRoute,
+                     uploadingCount = container.uploadTracker.entries
