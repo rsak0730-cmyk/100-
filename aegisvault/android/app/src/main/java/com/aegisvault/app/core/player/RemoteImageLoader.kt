@@ -84,8 +84,16 @@ class RemoteImageLoader(
             // BitmapFactory copies the pixels it needs into the Bitmap, so once
             // this returns the source array is dead weight — and it is the one
             // buffer in the whole viewer that held a complete, undecoded photo.
+            // BitmapFactory returns null for formats it was not built with (HEIC,
+            // AVIF on many builds) and for damaged data. ImageDecoder covers the
+            // former; the message below tells the two apart for the latter.
             val bitmap = BitmapFactory.decodeByteArray(plain, 0, plain.size, decodeOptions)
-                ?: throw IOException("Could not decode decrypted image")
+                ?: decodeWithImageDecoder(plain, targetSize)
+                ?: throw IOException(
+                    "Could not decode the image (${plain.size} bytes after decryption, " +
+                        "${ciphertext.size} of $sizeBytes downloaded, " +
+                        "starts with ${headerHex(plain)})",
+                )
             Loaded(bitmap, bytes)
         } finally {
             // Zeroing beats letting the array be collected: the JVM gives no
@@ -147,6 +155,31 @@ class RemoteImageLoader(
         val file = java.io.File(dir, "preview-$messageId.jpg")
         file.writeBytes(out.toByteArray())
         file
+    }
+
+    /** The first bytes of the decrypted data, so a failure shows what the file really is. */
+    private fun headerHex(bytes: ByteArray): String =
+        bytes.take(12).joinToString(" ") { "%02X".format(it) }
+
+    /** API 28+ decoder that understands HEIF/AVIF; null when it cannot either. */
+    private fun decodeWithImageDecoder(bytes: ByteArray, targetSize: Int): Bitmap? {
+        if (android.os.Build.VERSION.SDK_INT < 28) return null
+        return runCatching {
+            val source = android.graphics.ImageDecoder.createSource(java.nio.ByteBuffer.wrap(bytes))
+            android.graphics.ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
+                decoder.allocator = android.graphics.ImageDecoder.ALLOCATOR_SOFTWARE
+                if (targetSize > 0) {
+                    val longest = maxOf(info.size.width, info.size.height).toFloat()
+                    val scale = longest / targetSize
+                    if (scale > 1f) {
+                        decoder.setTargetSize(
+                            (info.size.width / scale).toInt().coerceAtLeast(1),
+                            (info.size.height / scale).toInt().coerceAtLeast(1),
+                        )
+                    }
+                }
+            }
+        }.getOrNull()
     }
 
     private companion object {

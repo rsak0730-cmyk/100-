@@ -77,6 +77,7 @@ import com.aegisvault.app.ui.screens.downloads.DownloadViewModel
 import com.aegisvault.app.ui.screens.folders.FoldersScreen
 import com.aegisvault.app.ui.screens.music.MusicScreen
 import com.aegisvault.app.ui.screens.timeline.UploadTimelineScreen
+import com.aegisvault.app.ui.components.UploadFab
 import com.aegisvault.app.ui.screens.music.MusicViewModel
 import com.aegisvault.app.ui.screens.music.PlaylistScreen
 import com.aegisvault.app.ui.screens.settings.SettingsScreen
@@ -571,6 +572,22 @@ fun AegisNavHost(
                         onNext = container.playback::next,
                     )
                     Spacer(Modifier.height(8.dp))
+                }
+
+                // One floating Upload button for every tab. It sits in the same stack as the
+                // mini player and the tab bar, so neither can ever cover it (the old "+" was
+                // drawn by the Vault screen alone, 104 dp up, and hid behind the player).
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(end = 18.dp, bottom = 10.dp),
+                    contentAlignment = Alignment.CenterEnd,
+                ) {
+                    UploadFab(
+                        activeCount = container.uploadTracker.entries
+                            .collectAsStateWithLifecycle().value.count { it.isActive },
+                        onClick = onRequestPickFiles,
+                    )
                 }
 
                 BottomBar(

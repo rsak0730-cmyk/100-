@@ -58,6 +58,9 @@ class EncryptedStreamDataSource(
     private var position: Long = 0
     private var opened = false
 
+    /** Bytes left in the span the player asked for (not in the whole file). */
+    private var bytesRemaining: Long = 0
+
     override fun open(dataSpec: DataSpec): Long {
         transferInitializing(dataSpec)
         resolvedUri = dataSpec.uri
@@ -186,17 +189,24 @@ class EncryptedStreamDataSource(
 
         position = requestedStart
         opened = true
+        // The length of what was *asked for*, not of everything to the end of the
+        // file. ExoPlayer makes bounded requests (an MP4's moov box, a seek, a
+        // probe) and trusts the returned length; reporting "to EOF" for a bounded
+        // span made it expect bytes the ranged response never contained, so the
+        // read ended early and the video never started. MP3 playback only makes
+        // unbounded requests, which is why music worked and video did not.
+        val available = totalSize - requestedStart
+        bytesRemaining = if (requestedLength != null) minOf(requestedLength, available) else available
         transferStarted(dataSpec)
-        return totalSize - requestedStart
+        return bytesRemaining
     }
 
     override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
         if (length == 0) return 0
         if (!opened) return C.RESULT_END_OF_INPUT
-        val remaining = totalSize - position
-        if (remaining <= 0) return C.RESULT_END_OF_INPUT
+        if (bytesRemaining <= 0L) return C.RESULT_END_OF_INPUT
 
-        val toRead = minOf(length.toLong(), remaining).toInt()
+        val toRead = minOf(length.toLong(), bytesRemaining).toInt()
         val ciphertext = ByteArray(toRead)
         val read = readBody(ciphertext, toRead)
         if (read <= 0) return C.RESULT_END_OF_INPUT
@@ -205,6 +215,7 @@ class EncryptedStreamDataSource(
         if (plain.isEmpty()) return C.RESULT_END_OF_INPUT
         System.arraycopy(plain, 0, buffer, offset, plain.size)
         position += read
+        bytesRemaining -= read
         bytesTransferred(read)
         return plain.size
     }

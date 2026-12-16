@@ -491,36 +491,68 @@ private fun ExoVideoSurface(
             )
             .build()
             .apply {
+                // The URI has no file extension, so without a MIME type ExoPlayer has to
+                // sniff the container, trying extractors one by one over a network
+                // stream where each failed probe is a round trip.
                 setMediaItem(
-                    androidx.media3.common.MediaItem.fromUri(
-                        com.aegisvault.app.core.player.EncryptedStreamDataSource.Factory.uriFor(
-                            messageId = item.tgMessageId,
-                            ivHex = item.ivHex,
-                            sizeBytes = item.sizeBytes,
-                        ),
-                    ),
+                    androidx.media3.common.MediaItem.Builder()
+                        .setUri(
+                            com.aegisvault.app.core.player.EncryptedStreamDataSource.Factory.uriFor(
+                                messageId = item.tgMessageId,
+                                ivHex = item.ivHex,
+                                sizeBytes = item.sizeBytes,
+                            ),
+                        )
+                        .setMimeType(item.mimeType.takeIf { it.startsWith("video/") || it.startsWith("audio/") })
+                        .build(),
                 )
                 prepare()
                 playWhenReady = true
             }
     }
 
+    // A playback failure used to leave a black rectangle and nothing else. Keep the
+    // reason so it can be shown (and reported) instead of guessed at.
+    val failure = remember(player) { androidx.compose.runtime.mutableStateOf<String?>(null) }
+
     androidx.compose.runtime.DisposableEffect(player) {
-        onDispose { player.release() }
+        val listener = object : androidx.media3.common.Player.Listener {
+            override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
+                failure.value = "${error.errorCodeName}: " +
+                    (error.cause?.message ?: error.message ?: "unknown error")
+            }
+        }
+        player.addListener(listener)
+        onDispose {
+            player.removeListener(listener)
+            player.release()
+        }
     }
 
-    androidx.compose.ui.viewinterop.AndroidView(
-        factory = { ctx ->
-            androidx.media3.ui.PlayerView(ctx).apply {
-                this.player = player
-                useController = true
-                setShowBuffering(androidx.media3.ui.PlayerView.SHOW_BUFFERING_ALWAYS)
-                setBackgroundColor(android.graphics.Color.TRANSPARENT)
-                setShutterBackgroundColor(android.graphics.Color.TRANSPARENT)
-            }
-        },
-        modifier = Modifier.fillMaxSize(),
-    )
+    Box(Modifier.fillMaxSize()) {
+        androidx.compose.ui.viewinterop.AndroidView(
+            factory = { ctx ->
+                androidx.media3.ui.PlayerView(ctx).apply {
+                    this.player = player
+                    useController = true
+                    setShowBuffering(androidx.media3.ui.PlayerView.SHOW_BUFFERING_ALWAYS)
+                    setBackgroundColor(android.graphics.Color.TRANSPARENT)
+                    setShutterBackgroundColor(android.graphics.Color.TRANSPARENT)
+                }
+            },
+            modifier = Modifier.fillMaxSize(),
+        )
+        failure.value?.let { reason ->
+            Text(
+                text = "Can't play this video\n$reason",
+                style = MaterialTheme.typography.bodySmall,
+                color = NeumTheme.colors.danger,
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .padding(16.dp),
+            )
+        }
+    }
 }
 
 @Composable

@@ -566,33 +566,9 @@ fun VaultScreen(
         }
     }
 
-    // --- floating add button ---------------------------------------------
-    // Hidden while selecting: the contextual bar already owns the primary
-    // actions, and the FAB would sit on top of the last row of tiles.
-    if (!selecting) {
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .navigationBarsPadding(),
-        ) {
-            NeumCircleButton(
-                modifier = Modifier
-                    .align(Alignment.BottomEnd)
-                    .padding(end = 22.dp, bottom = 104.dp),
-                diameter = 58.dp,
-                onClick = onPickFiles,
-            ) {
-                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    Icon(
-                        imageVector = Icons.Outlined.Add,
-                        contentDescription = "Add files",
-                        tint = palette.accent,
-                        modifier = Modifier.size(26.dp),
-                    )
-                }
-            }
-        }
-    }
+    // The floating Upload button now lives in the navigation host so every tab has
+    // the same one; this screen used to draw its own "+" which the mini player
+    // could cover and which the other tabs did not have at all.
 
     // --- dialogs ------------------------------------------------------------
     actionTarget?.let { item ->
