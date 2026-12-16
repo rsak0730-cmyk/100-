@@ -217,7 +217,7 @@ fun PlaylistScreen(
             }
         } else {
             LazyColumn(
-                contentPadding = PaddingValues(bottom = 120.dp),
+                contentPadding = PaddingValues(bottom = 210.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 itemsIndexed(tracks, key = { _, item -> item.id }) { index, track ->

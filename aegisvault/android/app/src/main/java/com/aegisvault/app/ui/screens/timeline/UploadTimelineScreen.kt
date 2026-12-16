@@ -148,7 +148,7 @@ fun UploadTimelineScreen(
             EmptyTimeline(onPickFiles = onPickFiles)
         } else {
             LazyColumn(
-                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 150.dp),
+                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 210.dp),
                 verticalArrangement = Arrangement.spacedBy(0.dp),
             ) {
                 items(entries, key = { it.id }) { entry ->

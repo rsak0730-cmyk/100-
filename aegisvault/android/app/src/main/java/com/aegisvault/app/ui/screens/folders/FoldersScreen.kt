@@ -166,7 +166,7 @@ fun FoldersScreen(
             }
         } else {
             LazyColumn(
-                contentPadding = PaddingValues(bottom = 100.dp),
+                contentPadding = PaddingValues(bottom = 210.dp),
                 verticalArrangement = Arrangement.spacedBy(9.dp),
             ) {
                 items(folders, key = { it.id }) { folder ->

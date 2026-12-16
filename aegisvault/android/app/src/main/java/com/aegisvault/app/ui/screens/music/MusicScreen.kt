@@ -77,7 +77,7 @@ fun MusicScreen(
         modifier = modifier
             .fillMaxSize()
             .statusBarsPadding(),
-        contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 8.dp, bottom = 140.dp),
+        contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 8.dp, bottom = 210.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         item {
