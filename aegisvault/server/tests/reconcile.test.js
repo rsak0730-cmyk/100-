@@ -1,0 +1,124 @@
+/**
+ * Deleting a file in the Telegram app must also remove it from the vault.
+ *
+ * The metadata lives in Supabase and the bytes in Telegram, so a message deleted from
+ * the channel left a row that still listed an item whose every open was a 502, forever.
+ * The app kept re-requesting its thumbnail on every refresh. These pin the two ways the
+ * server now notices: an explicit reconcile, and a stream request for a vanished message.
+ */
+import { test, describe, after } from 'node:test';
+import assert from 'node:assert/strict';
+import { createApp } from '../src/app.js';
+import { FileVaultStore } from '../src/store/FileVaultStore.js';
+import { createTempStorage } from '../src/services/tempStorage.js';
+import { createFakeGateway } from './helpers/fakeTelegram.js';
+import { baseConfig, listen } from './helpers/buildApp.js';
+
+function lazyApp() {
+  const config = baseConfig();
+  const store = new FileVaultStore();
+  const { client, gateway } = createFakeGateway();
+  const tempStorage = createTempStorage({ ttlMs: config.limits.tempDirTtlMs });
+  const app = createApp({
+    config,
+    store: Promise.resolve(store),
+    gateway: Promise.resolve(gateway),
+    tempStorage,
+  });
+  return { app, client, store };
+}
+
+async function seed(client, store, name) {
+  const payload = Buffer.from(`payload-${name}-`.repeat(50));
+  const messageId = client.putDocument(payload, { mimeType: 'image/jpeg' });
+  const row = await store.create({
+    encrypted_name: `v1:iv:${name}`,
+    category: 'PHOTOS',
+    tags: [],
+    mime_type: 'image/jpeg',
+    size_bytes: payload.length,
+    iv_hex: 'cc'.repeat(16),
+    tg_message_id: messageId,
+  });
+  return { messageId, row };
+}
+
+describe('items deleted from the Telegram channel', () => {
+  const closers = [];
+  after(async () => {
+    await Promise.all(closers.map((close) => close()));
+  });
+
+  async function boot() {
+    const built = lazyApp();
+    const server = await listen(built.app);
+    closers.push(server.close);
+    return { ...built, ...server };
+  }
+
+  const post = (baseUrl, auth, path) => fetch(`${baseUrl}${path}`, { method: 'POST', headers: auth });
+
+  test('reconcile removes only the rows whose message is gone', async () => {
+    const { baseUrl, auth, client, store } = await boot();
+    const kept = await seed(client, store, 'kept');
+    const gone = await seed(client, store, 'gone');
+    client.documents.delete(gone.messageId); // deleted in the Telegram app
+
+    const res = await post(baseUrl, auth, '/items/reconcile');
+    assert.equal(res.status, 200);
+    const body = await res.json();
+    assert.equal(body.checked, 2);
+    assert.equal(body.removed, 1);
+    assert.deepEqual(body.ids, [gone.row.id]);
+
+    const remaining = await store.list({ limit: 50 });
+    assert.deepEqual(remaining.map((item) => item.id), [kept.row.id]);
+  });
+
+  test('reconcile with nothing deleted changes nothing', async () => {
+    const { baseUrl, auth, client, store } = await boot();
+    await seed(client, store, 'a');
+    await seed(client, store, 'b');
+
+    const body = await (await post(baseUrl, auth, '/items/reconcile')).json();
+    assert.equal(body.removed, 0);
+    assert.equal((await store.list({ limit: 50 })).length, 2);
+  });
+
+  test('dryRun reports the candidates and deletes nothing', async () => {
+    const { baseUrl, auth, client, store } = await boot();
+    await seed(client, store, 'kept');
+    const gone = await seed(client, store, 'gone');
+    client.documents.delete(gone.messageId);
+
+    const body = await (await post(baseUrl, auth, '/items/reconcile?dryRun=1')).json();
+    assert.equal(body.dryRun, true);
+    assert.equal(body.removed, 1);
+    assert.equal((await store.list({ limit: 50 })).length, 2, 'dry run must not delete');
+  });
+
+  test('reconcile refuses to wipe the vault when Telegram reports every item gone', async () => {
+    const { baseUrl, auth, client, store } = await boot();
+    const a = await seed(client, store, 'a');
+    const b = await seed(client, store, 'b');
+    // A wrong channel, a lost session or an API hiccup looks exactly like this.
+    client.documents.delete(a.messageId);
+    client.documents.delete(b.messageId);
+
+    const res = await post(baseUrl, auth, '/items/reconcile');
+    assert.equal(res.status, 409);
+    assert.equal((await store.list({ limit: 50 })).length, 2, 'nothing may be removed');
+  });
+
+  test('streaming a vanished message answers 410 and drops the dead row', async () => {
+    const { baseUrl, auth, client, store } = await boot();
+    const gone = await seed(client, store, 'gone');
+    client.documents.delete(gone.messageId);
+
+    const res = await fetch(`${baseUrl}/stream/${gone.messageId}`, { headers: auth });
+    assert.equal(res.status, 410);
+    const body = await res.json();
+    assert.equal(body.error.code, 'MESSAGE_GONE');
+    assert.equal((await store.list({ limit: 50 })).length, 0);
+  });
+});

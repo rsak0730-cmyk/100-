@@ -6,7 +6,7 @@
  */
 import { Router } from 'express';
 import { logger, errorContext } from '../lib/logger.js';
-import { notFound } from '../lib/errors.js';
+import { HttpError, notFound } from '../lib/errors.js';
 import {
   normaliseCategory,
   normaliseFolderId,
@@ -149,6 +149,68 @@ export function createItemsRouter({ store, gateway }) {
       res.json({ purged: purged.length, ids: purged });
     } catch (error) {
       log.warn('trash purge failed', errorContext(error));
+      next(error);
+    }
+  });
+
+  /**
+   * POST /items/reconcile[?dryRun=1]
+   *
+   * Removes rows whose Telegram message no longer exists.
+   *
+   * The metadata lives in Supabase and the bytes in Telegram, so deleting a file in the
+   * Telegram app left a row that was still listed and failed on every open. This asks
+   * Telegram which ids survive and deletes the rows for the rest. Only the row is
+   * removed: the bytes are already gone.
+   *
+   * Safety: if Telegram reports that *every* item is gone, that is far more likely a
+   * wrong channel, a lost session or an API hiccup than a user who deleted the whole
+   * vault, so nothing is removed and the call fails with 409.
+   */
+  router.post('/reconcile', async (req, res, next) => {
+    try {
+      const dryRun = req.query.dryRun === '1' || req.query.dryRun === 'true';
+
+      const listAll = async (trashed) => {
+        const all = [];
+        for (let offset = 0; ; offset += MAX_LIMIT) {
+          const page = await store.list({ limit: MAX_LIMIT, offset, trashed });
+          all.push(...page);
+          if (page.length < MAX_LIMIT) break;
+        }
+        return all;
+      };
+      const items = [...(await listAll(false)), ...(await listAll(true))];
+
+      // Items can live in different channels, so ask each channel about its own ids.
+      const groups = new Map();
+      for (const item of items) {
+        const ref = gateway.channelForItem ? await gateway.channelForItem(item.channel_id) : undefined;
+        const key = ref?.display ?? 'primary';
+        if (!groups.has(key)) groups.set(key, { ref, ids: [] });
+        groups.get(key).ids.push(Number(item.tg_message_id));
+      }
+      const alive = new Set();
+      for (const { ref, ids } of groups.values()) {
+        for (const id of await gateway.existingMessageIds(ids, ref)) alive.add(id);
+      }
+
+      const missing = items.filter((item) => !alive.has(Number(item.tg_message_id)));
+      if (items.length > 0 && missing.length === items.length) {
+        throw new HttpError(409, 'Telegram reports every item as deleted; refusing to remove them all', {
+          code: 'RECONCILE_REFUSED',
+        });
+      }
+
+      const removed = [];
+      for (const item of missing) {
+        if (!dryRun) await store.remove(item.id);
+        removed.push(item.id);
+      }
+      log.info('reconciled with telegram', { checked: items.length, removed: removed.length, dryRun });
+      res.json({ checked: items.length, removed: removed.length, ids: removed, dryRun });
+    } catch (error) {
+      log.warn('reconcile failed', errorContext(error));
       next(error);
     }
   });

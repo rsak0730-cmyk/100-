@@ -200,6 +200,30 @@ export class TelegramGateway {
     return this.client.getMessages(peer, { limit });
   }
 
+  /**
+   * Which of these message ids still exist, with media, in a channel.
+   *
+   * Telegram answers getMessages with one entry per id and an empty entry for each one
+   * that was deleted, so removals made in the Telegram app are detectable. Read-only.
+   *
+   * @returns {Promise<Set<number>>}
+   */
+  async existingMessageIds(ids, channelRef) {
+    const wanted = [...new Set(ids.map(Number).filter((id) => Number.isInteger(id) && id > 0))];
+    const found = new Set();
+    if (wanted.length === 0) return found;
+    await this.ensureConnected();
+    const peer = await this.resolveEntity(channelRef ?? this.channel);
+    for (let index = 0; index < wanted.length; index += 100) {
+      const batch = wanted.slice(index, index + 100);
+      const messages = await this.client.getMessages(peer, { ids: batch });
+      for (const message of messages) {
+        if (message && message.id && message.media) found.add(Number(message.id));
+      }
+    }
+    return found;
+  }
+
   /** Resolves the channel an existing item lives in, falling back to default. */
   channelForItem(channelId) {
     const resolved = this.channels ? this.channels.byId(channelId) : null;

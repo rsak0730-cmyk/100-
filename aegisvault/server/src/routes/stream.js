@@ -15,7 +15,7 @@
  */
 import { Router } from 'express';
 import { logger, errorContext } from '../lib/logger.js';
-import { HttpError } from '../lib/errors.js';
+import { HttpError, gone } from '../lib/errors.js';
 import { contentRange, parseRangeHeader, unsatisfiedRange } from '../lib/range.js';
 import { normaliseMessageId } from '../lib/validation.js';
 import { ConcurrencyGate } from '../lib/async.js';
@@ -50,7 +50,24 @@ export function createStreamRouter({ store, gateway, config }) {
       log.warn('metadata lookup failed, continuing with raw message id', errorContext(error));
     }
 
-    const { document, location } = await gateway.getDocumentLocation(messageId);
+    let located;
+    try {
+      located = await gateway.getDocumentLocation(messageId);
+    } catch (error) {
+      // The message was deleted from the Telegram channel (the Telegram app, a cleanup
+      // bot...). A 502 told the app nothing, so it retried the thumbnail on every
+      // refresh forever. Say so with a status it can act on, and drop the dead row so the
+      // item stops being listed.
+      if (/Telegram message \d+ not found/i.test(error?.message ?? '')) {
+        if (item) await Promise.resolve(store.remove(item.id)).catch(() => {});
+        throw gone('This file no longer exists in the Telegram channel', {
+          code: 'MESSAGE_GONE',
+          tgMessageId: messageId,
+        });
+      }
+      throw error;
+    }
+    const { document, location } = located;
     const size = Number(document.size);
     if (!Number.isSafeInteger(size) || size <= 0) {
       throw new HttpError(500, `Telegram document ${messageId} reports size ${document.size}`);

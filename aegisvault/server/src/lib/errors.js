@@ -25,6 +25,9 @@ export const forbidden = (message = 'Forbidden') => new HttpError(403, message);
 // restore yet" rather than as a failure).
 export const notFound = (message = 'Not found', details) => new HttpError(404, message, details);
 export const upstream = (message, details) => new HttpError(502, message, details);
+// 410: it existed and is permanently gone (deleted from the Telegram channel). Distinct
+// from 404 so the client can drop its own copy instead of retrying.
+export const gone = (message = 'Gone', details) => new HttpError(410, message, details);
 
 /**
  * Detail keys that are safe to expose to clients. Anything else (internal
