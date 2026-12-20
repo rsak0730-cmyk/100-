@@ -180,7 +180,13 @@ export function createItemsRouter({ store, gateway }) {
         }
         return all;
       };
-      const items = [...(await listAll(false)), ...(await listAll(true))];
+      // De-duplicate by id: a store that ignores the `trashed` filter (the file store
+      // does) would otherwise return every item twice.
+      const byId = new Map();
+      for (const item of [...(await listAll(false)), ...(await listAll(true))]) {
+        byId.set(item.id, item);
+      }
+      const items = [...byId.values()];
 
       // Items can live in different channels, so ask each channel about its own ids.
       const groups = new Map();
