@@ -7,6 +7,7 @@ import com.aegisvault.app.data.remote.dto.ItemResponse
 import com.aegisvault.app.data.remote.dto.ItemsResponse
 import com.aegisvault.app.data.remote.dto.PatchItemRequest
 import com.aegisvault.app.data.remote.dto.PingResponse
+import com.aegisvault.app.data.remote.dto.ReconcileResponse
 import com.aegisvault.app.data.remote.dto.TrashPurgeResponse
 import okhttp3.MultipartBody
 import okhttp3.RequestBody
@@ -90,6 +91,15 @@ interface VaultApi {
         @Header("Authorization") bearer: String,
         @Query("force") force: Int = 1,
     ): Response<TrashPurgeResponse>
+
+    /**
+     * Asks the bridge to forget items whose Telegram message was deleted from the channel
+     * (for example in the Telegram app itself) and returns the ids it removed.
+     */
+    @POST("items/reconcile")
+    suspend fun reconcile(
+        @Header("Authorization") bearer: String,
+    ): Response<ReconcileResponse>
 
     @DELETE("items/{id}")
     suspend fun deleteItem(

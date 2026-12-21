@@ -24,6 +24,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
+import java.io.File
 import java.time.Instant
 import java.time.format.DateTimeParseException
 import kotlin.jvm.Volatile
@@ -161,7 +162,7 @@ class VaultRepository(
         // A decoy must not pull the real library into the local index: even with
         // reads filtered, the rows would sit on disk under the real vault's names.
         if (decoy) return@withContext ApiResult.Success(0)
-        safeApiCall {
+        val synced = safeApiCall {
             api.items(bearerProvider()).toApiResult { response ->
                 val rows = response.items.mapNotNull(::dtoToEntity)
                 dao.replaceSynced(rows)
@@ -169,11 +170,50 @@ class VaultRepository(
                 rows.size
             }
         }
+        // The list is already on screen; now let the bridge drop anything that was deleted
+        // from the Telegram channel, so it disappears here instead of failing on every open.
+        if (synced is ApiResult.Success) reconcileIfDue()
+        synced
     }
 
     suspend fun ping(): ApiResult<Long> = withContext(Dispatchers.IO) {
         val started = System.currentTimeMillis()
         safeApiCall { api.ping().toApiResult { _ -> System.currentTimeMillis() - started } }
+    }
+
+    // ------------------------------------------------------------------
+    // Items deleted from the Telegram channel
+    // ------------------------------------------------------------------
+
+    @Volatile
+    private var lastReconcileAt = 0L
+
+    /**
+     * Deleting a file in the Telegram app leaves the bridge's row (and ours) behind, so the
+     * app kept listing an item whose bytes were gone and re-requested its thumbnail on
+     * every refresh. This asks the bridge to check Telegram and forget the dead rows.
+     *
+     * Throttled: each check is a round trip through the bridge to Telegram. A failure
+     * (offline, a bridge without the route, a 409 refusal) is ignored on purpose; it only
+     * means nothing was removed this time.
+     */
+    private suspend fun reconcileIfDue() {
+        val now = System.currentTimeMillis()
+        if (now - lastReconcileAt < RECONCILE_INTERVAL_MS) return
+        lastReconcileAt = now
+        val result = safeApiCall { api.reconcile(bearerProvider()).toApiResult { it.ids } }
+        if (result is ApiResult.Success) forget(result.value)
+    }
+
+    /** Removes items from the local index and deletes their cached bytes. */
+    private suspend fun forget(ids: List<String>) {
+        for (id in ids) {
+            runCatching {
+                dao.getCachedBlob(id)?.let { runCatching { File(it.path).delete() } }
+                dao.deleteCachedBlob(id)
+                dao.deleteById(id)
+            }
+        }
     }
 
     // ------------------------------------------------------------------
@@ -465,6 +505,9 @@ class VaultRepository(
     }
 
     companion object {
+        /** At most one Telegram check per this long; each is a round trip through the bridge. */
+        private const val RECONCILE_INTERVAL_MS = 120_000L
+
         /** Combines items with folder names for display. */
         fun itemsWithFolders(items: List<VaultItem>, folders: List<VaultFolder>): List<VaultItem> {
             if (folders.isEmpty()) return items

@@ -521,6 +521,16 @@ private fun ExoVideoSurface(
                 failure.value = "${error.errorCodeName}: " +
                     (error.cause?.message ?: error.message ?: "unknown error")
             }
+            override fun onTracksChanged(tracks: androidx.media3.common.Tracks) {
+                // The container opened but no video decoder on this phone accepts the video
+                // stream (HEVC or AV1 on an older chip, 10-bit colour...). ExoPlayer then
+                // plays the sound over a black screen and raises no error at all.
+                val video = tracks.groups.filter { it.type == androidx.media3.common.C.TRACK_TYPE_VIDEO }
+                if (video.isNotEmpty() && video.none { it.isSupported }) {
+                    val codec = video.first().getTrackFormat(0).sampleMimeType ?: "unknown"
+                    failure.value = "UNSUPPORTED_VIDEO_FORMAT: this phone cannot decode this video ($codec)"
+                }
+            }
         }
         player.addListener(listener)
         onDispose {
