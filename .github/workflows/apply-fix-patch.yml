@@ -1,9 +1,9 @@
 name: Apply AegisVault fix patch
 
 # One-shot helper. Verifies patches/part-*.patch against patches/SHA256SUMS, applies
-# them, commits the result, then starts the backend checks. It only runs when
-# patches/go.txt is pushed. On any failure it commits patches/apply-error.txt with
-# the exact complaint.
+# them, commits the result, then starts the APK build and backend checks. It only
+# runs when patches/go.txt is pushed. On any failure it commits
+# patches/apply-error.txt with the exact complaint.
 
 on:
   push:
@@ -66,7 +66,8 @@ jobs:
 
           git rm -q -rf patches
           git add -A
-          git commit -q -m "Remove items deleted from the Telegram channel: reconcile endpoint and 410 Gone" \
-            -m "Deleting a file in the Telegram app left its Supabase row, so the app kept listing an item whose every open was a 502 and re-requested its thumbnail on each refresh. POST /items/reconcile asks Telegram which message ids survive and deletes the rows for the rest (with a dry run, and a refusal to remove everything when Telegram reports every item gone). A stream request for a vanished message now answers 410 MESSAGE_GONE and drops the dead row."
+          git commit -q -m "App forgets items deleted from the Telegram channel; video viewer names unsupported codecs" \
+            -m "After each successful sync the app asks the bridge to reconcile against Telegram (at most every two minutes) and deletes the local rows and cached bytes for the ids it removed. The video viewer now reports when no decoder on the phone accepts the video stream, which previously showed a black screen with sound and no error."
           git push
+          gh workflow run build-apk.yml --ref "${GITHUB_REF_NAME}"
           gh workflow run verify-backend.yml --ref "${GITHUB_REF_NAME}"
