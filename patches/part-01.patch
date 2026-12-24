@@ -1,0 +1,85 @@
+diff --git a/aegisvault/android/app/src/main/java/com/aegisvault/app/ui/components/ItemCard.kt b/aegisvault/android/app/src/main/java/com/aegisvault/app/ui/components/ItemCard.kt
+--- a/aegisvault/android/app/src/main/java/com/aegisvault/app/ui/components/ItemCard.kt
++++ b/aegisvault/android/app/src/main/java/com/aegisvault/app/ui/components/ItemCard.kt
+@@ -42,5 +42,6 @@
+ import androidx.compose.ui.unit.dp
+ import coil.compose.AsyncImage
++import kotlinx.coroutines.delay
+ import com.aegisvault.app.di.AppContainer
+ import com.aegisvault.app.domain.model.VaultCategory
+@@ -258,15 +259,32 @@
+  * Every failure path is a null: a missing cover must never break the grid.
+  */
++private val ARTWORK_RETRY_DELAYS_MS = longArrayOf(1_500, 4_000, 10_000, 20_000, 40_000)
++
+ @Composable
+ private fun rememberArtworkUri(container: AppContainer?, item: VaultItem): String? {
+     var uri by remember(item.id, item.thumbMessageId) { mutableStateOf<String?>(null) }
+     LaunchedEffect(item.id, item.thumbMessageId, item.thumbIvHex) {
+         if (container == null || item.thumbMessageId == null) return@LaunchedEffect
+-        val thumbKey = container.session.keysOrNull()?.aesKey
+-        uri = container.artworkCache.artworkUri(
+-            thumbMessageId = item.thumbMessageId,
+-            thumbIvHex = item.thumbIvHex,
+-            thumbKey = thumbKey,
+-        )?.toString()
++        // One attempt used to be all a tile got. If the server was still waking, or the
++        // vault had not finished unlocking, that attempt returned null and the tile stayed
++        // blank until the app was restarted. Keep trying, with growing gaps, for as long as
++        // the tile is on screen. This effect is cancelled when the tile scrolls out of view
++        // and starts again when it scrolls back in, so covers also load as you scroll to
++        // them, and nothing is requested for tiles that are not visible.
++        for (attempt in 0..ARTWORK_RETRY_DELAYS_MS.size) {
++            uri = container.artworkCache.artworkUri(
++                thumbMessageId = item.thumbMessageId,
++                thumbIvHex = item.thumbIvHex,
++                thumbKey = container.session.keysOrNull()?.aesKey,
++            )?.toString()
++            if (uri != null || attempt == ARTWORK_RETRY_DELAYS_MS.size) return@LaunchedEffect
++            delay(ARTWORK_RETRY_DELAYS_MS[attempt])
++        }
+     }
+     return uri
+ }
+diff --git a/aegisvault/android/app/src/main/java/com/aegisvault/app/ui/screens/viewer/MediaViewerScreen.kt b/aegisvault/android/app/src/main/java/com/aegisvault/app/ui/screens/viewer/MediaViewerScreen.kt
+--- a/aegisvault/android/app/src/main/java/com/aegisvault/app/ui/screens/viewer/MediaViewerScreen.kt
++++ b/aegisvault/android/app/src/main/java/com/aegisvault/app/ui/screens/viewer/MediaViewerScreen.kt
+@@ -8,5 +8,6 @@
+ import androidx.compose.foundation.layout.Spacer
+ import androidx.compose.foundation.layout.aspectRatio
++import androidx.compose.foundation.layout.fillMaxHeight
+ import androidx.compose.foundation.layout.fillMaxSize
+ import androidx.compose.foundation.layout.fillMaxWidth
+@@ -384,5 +385,5 @@
+     NeumSurface(
+         modifier = modifier
+-            .aspectRatio(16f / 9f)
++            .fillMaxHeight()
+             .padding(horizontal = 12.dp),
+         shape = RoundedCornerShape(20.dp),
+@@ -393,5 +394,9 @@
+                 .padding(8.dp),
+             shape = RoundedCornerShape(14.dp),
+             elevation = 6.dp,
++            // The stage is black, not the page colour. The player's controls are fixed
++            // white, and white on the pale well of the light theme was unreadable; video
++            // also looks right on black and portrait clips now get the whole screen.
++            backgroundColor = androidx.compose.ui.graphics.Color.Black,
+         ) {
+             ExoVideoSurface(item = item, container = container, keys = keys)
+@@ -551,6 +556,8 @@
+                     setShowBuffering(androidx.media3.ui.PlayerView.SHOW_BUFFERING_ALWAYS)
+-                    setBackgroundColor(android.graphics.Color.TRANSPARENT)
+-                    setShutterBackgroundColor(android.graphics.Color.TRANSPARENT)
++                    // A solid black stage behind the white controls, whatever theme is active.
++                    setBackgroundColor(android.graphics.Color.BLACK)
++                    setShutterBackgroundColor(android.graphics.Color.BLACK)
+                 }
+             },
+@@ -564,5 +571,5 @@
+                 text = "Can't play this video\n$reason",
+                 style = MaterialTheme.typography.bodySmall,
+-                color = NeumTheme.colors.danger,
++                color = androidx.compose.ui.graphics.Color(0xFFFFB4BD),
+                 modifier = Modifier
+                     .align(Alignment.Center)
