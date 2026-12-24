@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -449,7 +450,7 @@ private fun VideoStage(
 
     NeumSurface(
         modifier = modifier
-            .aspectRatio(16f / 9f)
+            .fillMaxHeight()
             .padding(horizontal = 12.dp),
         shape = RoundedCornerShape(20.dp),
         elevation = 12.dp,
@@ -460,6 +461,10 @@ private fun VideoStage(
                 .padding(8.dp),
             shape = RoundedCornerShape(14.dp),
             elevation = 6.dp,
+            // The stage is black, not the page colour. The player's controls are fixed
+            // white, and white on the pale well of the light theme was unreadable; video
+            // also looks right on black and portrait clips now get the whole screen.
+            backgroundColor = androidx.compose.ui.graphics.Color.Black,
         ) {
             ExoVideoSurface(item = item, container = container, keys = keys)
         }
@@ -546,8 +551,9 @@ private fun ExoVideoSurface(
                     this.player = player
                     useController = true
                     setShowBuffering(androidx.media3.ui.PlayerView.SHOW_BUFFERING_ALWAYS)
-                    setBackgroundColor(android.graphics.Color.TRANSPARENT)
-                    setShutterBackgroundColor(android.graphics.Color.TRANSPARENT)
+                    // A solid black stage behind the white controls, whatever theme is active.
+                    setBackgroundColor(android.graphics.Color.BLACK)
+                    setShutterBackgroundColor(android.graphics.Color.BLACK)
                 }
             },
             modifier = Modifier.fillMaxSize(),
@@ -556,7 +562,7 @@ private fun ExoVideoSurface(
             Text(
                 text = "Can't play this video\n$reason",
                 style = MaterialTheme.typography.bodySmall,
-                color = NeumTheme.colors.danger,
+                color = androidx.compose.ui.graphics.Color(0xFFFFB4BD),
                 modifier = Modifier
                     .align(Alignment.Center)
                     .padding(16.dp),

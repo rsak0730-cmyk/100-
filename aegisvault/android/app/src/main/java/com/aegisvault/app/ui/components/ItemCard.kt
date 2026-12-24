@@ -45,6 +45,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
+import kotlinx.coroutines.delay
 import com.aegisvault.app.di.AppContainer
 import com.aegisvault.app.domain.model.VaultCategory
 import com.aegisvault.app.domain.model.VaultItem
@@ -270,17 +271,28 @@ fun ItemRow(
  *
  * Every failure path is a null: a missing cover must never break the grid.
  */
+private val ARTWORK_RETRY_DELAYS_MS = longArrayOf(1_500, 4_000, 10_000, 20_000, 40_000)
+
 @Composable
 private fun rememberArtworkUri(container: AppContainer?, item: VaultItem): String? {
     var uri by remember(item.id, item.thumbMessageId) { mutableStateOf<String?>(null) }
     LaunchedEffect(item.id, item.thumbMessageId, item.thumbIvHex) {
         if (container == null || item.thumbMessageId == null) return@LaunchedEffect
-        val thumbKey = container.session.keysOrNull()?.aesKey
-        uri = container.artworkCache.artworkUri(
-            thumbMessageId = item.thumbMessageId,
-            thumbIvHex = item.thumbIvHex,
-            thumbKey = thumbKey,
-        )?.toString()
+        // One attempt used to be all a tile got. If the server was still waking, or the
+        // vault had not finished unlocking, that attempt returned null and the tile stayed
+        // blank until the app was restarted. Keep trying, with growing gaps, for as long as
+        // the tile is on screen. This effect is cancelled when the tile scrolls out of view
+        // and starts again when it scrolls back in, so covers also load as you scroll to
+        // them, and nothing is requested for tiles that are not visible.
+        for (attempt in 0..ARTWORK_RETRY_DELAYS_MS.size) {
+            uri = container.artworkCache.artworkUri(
+                thumbMessageId = item.thumbMessageId,
+                thumbIvHex = item.thumbIvHex,
+                thumbKey = container.session.keysOrNull()?.aesKey,
+            )?.toString()
+            if (uri != null || attempt == ARTWORK_RETRY_DELAYS_MS.size) return@LaunchedEffect
+            delay(ARTWORK_RETRY_DELAYS_MS[attempt])
+        }
     }
     return uri
 }
