@@ -25,6 +25,8 @@ import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.DriveFileRenameOutline
 import androidx.compose.material.icons.outlined.Folder
+import androidx.compose.material.icons.outlined.Favorite
+import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.outlined.FolderOff
 import androidx.compose.material.icons.outlined.Label
 import androidx.compose.material.icons.outlined.LibraryMusic
@@ -285,6 +287,9 @@ private fun FolderRow(
  *        rather than disabled, because a playlist of a PDF is not a thing.
  */
 @Composable
+/** Reserved tag backing the Favorites section (stored in the encrypted tags blob). */
+const val FAVORITE_TAG = "favorite"
+
 fun ItemActionsSheet(
     item: VaultItem,
     folders: List<VaultFolder>,
@@ -295,6 +300,7 @@ fun ItemActionsSheet(
     onDelete: () -> Unit,
     onDismiss: () -> Unit,
     onAddToPlaylist: (() -> Unit)? = null,
+    onToggleFavorite: (() -> Unit)? = null,
 ) {
     val palette = NeumTheme.colors
     var renaming by remember { mutableStateOf(false) }
@@ -358,6 +364,14 @@ fun ItemActionsSheet(
             }
 
             ActionRow(Icons.Outlined.Download, "Download offline", onClick = onDownload)
+            if (onToggleFavorite != null) {
+                val favorite = item.tags.any { it.equals(FAVORITE_TAG, ignoreCase = true) }
+                ActionRow(
+                    if (favorite) Icons.Outlined.Favorite else Icons.Outlined.FavoriteBorder,
+                    if (favorite) "Remove from Favorites" else "Add to Favorites",
+                    onClick = onToggleFavorite,
+                )
+            }
             ActionRow(Icons.Outlined.Sell, "Edit tags", onClick = onEditTags)
             Spacer(Modifier.height(2.dp))
             ActionRow(Icons.Outlined.Delete, "Delete permanently", tint = palette.danger, onClick = onDelete)

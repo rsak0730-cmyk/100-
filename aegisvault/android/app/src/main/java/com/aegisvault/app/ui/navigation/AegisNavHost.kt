@@ -26,12 +26,10 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Folder
-import androidx.compose.material.icons.outlined.Timeline
+import androidx.compose.material.icons.outlined.CloudUpload
+import androidx.compose.material.icons.outlined.Download
+import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.LibraryMusic
-import androidx.compose.material.icons.outlined.Lock
-import androidx.compose.material.icons.outlined.Settings
-import androidx.compose.material.icons.outlined.VideoLibrary
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -75,6 +73,7 @@ import com.aegisvault.app.ui.components.HeroBackdrop
 import com.aegisvault.app.ui.player.MiniPlayer
 import com.aegisvault.app.ui.player.NowPlayingScreen
 import com.aegisvault.app.ui.player.QueueScreen
+import com.aegisvault.app.ui.screens.downloads.DownloadCenterScreen
 import com.aegisvault.app.ui.screens.downloads.DownloadViewModel
 import com.aegisvault.app.ui.screens.folders.FoldersScreen
 import com.aegisvault.app.ui.screens.music.MusicScreen
@@ -106,6 +105,7 @@ import kotlinx.coroutines.withContext
 /** Route names. Kept as constants so a typo is a compile error, not a crash. */
 object Routes {
     const val UNLOCK = "unlock"
+    /** Home: the smart dashboard + library hub (route name kept for saved state). */
     const val VAULT = "vault"
     const val MUSIC = "music"
     const val SETTINGS = "settings"
@@ -116,6 +116,7 @@ object Routes {
     const val QUEUE = "queue"
     const val TRASH = "trash"
     const val TIMELINE = "timeline"
+    const val DOWNLOAD = "download"
 
     const val ARG_ITEM_ID = "itemId"
     const val ARG_PLAYLIST_ID = "playlistId"
@@ -124,12 +125,12 @@ object Routes {
     fun playlist(playlistId: String) = "$PLAYLIST/$playlistId"
 }
 
-/** The three primary tabs. */
+/** The three primary tabs. Music, Folders, Settings, Trash and Lock stay
+ * reachable from Home (header buttons / library rows) but are not tabs. */
 private enum class Tab(val route: String, val label: String, val icon: ImageVector) {
-    VAULT(Routes.VAULT, "Vault", Icons.Outlined.VideoLibrary),
-    MUSIC(Routes.MUSIC, "Music", Icons.Outlined.LibraryMusic),
-    TIMELINE(Routes.TIMELINE, "Uploads", Icons.Outlined.Timeline),
-    FOLDERS(Routes.FOLDERS, "Folders", Icons.Outlined.Folder),
+    HOME(Routes.VAULT, "Home", Icons.Outlined.Home),
+    UPLOAD(Routes.TIMELINE, "Upload", Icons.Outlined.CloudUpload),
+    DOWNLOAD(Routes.DOWNLOAD, "Download", Icons.Outlined.Download),
 }
 
 /** Which name prompt is open. One state, because they are mutually exclusive. */
@@ -395,6 +396,7 @@ fun AegisNavHost(
                     onLock = { unlockViewModel.lock() },
                     onManageFolders = { navController.navigate(Routes.FOLDERS) },
                     onOpenTrash = { navController.navigate(Routes.TRASH) },
+                    onOpenMusic = { navController.navigate(Routes.MUSIC) },
                     container = container,
                     onAddToPlaylists = { item -> playlistTarget = item },
                 )
@@ -472,6 +474,11 @@ fun AegisNavHost(
                     onCancel = { entryId -> container.uploadEngine.cancel(entryId) },
                     onRetry = { entryId -> container.uploadEngine.retry(entryId) },
                 )
+            }
+
+            // --- download center -----------------------------------------
+            composable(Routes.DOWNLOAD) {
+                DownloadCenterScreen(container = container)
             }
 
             composable(Routes.FOLDERS) {
@@ -614,6 +621,8 @@ fun AegisNavHost(
                     currentRoute = currentRoute,
                     uploadingCount = container.uploadTracker.entries
                         .collectAsStateWithLifecycle().value.count { it.isActive },
+                    downloadingCount = container.downloadTracker.entries
+                        .collectAsStateWithLifecycle().value.count { it.isActive },
                     onSelect = { tab ->
                         scope.launch {
                             navController.navigate(tab.route) {
@@ -623,8 +632,6 @@ fun AegisNavHost(
                             }
                         }
                     },
-                    onSettings = { navController.navigate(Routes.SETTINGS) },
-                    onLock = { unlockViewModel.lock() },
                 )
             }
         }
@@ -717,9 +724,8 @@ fun AegisNavHost(
 private fun BottomBar(
     currentRoute: String?,
     uploadingCount: Int,
+    downloadingCount: Int,
     onSelect: (Tab) -> Unit,
-    onSettings: () -> Unit,
-    onLock: () -> Unit,
 ) {
     val scheme = MaterialTheme.colorScheme
     // Flat floating bar: one container tone, a hairline outline and a small
@@ -746,12 +752,14 @@ private fun BottomBar(
                 BarItem(
                     tab = tab,
                     selected = currentRoute == tab.route,
-                    badge = if (tab == Tab.TIMELINE) uploadingCount else 0,
+                    badge = when (tab) {
+                        Tab.HOME -> 0
+                        Tab.UPLOAD -> uploadingCount
+                        Tab.DOWNLOAD -> downloadingCount
+                    },
                     onClick = { onSelect(tab) },
                 )
             }
-            BarAction(Icons.Outlined.Settings, "Settings", onClick = onSettings)
-            BarAction(Icons.Outlined.Lock, "Lock", onClick = onLock)
         }
     }
 }
@@ -806,25 +814,6 @@ private fun RowScope.BarItem(tab: Tab, selected: Boolean, badge: Int, onClick: (
                 overflow = TextOverflow.Ellipsis,
             )
         }
-    }
-}
-
-@Composable
-private fun BarAction(icon: ImageVector, label: String, onClick: () -> Unit) {
-    val scheme = MaterialTheme.colorScheme
-    Box(
-        Modifier
-            .size(48.dp)
-            .clip(CircleShape)
-            .clickable(role = Role.Button, onClick = onClick),
-        contentAlignment = Alignment.Center,
-    ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = label,
-            tint = scheme.onSurfaceVariant,
-            modifier = Modifier.size(22.dp),
-        )
     }
 }
 

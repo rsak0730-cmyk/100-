@@ -40,6 +40,11 @@ class SecureSettings(context: Context) {
         val chargingOnlyTransfers: Boolean = false,
         /** Per-transfer bandwidth ceiling in bytes/second; 0 = unlimited. */
         val transferRateLimitBytesPerSecond: Long = 0,
+        /**
+         * SAF tree the user picked as the download destination, as a URI
+         * string; blank = the default MediaStore Downloads/AegisVault.
+         */
+        val downloadTreeUri: String = "",
     ) {
         val isConfigured: Boolean
             // The factory placeholder is not a server: counting it as configured sent
@@ -86,6 +91,7 @@ class SecureSettings(context: Context) {
         wifiOnlyTransfers = prefs.getBoolean(KEY_WIFI_ONLY_TRANSFERS, false),
         chargingOnlyTransfers = prefs.getBoolean(KEY_CHARGING_ONLY_TRANSFERS, false),
         transferRateLimitBytesPerSecond = prefs.getLong(KEY_TRANSFER_RATE_LIMIT, 0),
+        downloadTreeUri = prefs.getString(KEY_DOWNLOAD_TREE_URI, "") ?: "",
     )
 
     val baseUrl: String get() = _state.value.baseUrl
@@ -103,6 +109,7 @@ class SecureSettings(context: Context) {
     val wifiOnlyTransfers: Boolean get() = _state.value.wifiOnlyTransfers
     val chargingOnlyTransfers: Boolean get() = _state.value.chargingOnlyTransfers
     val transferRateLimitBytesPerSecond: Long get() = _state.value.transferRateLimitBytesPerSecond
+    val downloadTreeUri: String get() = _state.value.downloadTreeUri
 
     /** Base URL with a guaranteed trailing slash (Retrofit requirement). */
     fun normalizedBaseUrl(): String {
@@ -184,6 +191,11 @@ class SecureSettings(context: Context) {
         _state.value = _state.value.copy(transferRateLimitBytesPerSecond = clamped)
     }
 
+    fun setDownloadTreeUri(uriString: String) {
+        prefs.edit().putString(KEY_DOWNLOAD_TREE_URI, uriString).apply()
+        _state.value = _state.value.copy(downloadTreeUri = uriString)
+    }
+
     fun setVerboseLogging(enabled: Boolean) {
         prefs.edit().putBoolean(KEY_VERBOSE, enabled).apply()
         _state.value = _state.value.copy(verboseLogging = enabled)
@@ -227,6 +239,7 @@ class SecureSettings(context: Context) {
         private const val KEY_WIFI_ONLY_TRANSFERS = "wifi_only_transfers"
         private const val KEY_CHARGING_ONLY_TRANSFERS = "charging_only_transfers"
         private const val KEY_TRANSFER_RATE_LIMIT = "transfer_rate_limit_bps"
+        private const val KEY_DOWNLOAD_TREE_URI = "download_tree_uri"
 
         /**
          * Turns whatever the user typed into a clean base URL, or null.

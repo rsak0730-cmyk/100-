@@ -42,6 +42,8 @@ class VaultViewModel(private val container: AppContainer) : ViewModel() {
         val folderId: String? = null,
         val tag: String? = null,
         val sort: Sort = Sort.NEWEST,
+        /** Docs/Apps/Other together: the library's "Files" section. */
+        val filesOnly: Boolean = false,
     ) {
         enum class Sort { NEWEST, OLDEST, NAME, SIZE }
     }
@@ -104,7 +106,14 @@ class VaultViewModel(private val container: AppContainer) : ViewModel() {
     }
 
     fun setCategory(category: VaultCategory?) {
-        _filters.value = _filters.value.copy(category = category)
+        _filters.value = _filters.value.copy(category = category, filesOnly = false)
+    }
+
+    fun setFilesOnly(filesOnly: Boolean) {
+        _filters.value = _filters.value.copy(
+            filesOnly = filesOnly,
+            category = if (filesOnly) null else _filters.value.category,
+        )
     }
 
     fun setFolder(folderId: String?) {
@@ -128,6 +137,10 @@ class VaultViewModel(private val container: AppContainer) : ViewModel() {
     private fun applyFilters(items: List<VaultItem>, filters: Filters): List<VaultItem> {
         val query = filters.query.trim().lowercase()
         val filtered = items.asSequence()
+            .filter {
+                !filters.filesOnly || it.category == VaultCategory.DOCS ||
+                    it.category == VaultCategory.APKS || it.category == VaultCategory.OTHER
+            }
             .filter { filters.category == null || it.category == filters.category }
             .filter { filters.folderId == null || it.folderId == filters.folderId }
             .filter { filters.tag == null || it.tags.any { tag -> tag.equals(filters.tag, true) } }

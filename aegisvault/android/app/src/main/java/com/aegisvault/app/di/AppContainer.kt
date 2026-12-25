@@ -640,7 +640,11 @@ class AppContainer(context: Context) {
     }
 
     /** Chunked, decrypt-as-you-download writer into Downloads/AegisVault. */
-    val downloader: VaultDownloader by lazy { VaultDownloader(appContext, httpClient) }
+    val downloader: VaultDownloader by lazy {
+        VaultDownloader(appContext, httpClient) {
+            settings.downloadTreeUri.takeIf { it.isNotBlank() }
+        }
+    }
 
     /**
      * Decrypted cover art cache used by the media notification. Cleared on lock.

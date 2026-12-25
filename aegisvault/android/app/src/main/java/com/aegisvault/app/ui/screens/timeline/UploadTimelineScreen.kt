@@ -152,6 +152,11 @@ fun UploadTimelineScreen(
             SummaryRow(active = active, stored = stored, failed = failed)
         }
 
+        val activeEntries = entries.filter { it.isActive }
+        if (activeEntries.isNotEmpty()) {
+            OverallUploadProgress(activeEntries)
+        }
+
         if (entries.isEmpty()) {
             EmptyTimeline(onPickFiles = onPickFiles)
         } else {
@@ -190,6 +195,68 @@ private fun SummaryRow(active: Int, stored: Int, failed: Int) {
         SummaryTile("Stored", stored, palette.success, Modifier.weight(1f))
         SummaryTile("Failed", failed, if (failed > 0) palette.danger else palette.textTertiary, Modifier.weight(1f))
     }
+}
+
+@Composable
+private fun OverallUploadProgress(active: List<UploadEntry>) {
+    val palette = NeumTheme.colors
+    val total = active.sumOf { it.totalBytes }
+    val written = active.sumOf { it.bytesWritten }
+    val speed = active.sumOf { it.bytesPerSecond }
+    val fraction = if (total > 0) {
+        (written.toFloat() / total).coerceIn(0f, 1f)
+    } else {
+        (active.sumOf { it.fraction.toDouble() } / active.size).toFloat()
+    }
+    val eta = formatEta(
+        if (speed > 0 && total > written) (total - written) / speed else 0L,
+    )
+    val rate = formatTransferRate(speed)
+
+    NeumSurface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 4.dp),
+        shape = RoundedCornerShape(16.dp),
+        elevation = 6.dp,
+    ) {
+        Column(Modifier.padding(14.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = "${(fraction * 100).toInt()}% overall",
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = palette.textPrimary,
+                    modifier = Modifier.weight(1f),
+                )
+                if (rate.isNotEmpty()) {
+                    Text(
+                        text = rate + if (eta.isNotEmpty()) " \u00b7 $eta" else "",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = palette.textTertiary,
+                    )
+                }
+            }
+            if (total > 0) {
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = "${formatBytes(written)} of ${formatBytes(total)}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = palette.textTertiary,
+                )
+            }
+            Spacer(Modifier.height(8.dp))
+            ProgressBar(fraction = fraction)
+        }
+    }
+}
+
+private fun formatBytes(bytes: Long): String = when {
+    bytes < 1024L -> "$bytes B"
+    bytes < 1024L * 1024L -> String.format(Locale.US, "%.1f KB", bytes / 1024.0)
+    bytes < 1024L * 1024L * 1024L ->
+        String.format(Locale.US, "%.1f MB", bytes / (1024.0 * 1024.0))
+    else -> String.format(Locale.US, "%.2f GB", bytes / (1024.0 * 1024.0 * 1024.0))
 }
 
 @Composable

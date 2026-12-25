@@ -34,6 +34,7 @@ import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.DownloadDone
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.GridView
+import androidx.compose.material.icons.outlined.LibraryMusic
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Pause
 import androidx.compose.material.icons.outlined.PlayArrow
@@ -78,6 +79,7 @@ import com.aegisvault.app.ui.components.NeumChip
 import com.aegisvault.app.ui.components.NeumCircleButton
 import com.aegisvault.app.ui.components.NeumInset
 import com.aegisvault.app.ui.components.NeumPill
+import com.aegisvault.app.ui.components.NeumSurface
 import com.aegisvault.app.ui.components.ShimmerText
 import com.aegisvault.app.core.upload.formatEta
 import com.aegisvault.app.ui.screens.downloads.DownloadViewModel
@@ -110,6 +112,7 @@ fun VaultScreen(
     onManageFolders: () -> Unit,
     modifier: Modifier = Modifier,
     onOpenTrash: () -> Unit = {},
+    onOpenMusic: () -> Unit = {},
     container: AppContainer? = null,
     onAddToPlaylists: (VaultItem) -> Unit = {},
 ) {
@@ -123,6 +126,13 @@ fun VaultScreen(
     val downloadStatuses by downloads.statuses.collectAsStateWithLifecycle()
     val palette = NeumTheme.colors
     val items by viewModel.items.collectAsStateWithLifecycle()
+    // Unfiltered list for the Home storage strip: `items` above is already
+    // category/search-filtered, so totals taken from it would shrink as the
+    // user filters — the strip must describe the vault, not the view.
+    val allItemsFlow = remember(container, items) {
+        container?.repository?.items ?: MutableStateFlow(items)
+    }
+    val allItems by allItemsFlow.collectAsStateWithLifecycle(initialValue = items)
     val filters by viewModel.filters.collectAsStateWithLifecycle()
     val folders by viewModel.folders.collectAsStateWithLifecycle()
     val upload by viewModel.upload.collectAsStateWithLifecycle()
@@ -232,7 +242,7 @@ fun VaultScreen(
             ) {
                 Column(Modifier.weight(1f)) {
                     Text(
-                        text = "VAULT",
+                        text = "HOME",
                         style = MaterialTheme.typography.labelMedium,
                         color = palette.textTertiary,
                     )
@@ -241,6 +251,18 @@ fun VaultScreen(
                         style = MaterialTheme.typography.headlineLarge,
                     )
                 }
+
+                NeumCircleButton(diameter = 42.dp, onClick = onOpenMusic) {
+                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.Outlined.LibraryMusic,
+                            contentDescription = "Music library",
+                            tint = palette.textSecondary,
+                            modifier = Modifier.size(19.dp),
+                        )
+                    }
+                }
+                Spacer(Modifier.width(9.dp))
 
                 NeumCircleButton(diameter = 42.dp, onClick = onOpenTrash) {
                     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -362,7 +384,41 @@ fun VaultScreen(
                     },
                 )
             }
+            item {
+                NeumChip(
+                    label = "Files",
+                    selected = filters.filesOnly,
+                    onClick = { viewModel.setFilesOnly(!filters.filesOnly) },
+                )
+            }
+            item {
+                val favoritesSelected = filters.tag?.equals(FAVORITE_TAG, ignoreCase = true) == true
+                NeumChip(
+                    label = "Favorites",
+                    selected = favoritesSelected,
+                    onClick = {
+                        viewModel.setTag(if (favoritesSelected) null else FAVORITE_TAG)
+                    },
+                )
+            }
+            item {
+                val recentSelected = filters.category == null && !filters.filesOnly &&
+                    filters.tag == null && filters.sort == VaultViewModel.Filters.Sort.NEWEST
+                NeumChip(
+                    label = "Recent",
+                    selected = recentSelected,
+                    onClick = {
+                        viewModel.setCategory(null)
+                        viewModel.setTag(null)
+                        viewModel.setFilesOnly(false)
+                        viewModel.setSort(VaultViewModel.Filters.Sort.NEWEST)
+                    },
+                )
+            }
         }
+
+        // --- storage health ----------------------------------------------
+        HomeStatsStrip(items = allItems)
 
         // --- folder + layout row ------------------------------------------
         Row(
@@ -626,6 +682,18 @@ fun VaultScreen(
                 downloads.download(item)
                 actionTarget = null
             },
+            onToggleFavorite = {
+                val favorite = item.tags.any {
+                    it.equals(FAVORITE_TAG, ignoreCase = true)
+                }
+                val nextTags = if (favorite) {
+                    item.tags.filterNot { it.equals(FAVORITE_TAG, ignoreCase = true) }
+                } else {
+                    item.tags + FAVORITE_TAG
+                }
+                viewModel.updateTags(item, nextTags)
+                actionTarget = null
+            },
             onDelete = {
                 confirmDelete = item
                 actionTarget = null
@@ -694,6 +762,58 @@ fun VaultScreen(
             onDismiss = { showFolders = false },
         )
     }
+}
+
+// ---------------------------------------------------------------------
+// Home storage strip
+// ---------------------------------------------------------------------
+
+/**
+ * One-line vault health summary for Home: total size and per-section counts
+ * from the unfiltered library, so it stays truthful while filters are active.
+ * Favorites are counted from the reserved tag in the encrypted tags blob.
+ */
+@Composable
+private fun HomeStatsStrip(items: List<VaultItem>) {
+    if (items.isEmpty()) return
+    val palette = NeumTheme.colors
+    val totalBytes = remember(items) { items.sumOf { it.sizeBytes } }
+    val photos = remember(items) { items.count { it.category == VaultCategory.PHOTOS } }
+    val videos = remember(items) { items.count { it.category == VaultCategory.VIDEOS } }
+    val music = remember(items) { items.count { it.category == VaultCategory.MUSIC } }
+    val files = remember(items) {
+        items.count {
+            it.category == VaultCategory.DOCS || it.category == VaultCategory.APKS ||
+                it.category == VaultCategory.OTHER
+        }
+    }
+    val favorites = remember(items) {
+        items.count { item -> item.tags.any { it.equals(FAVORITE_TAG, ignoreCase = true) } }
+    }
+    NeumSurface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 18.dp, vertical = 4.dp),
+        shape = RoundedCornerShape(16.dp),
+        elevation = 6.dp,
+    ) {
+        Text(
+            text = "${items.size} items \u00b7 ${formatHomeBytes(totalBytes)} stored \u00b7 " +
+                "$photos photos \u00b7 $videos videos \u00b7 $music music \u00b7 $files files" +
+                if (favorites > 0) " \u00b7 $favorites favorites" else "",
+            style = MaterialTheme.typography.labelMedium,
+            color = palette.textSecondary,
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+        )
+    }
+}
+
+private fun formatHomeBytes(bytes: Long): String = when {
+    bytes < 1024L -> "$bytes B"
+    bytes < 1024L * 1024L -> String.format(java.util.Locale.US, "%.1f KB", bytes / 1024.0)
+    bytes < 1024L * 1024L * 1024L ->
+        String.format(java.util.Locale.US, "%.1f MB", bytes / (1024.0 * 1024.0))
+    else -> String.format(java.util.Locale.US, "%.2f GB", bytes / (1024.0 * 1024.0 * 1024.0))
 }
 
 // ---------------------------------------------------------------------

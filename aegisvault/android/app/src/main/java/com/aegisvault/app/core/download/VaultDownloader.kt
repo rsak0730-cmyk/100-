@@ -5,6 +5,7 @@ import android.content.Context
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
+import android.provider.DocumentsContract
 import android.provider.MediaStore
 import android.util.Log
 import com.aegisvault.app.core.crypto.AesCtrEngine
@@ -49,6 +50,12 @@ import kotlin.coroutines.coroutineContext
 class VaultDownloader(
     private val context: Context,
     private val httpClient: OkHttpClient,
+    /**
+     * SAF tree URI the user chose as the download destination, or null for
+     * the default MediaStore Downloads/AegisVault. Read per download so a
+     * change in the Download center applies to the next transfer.
+     */
+    private val treeUriProvider: () -> String? = { null },
 ) {
 
     /** Live state of one download, emitted from a background thread. */
@@ -228,7 +235,7 @@ class VaultDownloader(
                 }
             }
 
-            finishEntry(uri, safeName, mimeType, writtenBytes)
+            finishEntry(pending, safeName, mimeType, writtenBytes)
             Result(uri, safeName, writtenBytes, mimeType)
         } catch (t: Throwable) {
             // Never leave a half-written file in the user's Downloads folder.
@@ -341,7 +348,7 @@ class VaultDownloader(
     // MediaStore plumbing
     // ------------------------------------------------------------------
 
-    private data class PendingEntry(val uri: Uri)
+    private data class PendingEntry(val uri: Uri, val isMediaStore: Boolean)
 
     /**
      * Creates the destination row with `IS_PENDING = 1` (API 29+) so no other app
@@ -349,6 +356,25 @@ class VaultDownloader(
      * so the row is written directly; the delete-on-failure path covers that.
      */
     private fun createPendingEntry(fileName: String, mimeType: String): PendingEntry {
+        // SAF destination picked in the Download center: create the document
+        // inside the user's tree. No IS_PENDING equivalent exists there, so
+        // the partial file is visible while downloading (deleted on any
+        // failure, like the MediaStore path) — the trade for writing where
+        // the user actually asked us to write.
+        val treeUriString = treeUriProvider()?.takeIf { it.isNotBlank() }
+        if (treeUriString != null) {
+            val resolver = context.contentResolver
+            val treeUri = Uri.parse(treeUriString)
+            val parentUri = DocumentsContract.buildDocumentUriUsingTree(
+                treeUri,
+                DocumentsContract.getTreeDocumentId(treeUri),
+            )
+            val docMime = mimeType.takeIf { it.isNotBlank() && it != "*/*" }
+                ?: "application/octet-stream"
+            val uri = DocumentsContract.createDocument(resolver, parentUri, docMime, fileName)
+                ?: throw IOException("The chosen folder refused to create $fileName")
+            return PendingEntry(uri, isMediaStore = false)
+        }
         val collection = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             MediaStore.Downloads.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
         } else {
@@ -376,14 +402,21 @@ class VaultDownloader(
         val resolver = context.contentResolver
         val uri = resolver.insert(collection, values)
             ?: throw IOException("MediaStore refused to create $fileName")
-        return PendingEntry(uri)
+        return PendingEntry(uri, isMediaStore = true)
     }
 
     private fun openOutputStream(uri: Uri): OutputStream? =
         context.contentResolver.openOutputStream(uri, "w")
 
     /** Clears the pending flag so the entry becomes visible to other apps. */
-    private fun finishEntry(uri: Uri, fileName: String, mimeType: String, bytes: Long) {
+    private fun finishEntry(pending: PendingEntry, fileName: String, mimeType: String, bytes: Long) {
+        // SAF documents are visible immediately and carry their own size;
+        // only the MediaStore pending flag needs clearing.
+        if (!pending.isMediaStore) {
+            Log.i(TAG, "saved $fileName ($bytes bytes, $mimeType) to the chosen folder")
+            return
+        }
+        val uri = pending.uri
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             val values = ContentValues().apply {
                 put(MediaStore.MediaColumns.IS_PENDING, 0)
