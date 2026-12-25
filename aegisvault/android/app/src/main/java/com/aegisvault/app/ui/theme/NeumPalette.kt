@@ -52,9 +52,9 @@ data class NeumPalette(
 
 /**
  * Dark theme: neutral near-black page (`#121316`) with cards one step lighter
- * (`#1E1F24`) and a soft blue primary. Measured worst-case on page / card /
- * container: primary text 15.2 / 13.4 / 11.2, secondary 10.7 / 9.5 / 7.9,
- * tertiary 7.9 / 7.0 / 5.9, accent ink 10.6 / 9.4 / 7.8.
+ * (`#1E1F24`) and a soft blue primary. Measured on page / card / container:
+ * primary text 15.2 / 13.4 / 10.0, secondary 10.7 / 9.5 / 7.0,
+ * tertiary 7.9 / 7.0 / 5.2, accent ink 10.6 / 9.4 / 7.0.
  */
 val VaultDarkPalette = NeumPalette(
     name = "Dark",
@@ -83,8 +83,8 @@ val VaultDarkPalette = NeumPalette(
 /**
  * Light theme: neutral grey page (`#F7F7F9`) with pure-white cards, so a card is
  * unmistakable without any shadow at all, and a deep blue primary.
- * Measured worst-case on page / card / container: primary text 16.6 / 17.8 / 14.7,
- * secondary 8.3 / 8.9 / 7.3, tertiary 5.9 / 6.3 / 5.2, accent ink 6.0 / 6.5 / 5.4.
+ * Measured on page / card / container: primary text 16.6 / 17.8 / 13.6,
+ * secondary 8.3 / 8.9 / 6.8, tertiary 5.9 / 6.3 / 4.8, accent ink 6.0 / 6.5 / 5.0.
  */
 val VaultLightPalette = NeumPalette(
     name = "Light",
@@ -99,8 +99,8 @@ val VaultLightPalette = NeumPalette(
     textPrimary = Color(0xFF15181E),
     textSecondary = Color(0xFF454A58),
     textTertiary = Color(0xFF5A6070),
-    success = Color(0xFF0E7A3E),
-    warning = Color(0xFF8A5A00),
+    success = Color(0xFF0B6E35),
+    warning = Color(0xFF7E5400),
     danger = Color(0xFFB3261E),
     isLight = true,
     shimmer = listOf(
@@ -167,7 +167,7 @@ fun NeumPalette.categoryAccent(category: com.aegisvault.app.domain.model.VaultCa
     when (category) {
         com.aegisvault.app.domain.model.VaultCategory.PHOTOS -> accent
         com.aegisvault.app.domain.model.VaultCategory.VIDEOS ->
-            if (isLight) Color(0xFFB34700) else Color(0xFFF0A868)
+            if (isLight) Color(0xFFA33F00) else Color(0xFFF0A868)
         com.aegisvault.app.domain.model.VaultCategory.DOCS ->
             if (isLight) Color(0xFF00696D) else Color(0xFF7ED3D9)
         com.aegisvault.app.domain.model.VaultCategory.APKS -> success
