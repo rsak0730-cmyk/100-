@@ -164,6 +164,8 @@ fun AegisNavHost(
     onRequestPickKind: (PickKind) -> Unit = { onRequestPickFiles() },
     sharedUris: List<String>,
     onConsumeSharedUris: () -> Unit,
+    externalTab: String? = null,
+    onConsumeExternalTab: () -> Unit = {},
     modifier: Modifier = Modifier,
     navController: NavHostController = rememberNavController(),
 ) {
@@ -312,6 +314,28 @@ fun AegisNavHost(
                 launchSingleTop = true
                 restoreState = true
             }
+        }
+    }
+
+    // Launcher-shortcut deep links: held until the vault is unlocked (the
+    // shortcut may cold-start the app onto the lock screen), then routed to
+    // the matching tab exactly once.
+    LaunchedEffect(unlockState.unlocked, externalTab) {
+        val tab = externalTab
+        if (tab != null && unlockState.unlocked) {
+            val route = when (tab) {
+                "upload" -> Routes.TIMELINE
+                "download" -> Routes.DOWNLOAD
+                else -> Routes.VAULT
+            }
+            if (navController.currentDestination?.route != route) {
+                navController.navigate(route) {
+                    popUpTo(Routes.VAULT) { saveState = true }
+                    launchSingleTop = true
+                    restoreState = true
+                }
+            }
+            onConsumeExternalTab()
         }
     }
 

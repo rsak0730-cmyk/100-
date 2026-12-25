@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="tab_upload"
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_upload"
+        android:shortcutShortLabel="Upload"
+        android:shortcutLongLabel="Open the Upload center">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="com.aegisvault.app"
+            android:targetClass="com.aegisvault.app.MainActivity">
+            <extra android:name="open_tab" android:value="upload" />
+        </intent>
+    </shortcut>
+    <shortcut
+        android:shortcutId="tab_download"
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_download"
+        android:shortcutShortLabel="Download"
+        android:shortcutLongLabel="Open the Download center">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="com.aegisvault.app"
+            android:targetClass="com.aegisvault.app.MainActivity">
+            <extra android:name="open_tab" android:value="download" />
+        </intent>
+    </shortcut>
+    <shortcut
+        android:shortcutId="tab_home"
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_home"
+        android:shortcutShortLabel="Home"
+        android:shortcutLongLabel="Open Home">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="com.aegisvault.app"
+            android:targetClass="com.aegisvault.app.MainActivity">
+            <extra android:name="open_tab" android:value="home" />
+        </intent>
+    </shortcut>
+</shortcuts>

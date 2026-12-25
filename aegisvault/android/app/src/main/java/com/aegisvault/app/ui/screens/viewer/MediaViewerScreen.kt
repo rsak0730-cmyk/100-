@@ -1,5 +1,7 @@
 package com.aegisvault.app.ui.screens.viewer
 
+import android.app.PictureInPictureParams
+import android.util.Rational
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
@@ -635,6 +637,7 @@ private fun ExoVideoSurface(
     // A playback failure used to leave a black rectangle and nothing else. Keep the
     // reason so it can be shown (and reported) instead of guessed at.
     val failure = remember(player) { androidx.compose.runtime.mutableStateOf<String?>(null) }
+    var hasVideoTrack by remember(player) { mutableStateOf(false) }
 
     androidx.compose.runtime.DisposableEffect(player) {
         val listener = object : androidx.media3.common.Player.Listener {
@@ -643,6 +646,9 @@ private fun ExoVideoSurface(
                     (error.cause?.message ?: error.message ?: "unknown error")
             }
             override fun onTracksChanged(tracks: androidx.media3.common.Tracks) {
+                hasVideoTrack = tracks.groups.any {
+                    it.type == androidx.media3.common.C.TRACK_TYPE_VIDEO
+                }
                 // The container opened but no video decoder on this phone accepts the video
                 // stream (HEVC or AV1 on an older chip, 10-bit colour...). ExoPlayer then
                 // plays the sound over a black screen and raises no error at all.
@@ -700,6 +706,34 @@ private fun ExoVideoSurface(
             },
             modifier = Modifier.fillMaxSize(),
         )
+        // Picture-in-Picture (video only; the player is not lifecycle-bound,
+        // so playback continues in the floating window).
+        if (hasVideoTrack) {
+            NeumChip(
+                label = "PiP",
+                selected = false,
+                onClick = {
+                    val activity = context as? android.app.Activity
+                    val videoSize = player.videoSize
+                    val ratio = if (videoSize.width > 0 && videoSize.height > 0) {
+                        Rational(videoSize.width, videoSize.height)
+                    } else {
+                        Rational(16, 9)
+                    }
+                    runCatching {
+                        activity?.enterPictureInPictureMode(
+                            PictureInPictureParams.Builder()
+                                .setAspectRatio(ratio)
+                                .build(),
+                        )
+                    }
+                },
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .padding(10.dp),
+            )
+        }
+
         // Speed cycling (pitch preserved: this is film/speech, not music).
         NeumChip(
             label = if (speedPresets[speedIndex] % 1f == 0f) {

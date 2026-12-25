@@ -94,6 +94,9 @@ class MainActivity : AppCompatActivity() {
     /** URIs handed over by the share sheet, in the order the user shared them. */
     private var sharedUris by mutableStateOf<List<String>>(emptyList())
 
+    /** Deep-link tab from a launcher shortcut (`open_tab` extra), consumed by the nav host. */
+    private var externalTab by mutableStateOf<String?>(null)
+
     /** The active neomorphic theme; null until DataStore answers (one frame). */
     private var themeMode by mutableStateOf<ThemeMode?>(null)
 
@@ -121,6 +124,7 @@ class MainActivity : AppCompatActivity() {
         // The window must be secure before any content is measured, otherwise the
         // recents thumbnail captures the first frame.
         ScreenGuard.enable(this)
+        externalTab = intent.getStringExtra(EXTRA_OPEN_TAB)
 
         // Start following the persisted theme immediately, before the early-exit
         // screens below compose, so they render in the saved appearance instead
@@ -200,6 +204,8 @@ class MainActivity : AppCompatActivity() {
                         onBiometricRequest = ::promptBiometrics,
                         onRequestPickFiles = ::openDocumentPicker,
                         onRequestPickKind = { kind -> openPickerForKind(kind) },
+                        externalTab = externalTab,
+                        onConsumeExternalTab = { externalTab = null },
                         sharedUris = sharedUris,
                         onConsumeSharedUris = { sharedUris = emptyList() },
                     )
@@ -276,6 +282,7 @@ class MainActivity : AppCompatActivity() {
         // A second share while the app is already open must not be dropped.
         val incoming = extractSharedUris(intent)
         if (incoming.isNotEmpty()) sharedUris = incoming
+        intent.getStringExtra(EXTRA_OPEN_TAB)?.let { externalTab = it }
     }
 
     // ------------------------------------------------------------------
@@ -653,6 +660,7 @@ class MainActivity : AppCompatActivity() {
         const val TAG = "MainActivity"
         const val MAX_PICK = 40
         const val MAX_FOLDER_FILES = 500
+        const val EXTRA_OPEN_TAB = "open_tab"
     }
 }
 
