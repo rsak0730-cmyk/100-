@@ -51,6 +51,14 @@ services:
       # Bearer token the Android app sends. 16+ chars; any random hex is fine.
       - key: VAULT_API_SECRET
         sync: false
+      # Firebase project id for Batch 2 account auth (/auth/session).
+      # Optional now: leave unset until Firebase is configured; the bridge
+      # answers AUTH_NOT_CONFIGURED and keeps the shared-secret gate.
+      - key: FIREBASE_PROJECT_ID
+        sync: false
+      # Only set true after the existing-owner migration (FIREBASE_SETUP.md).
+      - key: AUTH_REQUIRED
+        value: "false"
 
       # ---- tuning (safe to bake in) --------------------------------------
       - key: NODE_VERSION

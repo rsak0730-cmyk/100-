@@ -1,12 +1,15 @@
 # TELEVAULT × Firebase — setup guide
 
-Status: **Batch 1 (Android foundation) shipped.** The liquid sign-in UI and
-auth abstraction are in the app; Firebase itself is **not yet configured**
-(no `google-services.json` in the repo), so the app currently uses the
-local demo (mock) provider behind Settings → *Liquid sign-in preview*.
-Backend account endpoints + Firebase ID-token verification are Batch 2.
-Mandatory sign-in (gate in front of vault unlock) stays **off** until the
-existing-owner migration completes.
+Status: **Batch 1 (Android) + Batch 2 (backend auth) shipped, both gated
+off by default.** The liquid sign-in UI and auth abstraction are in the
+app; the bridge can now verify Firebase ID tokens and issue short-lived
+TELEVAULT sessions. Firebase itself is **not yet configured** (no
+`google-services.json` in the repo, no `FIREBASE_PROJECT_ID` on the
+server), so the app still uses the local demo (mock) provider behind
+Settings → *Liquid sign-in preview*, and the bridge keeps its legacy
+shared-secret gate. Mandatory sign-in stays **off** until the
+existing-owner migration completes and the Android client sends session
+tokens (Batch 3).
 
 ## Audit facts (from the repo)
 
@@ -60,22 +63,49 @@ locally and in CI so fingerprints are stable.
 5. Optional but recommended: **App Check** (Play Integrity) before any
    public release.
 
-## Backend (Batch 2 — not yet implemented)
+## Backend (Batch 2 — implemented, gated off)
 
-Planned environment variables for the Node bridge (Render dashboard →
-Environment). **Do not set these until the backend batch ships** — the
-current bridge ignores them:
+The bridge now ships the full account-auth surface in
+`aegisvault/server/src/auth/` + `src/store/AccountStore.js`:
+
+- `POST /auth/session` — accepts a Firebase **ID token only**, verifies it
+  server-side (RS256 signature against Google's published SecureToken
+  certificates; issuer, audience, expiry, issued-at checked against
+  `FIREBASE_PROJECT_ID`), keys the account by the verified UID claim —
+  never by a client-supplied id or by email — and issues a short-lived
+  TELEVAULT session: opaque access token (1h, stored SHA-256-hashed) +
+  rotating single-use refresh token (30d). Reuse of a rotated refresh
+  token revokes every session for that account.
+- `POST /auth/refresh`, `POST /auth/logout`, `POST /auth/logout-all`,
+  `GET /auth/me`, `GET /auth/devices` — renewal, revocation, device list.
+- `PUT/GET /auth/recovery-envelope` — per-account slot for the OPAQUE
+  client-encrypted recovery envelope. The server stores ciphertext it
+  cannot decrypt; the key material never leaves the device.
+- Without `FIREBASE_PROJECT_ID`, `POST /auth/session` answers
+  `501 AUTH_NOT_CONFIGURED` and everything else is unchanged.
+
+Verification uses Google's public signing certificates with `node:crypto`
+(zero new dependencies, nothing to install). The Admin SDK is **not**
+required for verification; it becomes necessary only for later user
+management (explicit account linking, refresh-token revocation at
+Firebase level, disabling users). If/when added, its service-account key
+lives only in the Render dashboard env — never in git.
+
+Environment variables (Render dashboard → Environment):
 
 | Variable | Purpose |
 |---|---|
-| `FIREBASE_PROJECT_ID` | Verifies ID-token audience/issuer |
-| `FIREBASE_SERVICE_ACCOUNT_JSON` | Admin SDK credentials (secret — Render env only, never git) |
-| `AUTH_REQUIRED` | `true` only after existing-owner migration succeeds |
+| `FIREBASE_PROJECT_ID` | Required to enable `/auth/session`; token audience/issuer |
+| `AUTH_REQUIRED` | `true` only after existing-owner migration: vault routes then require TELEVAULT sessions and reject the legacy secret |
+| `AUTH_ACCESS_TTL_SEC` | Access-token lifetime (default 3600) |
+| `AUTH_REFRESH_TTL_SEC` | Refresh-token lifetime (default 2592000 = 30d) |
 
-The backend will verify Firebase ID tokens (issuer, audience, expiry)
-with the Admin SDK before issuing short-lived TELEVAULT sessions, and
-will enforce per-account isolation on every endpoint. Until then the
-bridge keeps its existing single-owner bearer model.
+**Still deferred (Batch 2b/3, deliberately):** per-item ownership
+enforcement on the existing vault routes (needs an `owner_id` migration
+on the deployed database plus the client sending session tokens —
+Batch 3), account linking by verified provider identity, and the
+existing-owner migration flow itself. Until those ship, do NOT set
+`AUTH_REQUIRED=true` on the live bridge.
 
 ## Existing-owner migration (planned, gated)
 

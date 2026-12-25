@@ -33,12 +33,12 @@ export function baseConfig(overrides = {}) {
   };
 }
 
-export function buildApp(overrides = {}) {
+export function buildApp(overrides = {}, deps = {}) {
   const config = baseConfig(overrides);
   const store = new FileVaultStore();
   const { client, gateway } = createFakeGateway();
   const tempStorage = createTempStorage({ ttlMs: config.limits.tempDirTtlMs });
-  const app = createApp({ config, store, gateway, tempStorage });
+  const app = createApp({ config, store, gateway, tempStorage, ...deps });
   return { app, store, gateway, client, config, tempStorage };
 }
 

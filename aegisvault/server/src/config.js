@@ -49,6 +49,15 @@ function readInt(name, { required = false, fallback, min, max } = {}) {
   return value;
 }
 
+function readBool(name, { fallback = false } = {}) {
+  const raw = process.env[name];
+  if (raw === undefined || raw === null || String(raw).trim() === '') return fallback;
+  const v = String(raw).trim().toLowerCase();
+  if (['1', 'true', 'yes', 'on'].includes(v)) return true;
+  if (['0', 'false', 'no', 'off'].includes(v)) return false;
+  throw new Error(`Environment variable ${name} must be a boolean (true/false), got "${raw}"`);
+}
+
 function parseChannelId(raw) {
   if (!raw) throw new Error('TG_CHANNEL_ID is required');
   const trimmed = raw.trim();
@@ -173,6 +182,21 @@ export function loadConfig(env = process.env) {
       fallback: isProduction ? '' : DEFAULTS.CORS_ORIGIN,
     });
 
+    // ---- Firebase account auth (Batch 2) --------------------------------
+    // Off by default: the bridge keeps its single-owner bearer-secret model
+    // until the existing-owner migration has run (see FIREBASE_SETUP.md).
+    // AUTH_REQUIRED=true switches vault routes to short-lived TELEVAULT
+    // sessions exchanged for verified Firebase ID tokens, and fails fast
+    // here if the verification key configuration is missing.
+    const authRequired = readBool('AUTH_REQUIRED', { fallback: false });
+    const firebaseProjectId = readString('FIREBASE_PROJECT_ID', { required: false });
+    if (authRequired && !firebaseProjectId) {
+      throw new Error(
+        'AUTH_REQUIRED=true requires FIREBASE_PROJECT_ID (the Firebase project ' +
+          'whose ID tokens the bridge verifies). Set it in the Render dashboard.',
+      );
+    }
+
     return Object.freeze({
       port,
       apiBasePath: '/',
@@ -237,6 +261,14 @@ export function loadConfig(env = process.env) {
           min: 60000,
           max: 86400000,
         }),
+      }),
+      auth: Object.freeze({
+        // When true, vault routes require a TELEVAULT session token issued
+        // by POST /auth/session instead of the legacy shared secret.
+        required: authRequired,
+        firebaseProjectId,
+        accessTtlSec: readInt('AUTH_ACCESS_TTL_SEC', { fallback: 3600, min: 60, max: 86400 }),
+        refreshTtlSec: readInt('AUTH_REFRESH_TTL_SEC', { fallback: 2592000, min: 3600, max: 7776000 }),
       }),
       logLevel: readString('LOG_LEVEL', { required: false, fallback: DEFAULTS.LOG_LEVEL }),
       nodeEnv: process.env.NODE_ENV ?? 'development',

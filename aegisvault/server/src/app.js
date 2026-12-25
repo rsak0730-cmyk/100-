@@ -16,6 +16,11 @@ import { createBackupRouter } from './routes/backup.js';
 import { createKeyBackupRouter } from './routes/keyBackup.js';
 import { createKeyBackupStore } from './store/KeyBackupStore.js';
 import { createAuthMiddleware } from './middleware/auth.js';
+import { createVaultAuthMiddleware } from './middleware/sessionAuth.js';
+import { createAccountStore } from './store/AccountStore.js';
+import { createIdTokenVerifier } from './auth/idTokenVerifier.js';
+import { createSessionService } from './auth/sessionService.js';
+import { createAuthRouter } from './routes/auth.js';
 import { createRateLimiter } from './middleware/rateLimit.js';
 import { requestLog } from './middleware/requestLog.js';
 import { errorHandler, notFoundHandler } from './middleware/errors.js';
@@ -32,7 +37,7 @@ import { resolveDependency } from './lib/ready.js';
  * @param {object | Promise<object>} deps.gateway same contract as `store`
  * @param {ReturnType<import('./services/tempStorage.js').createTempStorage>} deps.tempStorage
  */
-export function createApp({ config, store: storeDep, gateway: gatewayDep, tempStorage, keyBackupStore: keyBackupStoreDep }) {
+export function createApp({ config, store: storeDep, gateway: gatewayDep, tempStorage, keyBackupStore: keyBackupStoreDep, accountStore: accountStoreDep, idTokenVerifier: idTokenVerifierDep }) {
   // Boot order on Render means the listener exists before these are connected.
   // Passing a promise keeps the port answering (/ping) while Supabase and the
   // MTProto session are still opening.
@@ -91,10 +96,35 @@ export function createApp({ config, store: storeDep, gateway: gatewayDep, tempSt
   // /ping must never require a token: the Android app calls it on unlock to
   // wake a sleeping Render instance.
   const { ping, health } = createHealthHandlers({ store, gateway, config, startedAt: Date.now() });
+  // Account auth (Batch 2). Defaults keep today's behaviour exactly: with
+  // AUTH_REQUIRED unset the vault routes use the legacy shared secret and
+  // /auth/* simply reports AUTH_NOT_CONFIGURED until a Firebase project id
+  // is set. Both collaborators are injectable for tests.
+  const accountStore = accountStoreDep ?? createAccountStore(config);
+  const idTokenVerifier =
+    idTokenVerifierDep === undefined
+      ? createIdTokenVerifier({ projectId: config.auth?.firebaseProjectId })
+      : idTokenVerifierDep;
+  const sessionService = createSessionService({
+    verifier: idTokenVerifier,
+    store: accountStore,
+    accessTtlSec: config.auth?.accessTtlSec,
+    refreshTtlSec: config.auth?.refreshTtlSec,
+  });
+
   app.get('/ping', ping);
 
+  // Account sign-in + TELEVAULT sessions. Mounted before the authenticated
+  // block because the router enforces its own per-route auth; the exchange
+  // endpoint is tightly rate-limited (it is the credential-stuffing target).
+  app.use(
+    '/auth',
+    createRateLimiter({ windowMs: 60_000, max: 30 }),
+    createAuthRouter({ config, sessionService }),
+  );
+
   // ---- authenticated ---------------------------------------------------
-  const auth = createAuthMiddleware(config.vaultSecret);
+  const auth = createVaultAuthMiddleware({ config, sessionService });
   const limiter = createRateLimiter({ windowMs: 60_000, max: 600 });
 
   // Streaming is deliberately limited per IP but generously enough for
@@ -139,6 +169,14 @@ export function createApp({ config, store: storeDep, gateway: gatewayDep, tempSt
       service: 'aegisvault-bridge',
       endpoints: [
         'GET /ping',
+        'POST /auth/session',
+        'POST /auth/refresh',
+        'POST /auth/logout',
+        'POST /auth/logout-all',
+        'GET /auth/me',
+        'GET /auth/devices',
+        'PUT /auth/recovery-envelope',
+        'GET /auth/recovery-envelope',
         'GET /health',
         'POST /upload',
         'GET /stream/:messageId',

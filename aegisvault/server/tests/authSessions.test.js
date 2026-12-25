@@ -1,0 +1,273 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+
+import { buildApp, listen, TEST_SECRET } from './helpers/buildApp.js';
+import { createMemoryAccountStore } from '../src/store/AccountStore.js';
+import { IdTokenError } from '../src/auth/idTokenVerifier.js';
+
+/** Fake Firebase verifier: token string -> verified claims, like the real one. */
+function fakeVerifier() {
+  const users = {
+    'token-ada': {
+      uid: 'uid-ada',
+      email: 'shared@example.com',
+      emailVerified: true,
+      providers: ['password'],
+    },
+    // Same email, different provider UID: must stay a SEPARATE account.
+    'token-grace': {
+      uid: 'uid-grace',
+      email: 'shared@example.com',
+      emailVerified: true,
+      providers: ['google.com'],
+    },
+  };
+  return {
+    async verifyIdToken(token) {
+      const user = users[token];
+      if (!user) throw new IdTokenError('TOKEN_SIGNATURE_INVALID', 'bad token');
+      return { ...user, authTimeMs: Date.now(), expiresAtMs: Date.now() + 3_600_000 };
+    },
+  };
+}
+
+async function exchange(baseUrl, idToken) {
+  const res = await fetch(`${baseUrl}/auth/session`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ idToken, deviceLabel: 'Galaxy A14 5G' }),
+  });
+  return { status: res.status, body: res.status === 204 ? null : await res.json().catch(() => null) };
+}
+
+async function call(baseUrl, path, { method = 'GET', token, body } = {}) {
+  const res = await fetch(`${baseUrl}${path}`, {
+    method,
+    headers: {
+      ...(token ? { authorization: `Bearer ${token}` } : {}),
+      ...(body ? { 'content-type': 'application/json' } : {}),
+    },
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  return { status: res.status, body: res.status === 204 ? null : await res.json().catch(() => null) };
+}
+
+test('exchange rejects bad tokens and accepts verified ones', async () => {
+  const { app } = buildApp({}, {
+    accountStore: createMemoryAccountStore(),
+    idTokenVerifier: fakeVerifier(),
+  });
+  const { baseUrl, close } = await listen(app);
+  try {
+    const bad = await exchange(baseUrl, 'token-forged');
+    assert.equal(bad.status, 401);
+
+    const good = await exchange(baseUrl, 'token-ada');
+    assert.equal(good.status, 200);
+    assert.equal(good.body.account.email, 'shared@example.com');
+    assert.ok(good.body.accessToken);
+    assert.ok(good.body.refreshToken);
+    assert.notEqual(good.body.accessToken, good.body.refreshToken);
+
+    const me = await call(baseUrl, '/auth/me', { token: good.body.accessToken });
+    assert.equal(me.status, 200);
+    assert.deepEqual(me.body.account, good.body.account);
+
+    const unauthenticated = await call(baseUrl, '/auth/me');
+    assert.equal(unauthenticated.status, 401);
+  } finally {
+    await close();
+  }
+});
+
+test('unconfigured verifier reports 501 instead of trusting the client', async () => {
+  const { app } = buildApp({}, {
+    accountStore: createMemoryAccountStore(),
+    idTokenVerifier: null,
+  });
+  const { baseUrl, close } = await listen(app);
+  try {
+    const res = await exchange(baseUrl, 'token-ada');
+    assert.equal(res.status, 501);
+    assert.equal(res.body.error.code, 'AUTH_NOT_CONFIGURED');
+  } finally {
+    await close();
+  }
+});
+
+test('accounts are keyed by verified UID, never merged by email', async () => {
+  const { app } = buildApp({}, {
+    accountStore: createMemoryAccountStore(),
+    idTokenVerifier: fakeVerifier(),
+  });
+  const { baseUrl, close } = await listen(app);
+  try {
+    const ada = await exchange(baseUrl, 'token-ada');
+    const grace = await exchange(baseUrl, 'token-grace');
+    assert.equal(ada.status, 200);
+    assert.equal(grace.status, 200);
+    assert.equal(ada.body.account.email, grace.body.account.email);
+    assert.notEqual(ada.body.account.id, grace.body.account.id);
+
+    // Re-exchange for the same UID returns the SAME account.
+    const adaAgain = await exchange(baseUrl, 'token-ada');
+    assert.equal(adaAgain.body.account.id, ada.body.account.id);
+  } finally {
+    await close();
+  }
+});
+
+test('refresh rotates tokens; reuse of a rotated token revokes everything', async () => {
+  const { app } = buildApp({}, {
+    accountStore: createMemoryAccountStore(),
+    idTokenVerifier: fakeVerifier(),
+  });
+  const { baseUrl, close } = await listen(app);
+  try {
+    const first = await exchange(baseUrl, 'token-ada');
+    const rotated = await call(baseUrl, '/auth/refresh', {
+      method: 'POST',
+      body: { refreshToken: first.body.refreshToken },
+    });
+    assert.equal(rotated.status, 200);
+    assert.notEqual(rotated.body.accessToken, first.body.accessToken);
+    assert.notEqual(rotated.body.refreshToken, first.body.refreshToken);
+
+    // Old access token is retired with the old refresh token.
+    const stale = await call(baseUrl, '/auth/me', { token: first.body.accessToken });
+    assert.equal(stale.status, 401);
+    const fresh = await call(baseUrl, '/auth/me', { token: rotated.body.accessToken });
+    assert.equal(fresh.status, 200);
+
+    // Replaying the rotated-out refresh token = theft signal: revoke all.
+    const replay = await call(baseUrl, '/auth/refresh', {
+      method: 'POST',
+      body: { refreshToken: first.body.refreshToken },
+    });
+    assert.equal(replay.status, 401);
+    const afterRevoke = await call(baseUrl, '/auth/me', { token: rotated.body.accessToken });
+    assert.equal(afterRevoke.status, 401);
+  } finally {
+    await close();
+  }
+});
+
+test('logout revokes one session; logout-all revokes every device', async () => {
+  const { app } = buildApp({}, {
+    accountStore: createMemoryAccountStore(),
+    idTokenVerifier: fakeVerifier(),
+  });
+  const { baseUrl, close } = await listen(app);
+  try {
+    const phone = await exchange(baseUrl, 'token-ada');
+    const tablet = await exchange(baseUrl, 'token-ada');
+
+    const devices = await call(baseUrl, '/auth/devices', { token: phone.body.accessToken });
+    assert.equal(devices.status, 200);
+    assert.equal(devices.body.devices.length, 2);
+
+    const out = await call(baseUrl, '/auth/logout', {
+      method: 'POST',
+      token: phone.body.accessToken,
+    });
+    assert.equal(out.status, 204);
+    assert.equal((await call(baseUrl, '/auth/me', { token: phone.body.accessToken })).status, 401);
+    // The other device still works.
+    assert.equal((await call(baseUrl, '/auth/me', { token: tablet.body.accessToken })).status, 200);
+
+    const all = await call(baseUrl, '/auth/logout-all', {
+      method: 'POST',
+      token: tablet.body.accessToken,
+    });
+    assert.equal(all.status, 200);
+    assert.equal((await call(baseUrl, '/auth/me', { token: tablet.body.accessToken })).status, 401);
+  } finally {
+    await close();
+  }
+});
+
+test('recovery envelope round-trips opaquely per account', async () => {
+  const { app } = buildApp({}, {
+    accountStore: createMemoryAccountStore(),
+    idTokenVerifier: fakeVerifier(),
+  });
+  const { baseUrl, close } = await listen(app);
+  try {
+    const ada = await exchange(baseUrl, 'token-ada');
+
+    const missing = await call(baseUrl, '/auth/recovery-envelope', { token: ada.body.accessToken });
+    assert.equal(missing.status, 404);
+    assert.equal(missing.body.error.code, 'NO_RECOVERY_ENVELOPE');
+
+    const put = await call(baseUrl, '/auth/recovery-envelope', {
+      method: 'PUT',
+      token: ada.body.accessToken,
+      body: { envelope: 'opaque-ciphertext-blob' },
+    });
+    assert.equal(put.status, 200);
+    assert.ok(put.body.sha256);
+
+    const got = await call(baseUrl, '/auth/recovery-envelope', { token: ada.body.accessToken });
+    assert.equal(got.status, 200);
+    assert.equal(got.body.envelope, 'opaque-ciphertext-blob');
+
+    // A different account cannot read Ada's envelope.
+    const grace = await exchange(baseUrl, 'token-grace');
+    const graceView = await call(baseUrl, '/auth/recovery-envelope', {
+      token: grace.body.accessToken,
+    });
+    assert.equal(graceView.status, 404);
+
+    // No session, no envelope write.
+    const anon = await call(baseUrl, '/auth/recovery-envelope', {
+      method: 'PUT',
+      body: { envelope: 'x' },
+    });
+    assert.equal(anon.status, 401);
+  } finally {
+    await close();
+  }
+});
+
+test('AUTH_REQUIRED mode rejects the legacy secret on vault routes', async () => {
+  const { app } = buildApp(
+    {
+      auth: {
+        required: true,
+        firebaseProjectId: 'demo-project',
+        accessTtlSec: 3600,
+        refreshTtlSec: 2592000,
+      },
+    },
+    {
+      accountStore: createMemoryAccountStore(),
+      idTokenVerifier: fakeVerifier(),
+    },
+  );
+  const { baseUrl, close } = await listen(app);
+  try {
+    const legacy = await call(baseUrl, '/items', { token: TEST_SECRET });
+    assert.equal(legacy.status, 401);
+
+    const session = await exchange(baseUrl, 'token-ada');
+    assert.equal(session.status, 200);
+    const withSession = await call(baseUrl, '/items', { token: session.body.accessToken });
+    assert.equal(withSession.status, 200);
+  } finally {
+    await close();
+  }
+});
+
+test('default mode keeps legacy secret behaviour on vault routes', async () => {
+  const { app } = buildApp({}, {
+    accountStore: createMemoryAccountStore(),
+    idTokenVerifier: fakeVerifier(),
+  });
+  const { baseUrl, close } = await listen(app);
+  try {
+    const legacy = await call(baseUrl, '/items', { token: TEST_SECRET });
+    assert.equal(legacy.status, 200);
+  } finally {
+    await close();
+  }
+});
