@@ -83,6 +83,31 @@ upgrade these items to verified.
 - [ ] BLOCKED — Bridge deployed from this branch (Render pin still points
       at `arena/a06d99f3-100`; needs owner action).
 
+## TELEVAULT transformation surfaces (`7e088a2`–`c0ae288`, CI `51802493643`)
+
+- [ ] BLOCKED — Bottom bar shows exactly Home/Upload/Download; badges track
+      active uploads/downloads; tab state (scroll/filter) survives switches.
+- [ ] BLOCKED — Download center: choose a SAF folder, download lands there;
+      switch back to Downloads/AegisVault; deny/revoke grant mid-queue.
+- [ ] BLOCKED — Upload center chips: Photos/Videos (photo picker), Audio and
+      Documents (typed document picker), Folder (tree walk uploads nested
+      files, originals untouched), All files. Cancel each picker cleanly.
+- [ ] BLOCKED — Home: storage strip totals vs. filtered views; Files,
+      Favorites (toggle in item sheet), Recent chips; Continue row resumes
+      a part-watched video / part-listened track at the saved position;
+      Recently opened order after opening several files.
+- [ ] BLOCKED — Player: cover-tint wash changes per track, freezes when
+      paused / with animator scale off; speed chip cycles and persists in
+      the published state; mini-player swipes (prev/next/expand).
+- [ ] BLOCKED — Photo viewer: prev/next + counter, slideshow auto-advance,
+      double-tap zoom toggle, bitmap churn while paging 20+ photos.
+- [ ] BLOCKED — Video: PiP enter/exit keeps playing; speed chip preserves
+      pitch; Retry recovers from a dropped stream; position restores.
+- [ ] BLOCKED — Settings concurrency 1/3/10 changes live throughput;
+      large (>512 MB) upload still serializes at any setting.
+- [ ] BLOCKED — Launcher shortcuts land on the right tab after unlock,
+      including cold start onto the lock screen.
+
 ## How to run these
 
 1. Install `app-debug.apk` from the `apk-latest` GitHub release.

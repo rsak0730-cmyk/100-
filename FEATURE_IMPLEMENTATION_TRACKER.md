@@ -5,7 +5,7 @@ below; duplicates merged, unique items preserved). Statuses:
 PLANNED · IN PROGRESS · IMPLEMENTED · TESTED LOCALLY · CI VERIFIED ·
 RUNTIME VERIFIED · BLOCKED · DEFERRED.
 
-Last updated: 2026-12-25 · Branch `arena/6a310c89-100` @ `7fb65b1` + dedicated-record commit.
+Last updated: 2026-12-25 · Branch `arena/6a310c89-100` @ `c0ae288` (TELEVAULT transformation batches `7e088a2`–`c0ae288`).
 
 ## Shipped & verified (automated)
 
@@ -21,6 +21,17 @@ Last updated: 2026-12-25 · Branch `arena/6a310c89-100` @ `7fb65b1` + dedicated-
 | Auth phases + polled presence + `commit()` key saves | CI VERIFIED (automated) | `7fb65b1`, CI 51789584290; `AuthPhasePolicyTest` ×6; device: PENDING |
 | Dedicated `vault_key_backup` record, transactional rotation, `/previous` rollback endpoints, client rollback-to-previous | CI VERIFIED (automated) | `89a50fc`/`d565884`; backend CI 51791083897 (172/172), Android CI success; Postgres path unexercised locally |
 | Optional recovery key (Settings, shown once) | CI VERIFIED (automated) | create/rotate/restore paths unit-tested |
+| Three-tab navigation Home/Upload/Download; Settings/Lock/Music via Home | CI VERIFIED (automated) | `7e088a2`, CI `51802493643`; device: PENDING |
+| Download center: SAF destination picker, overall progress, history sections | CI VERIFIED (automated) | `7e088a2`; SAF write path device: PENDING |
+| Home library sections Files/Favorites/Recent + storage strip + last sync | CI VERIFIED (automated) | `7e088a2`/`3f7c35b`; favorites = reserved tag, no schema change |
+| Continue Watching/Listening (encrypted positions store, codec tested) | CI VERIFIED (automated) | `6e7aea7`; `PlaybackPositionsCodecTest` ×5; resume UX device: PENDING |
+| Liquid player backdrop (async dominant colour, reduced-motion aware) + speed chip | CI VERIFIED (automated) | `6e7aea7`; visual device: PENDING |
+| Typed upload pickers (Photos/Videos/Audio/Documents/Folder/All) | CI VERIFIED (automated) | `6e7aea7`/`3f7c35b`; system picker behaviour device: PENDING |
+| Photo paging + slideshow + double-tap zoom; recycle-on-load | CI VERIFIED (automated) | `80eae7a`; device: PENDING |
+| Live transfer concurrency 1–10 (DynamicSemaphore) | CI VERIFIED (automated) | `14f6254`; `DynamicSemaphoreTest` ×3 |
+| Video PiP + launcher shortcuts to tabs | CI VERIFIED (automated) | `2b46c4a` (+ string-resource fix `c0ae288`); device: PENDING |
+| Recently opened row (viewer-recorded, ids only) | CI VERIFIED (automated) | `c0ae288`; device: PENDING |
+| Mini-player swipe gestures (prev/next/expand) | CI VERIFIED (automated) | `3f7c35b`; device: PENDING |
 
 Exact counts will be replaced by CI-verified numbers after the auth-phase
 commit's runs complete; do not treat this file as runtime evidence.

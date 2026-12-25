@@ -82,33 +82,43 @@ survives client restarts and drops, but expires after idle TTL or a
 bridge restart (ephemeral disk) and then starts fresh; complete
 refuses unless spooled bytes match exactly.
 Still open: streaming URI→encrypt to halve upload peak disk (Phase 2
-note), explicit SAF-destination picker (Phase 4), device/runtime
-validation of all of the above.
+note), device/runtime validation of all of the above. Since closed:
+typed upload pickers + folder import (Upload center chips, `6e7aea7`/
+`3f7c35b`), live concurrency setting 1–10 (`14f6254`).
 
-## Phase 4 — Original-quality downloads — MOSTLY IMPLEMENTED (CI `51799242139`)
+## Phase 4 — Original-quality downloads — IMPLEMENTED (CI `51802493643`)
 Engine, ≤10 concurrency, progress/speed/ETA, pause/resume/cancel/retry,
 FGS notifications, persisted history, split reassembly and per-part
-integrity are in (shared Phase 3 commits). Still open: explicit
-SAF-destination choice (downloads currently land in
-`Downloads/AegisVault` via MediaStore); open-in-native-app exists for
-completed downloads in the Downloads sheet.
+integrity are in (shared Phase 3 commits). Explicit destination choice
+shipped (`7e088a2`): the Download center picks a SAF tree (persisted
+grant, read per download) or keeps the default `Downloads/AegisVault`
+MediaStore path. Device/runtime validation still pending.
 
-## Phase 5 — Cloud gallery & streaming — PLANNED
-Thumbnail grid (GCM path ✅), lazy load, full-screen viewer (pinch/swipe),
-seekable original-quality video streaming, PiP, music playback (queue,
-background, media notification, artwork), document previews. Streaming
-crypto per STORAGE_AND_STREAMING_ARCHITECTURE (no unauthenticated
-plaintext to players).
+## Phase 5 — Cloud gallery & streaming — MOSTLY IMPLEMENTED (CI `51802493643`)
+Thumbnail grid (GCM path ✅), lazy load, full-screen viewer (pinch +
+double-tap zoom, photo paging + slideshow `80eae7a`), seekable
+original-quality video streaming, PiP button (`2b46c4a`), music playback
+(queue, background, media notification, artwork, lyrics, FX), document
+previews, Continue Watching/Listening positions and a liquid
+artwork-tinted player backdrop (`6e7aea7`). Remaining: swipe-to-page
+pole (buttons now), split-file player concatenation, subtitle/audio
+track pickers, seek thumbnails.
 
-## Phase 6 — Navigation & library — PLANNED
-Home / Upload / Download tabs; Home top-bar Settings+Lock; library =
-All/Photos/Videos/Music/Files/Search/Storage/Favorites/Recent/Folders.
+## Phase 6 — Navigation & library — IMPLEMENTED (CI `51802493643`)
+Exactly Home / Upload / Download tabs (`7e088a2`, badges for active
+transfers); Settings+Lock+Music+Trash in Home's top bar, Folders via the
+library row. Library = All/Photos/Videos/Music/Docs/Apps/Other/Files/
+Favorites/Recent chips, search, storage-health strip (totals + last
+sync), Continue + Recently opened rows (`6e7aea7`, `c0ae288`), grid/list,
+sort cycle. Launcher shortcuts deep-link to each tab (`2b46c4a`).
 
-## Phase 7 — File management — PLANNED
-Remote folders, rename/move/copy/delete, multi-select/batch, search,
-sort/filter, favorites/recent, trash+retention, duplicate detection
-(flag-only), properties, storage breakdown — all metadata-only, no
-payload downloads for organizing.
+## Phase 7 — File management — MOSTLY IMPLEMENTED
+Remote folders, rename/move/delete, multi-select/batch download+delete,
+search, sort/filter, favorites (reserved tag in the encrypted tags
+blob), recent, trash with restore/permanent-delete confirmations,
+duplicate-skip at pick + in-flight dedup, properties sheet — all
+metadata-only. Still open: copy (duplicate-to-folder), duplicate
+*flagging* report, pinned items (favorites cover the top case).
 
 ## Phase 8 — Encryption, auth & recovery — PLANNED (recovery ✅ done)
 Key recovery shipped (see DEVELOPMENT_ROADMAP history). Remaining:
