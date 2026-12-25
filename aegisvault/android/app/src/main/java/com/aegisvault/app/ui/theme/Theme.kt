@@ -56,10 +56,12 @@ object NeumTheme {
 /**
  * The complete, centralized Material 3 colour scheme for this palette.
  *
- * Every role is specified explicitly — including the surface containers, inverse
- * colours, fixed colours, scrim and surface dim/bright — so dialogs, sheets,
+ * Every role this Material 3 version exposes is specified explicitly — including
+ * the surface containers, inverse colours, scrim and surface dim/bright — so dialogs, sheets,
  * menus and snackbars (which paint container/inverse roles) match the page
- * instead of falling back to Material defaults that clash with it. `onPrimary`
+ * instead of falling back to Material defaults that clash with it. (The
+ * fixed-colour roles are not parameters of this version's scheme factories and
+ * take the Material defaults; no component here paints them.) `onPrimary`
  * is the paired ink for a filled primary (`#FFFFFF` on the light accent blue,
  * `#0B2240` on the dark one); both pairs clear 4.5:1, which the previous scheme
  * did not guarantee (it reused the page colour as `onPrimary`/`onError`).
@@ -103,18 +105,6 @@ internal fun NeumPalette.toColorScheme() =
             surfaceContainer = Color(0xFFECECF1),
             surfaceContainerHigh = Color(0xFFE6E7EC),
             surfaceContainerHighest = highlight,
-            primaryFixed = Color(0xFFDCE3FB),
-            onPrimaryFixed = Color(0xFF0C1F4D),
-            primaryFixedDim = Color(0xFFB7C6FF),
-            onPrimaryFixedVariant = Color(0xFF24437C),
-            secondaryFixed = Color(0xFFDFE3EC),
-            onSecondaryFixed = Color(0xFF181C26),
-            secondaryFixedDim = Color(0xFFC3C8D8),
-            onSecondaryFixedVariant = Color(0xFF3E475A),
-            tertiaryFixed = Color(0xFFF9EBC8),
-            onTertiaryFixed = Color(0xFF221A00),
-            tertiaryFixedDim = Color(0xFFE3C36A),
-            onTertiaryFixedVariant = Color(0xFF574400),
         )
     } else {
         darkColorScheme(
@@ -154,18 +144,6 @@ internal fun NeumPalette.toColorScheme() =
             surfaceContainer = Color(0xFF1E1F24),
             surfaceContainerHigh = Color(0xFF282A30),
             surfaceContainerHighest = highlight,
-            primaryFixed = Color(0xFFD9E2FF),
-            onPrimaryFixed = Color(0xFF001A42),
-            primaryFixedDim = Color(0xFFA8C4FA),
-            onPrimaryFixedVariant = Color(0xFF24437C),
-            secondaryFixed = Color(0xFFDAE2F9),
-            onSecondaryFixed = Color(0xFF131C2B),
-            secondaryFixedDim = Color(0xFFBEC6DC),
-            onSecondaryFixedVariant = Color(0xFF3E475A),
-            tertiaryFixed = Color(0xFFFFE9A8),
-            onTertiaryFixed = Color(0xFF221A00),
-            tertiaryFixedDim = Color(0xFFE3C36A),
-            onTertiaryFixedVariant = Color(0xFF574400),
         )
     }
 
