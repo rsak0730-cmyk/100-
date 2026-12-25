@@ -37,10 +37,11 @@ export class SupabaseVaultStore {
     return upstream(`Supabase ${action} failed: ${message}`);
   }
 
-  async list({ category, folderId, tag, limit, offset } = {}) {
+  async list({ category, folderId, tag, limit, offset, trashed = false } = {}) {
     let query = this.client
       .from(TABLE)
       .select('*')
+      .eq('is_trashed', Boolean(trashed))
       .order('created_at', { ascending: false })
       .order('id', { ascending: false });
     if (category) query = query.eq('category', category);
@@ -62,13 +63,28 @@ export class SupabaseVaultStore {
     return data ?? null;
   }
 
-  async getByTelegramMessageId(messageId) {
+  async getByTelegramMessageId(messageId, channelId) {
     const numeric = Number(messageId);
     if (!Number.isSafeInteger(numeric)) return null;
+    // Message ids repeat across channels: prefer an exact channel match and
+    // fall back to any row only when the uploads predate channel recording.
+    if (channelId) {
+      const scoped = await this.client
+        .from(TABLE)
+        .select('*')
+        .or(`tg_message_id.eq.${numeric},thumb_message_id.eq.${numeric}`)
+        .eq('channel_id', channelId)
+        .order('created_at', { ascending: false })
+        .limit(1)
+        .maybeSingle();
+      if (scoped.error) throw this.translate(scoped.error, 'getByTelegramMessageId');
+      if (scoped.data) return scoped.data;
+    }
     const { data, error } = await this.client
       .from(TABLE)
       .select('*')
       .or(`tg_message_id.eq.${numeric},thumb_message_id.eq.${numeric}`)
+      .order('created_at', { ascending: false })
       .limit(1)
       .maybeSingle();
     if (error) throw this.translate(error, 'getByTelegramMessageId');
@@ -96,15 +112,109 @@ export class SupabaseVaultStore {
       payload.part_index = input.part_index ?? null;
       payload.total_parts = input.total_parts ?? null;
     }
-    const { data, error } = await this.client
-      .from(TABLE)
-      .insert(payload)
-      .select('*')
-      .single();
+    // channel_id/content_sha256 ride along the same way on an updated table
+    // (schema.sql). A pre-migration table rejects unknown keys, so on that
+    // specific error we retry once without them rather than failing every
+    // upload on a legacy deployment — the routing fallback (primary channel)
+    // already covers rows with a null channel_id.
+    if (input.channel_id != null) payload.channel_id = input.channel_id;
+    if (input.content_sha256 != null) payload.content_sha256 = input.content_sha256;
+    if (input.id) payload.id = input.id;
+    let { data, error } = await this.client.from(TABLE).insert(payload).select('*').single();
+    if (error && ('channel_id' in payload || 'content_sha256' in payload)) {
+      const { channel_id: _c, content_sha256: _s, ...legacyPayload } = payload;
+      const retry = await this.client.from(TABLE).insert(legacyPayload).select('*').single();
+      if (!retry.error) {
+        log.warn('vault_items predates channel/content columns; inserted without them', {
+          code: error.code,
+        });
+        data = retry.data;
+        error = null;
+      }
+    }
     if (error) throw this.translate(error, 'insert');
     if (!data) throw upstream('Supabase insert returned no row');
     log.info('inserted vault item', { id: data.id, category: data.category });
     return data;
+  }
+
+  async setTrashed(id, trashed) {
+    const { data, error } = await this.client
+      .from(TABLE)
+      .update({ is_trashed: Boolean(trashed), updated_at: new Date().toISOString() })
+      .eq('id', id)
+      .select('*')
+      .maybeSingle();
+    if (error) throw this.translate(error, 'setTrashed');
+    return data ?? null;
+  }
+
+  async listExpiredTrash(olderThanDays = 30) {
+    const cutoff = new Date(
+      Date.now() - Math.max(0, Math.floor(olderThanDays)) * 86_400_000,
+    ).toISOString();
+    const { data, error } = await this.client
+      .from(TABLE)
+      .select('*')
+      .eq('is_trashed', true)
+      .lt('updated_at', cutoff)
+      .order('updated_at', { ascending: true });
+    if (error) throw this.translate(error, 'listExpiredTrash');
+    return data ?? [];
+  }
+
+  /**
+   * Unified change feed (see FileVaultStore.listChanges). Tombstones live in
+   * `vault_tombstones`; a deployment without that table still returns item
+   * changes (deletions then rely on reconcile), never an error.
+   */
+  async listChanges({ afterUpdatedAt = null, afterId = '', limit = 500 } = {}) {
+    const afterIso = afterUpdatedAt ?? '1970-01-01T00:00:00.000Z';
+    const cursorId = afterId ?? '';
+    const orFilter =
+      cursorId === ''
+        ? `updated_at.gte.${afterIso}`
+        : `updated_at.gt.${afterIso},and(updated_at.eq.${afterIso},id.gt.${cursorId})`;
+    const itemsQuery = this.client
+      .from(TABLE)
+      .select('*')
+      .or(orFilter)
+      .order('updated_at', { ascending: true })
+      .order('id', { ascending: true })
+      .limit(limit);
+    const { data: items, error } = await itemsQuery;
+    if (error) throw this.translate(error, 'listChanges');
+    const entries = (items ?? []).map((row) => ({
+      ...row,
+      changed_at: row.updated_at,
+      deleted: false,
+    }));
+
+    const tombOr =
+      cursorId === ''
+        ? `deleted_at.gte.${afterIso}`
+        : `deleted_at.gt.${afterIso},and(deleted_at.eq.${afterIso},id.gt.${cursorId})`;
+    const { data: tombs, error: tombError } = await this.client
+      .from('vault_tombstones')
+      .select('id, deleted_at')
+      .or(tombOr)
+      .order('deleted_at', { ascending: true })
+      .order('id', { ascending: true })
+      .limit(limit);
+    if (tombError) {
+      log.warn('vault_tombstones unavailable; change feed without deletions', {
+        code: tombError.code,
+      });
+    } else {
+      for (const t of tombs ?? []) {
+        entries.push({ id: t.id, deleted: true, changed_at: t.deleted_at });
+      }
+    }
+    entries.sort((a, b) => {
+      const byTime = new Date(a.changed_at) - new Date(b.changed_at);
+      return byTime !== 0 ? byTime : String(a.id).localeCompare(String(b.id));
+    });
+    return entries.slice(0, limit);
   }
 
   async update(id, patch) {
@@ -127,6 +237,16 @@ export class SupabaseVaultStore {
       .select('*')
       .maybeSingle();
     if (error) throw this.translate(error, 'delete');
+    if (data) {
+      // Best effort: a missing tombstones table must not fail the delete
+      // (the row is already gone); the change feed degrades to reconcile.
+      const { error: tombError } = await this.client
+        .from('vault_tombstones')
+        .upsert({ id, deleted_at: new Date().toISOString() });
+      if (tombError) {
+        log.warn('could not record tombstone', { id, code: tombError.code });
+      }
+    }
     return data ?? null;
   }
 

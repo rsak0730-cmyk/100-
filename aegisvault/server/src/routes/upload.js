@@ -21,6 +21,7 @@ import { logger, errorContext } from '../lib/logger.js';
 import { HttpError } from '../lib/errors.js';
 import {
   normaliseCategory,
+  normaliseContentSha256,
   normalisePartIndex,
   normaliseTotalParts,
   normaliseEncryptedName,
@@ -139,6 +140,7 @@ export function createUploadRouter({ uploadService, config, tempStorage }) {
         }),
         part_index: partIndex,
         total_parts: totalParts,
+        content_sha256: normaliseContentSha256(req.body.content_sha256),
       };
 
       const item = await uploadService.processUpload({ file, thumb, fields });

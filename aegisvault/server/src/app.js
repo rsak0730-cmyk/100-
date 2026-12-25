@@ -50,9 +50,11 @@ export function createApp({ config, store: storeDep, gateway: gatewayDep, tempSt
   app.use(
     cors({
       origin:
-        config.corsOrigin === '*'
-          ? '*'
-          : config.corsOrigin.split(',').map((value) => value.trim()).filter(Boolean),
+        !config.corsOrigin
+          ? false
+          : config.corsOrigin === '*'
+            ? '*'
+            : config.corsOrigin.split(',').map((value) => value.trim()).filter(Boolean),
       methods: ['GET', 'HEAD', 'POST', 'PATCH', 'DELETE', 'OPTIONS'],
       allowedHeaders: [
         'Authorization',
@@ -141,6 +143,7 @@ export function createApp({ config, store: storeDep, gateway: gatewayDep, tempSt
         'POST /upload',
         'GET /stream/:messageId',
         'GET /items',
+        'GET /items/changes',
         'GET /items/:id',
         'PATCH /items/:id',
         'DELETE /items/:id',

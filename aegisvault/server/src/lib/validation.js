@@ -101,6 +101,17 @@ export function normaliseTags(raw) {
     }
     const tag = entry.trim();
     if (!tag) continue;
+    // The device sends its tag list as ONE opaque encrypted element
+    // (`tags:v1:<iv>:<ciphertext>`) so plaintext tag names never reach the
+    // server. That element is ciphertext, not a tag name: exempt it from the
+    // per-tag length cap (bounded by the field size instead).
+    if (cleaned.length === 0 && list.length === 1 && tag.startsWith('tags:v1:')) {
+      if (tag.length > 4096) {
+        throw badRequest('Encrypted tags payload is too large', { field: 'tags' });
+      }
+      cleaned.push(tag);
+      continue;
+    }
     if (tag.length > MAX_TAG_LENGTH) {
       throw badRequest(`Tags are limited to ${MAX_TAG_LENGTH} characters`, { field: 'tags' });
     }
@@ -110,6 +121,16 @@ export function normaliseTags(raw) {
     throw badRequest(`At most ${MAX_TAGS} tags per item`, { field: 'tags' });
   }
   return cleaned;
+}
+
+/** Optional plaintext SHA-256 hex sent with uploads for duplicate detection. */
+export function normaliseContentSha256(raw) {
+  if (raw === undefined || raw === null || String(raw).trim() === '') return null;
+  const value = String(raw).trim().toLowerCase();
+  if (!/^[0-9a-f]{64}$/.test(value)) {
+    throw badRequest('content_sha256 must be 64 hex characters', { field: 'content_sha256' });
+  }
+  return value;
 }
 
 export function normaliseFolderId(raw, { required = false } = {}) {

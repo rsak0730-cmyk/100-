@@ -38,6 +38,7 @@ import { HttpError, badRequest, notFound } from '../lib/errors.js';
 import { randomToken } from '../lib/crypto-utils.js';
 import {
   normaliseCategory,
+  normaliseContentSha256,
   normalisePartIndex,
   normaliseTotalParts,
   normaliseEncryptedName,
@@ -269,6 +270,7 @@ export function createResumableUploadRouter({ uploadService, config, tempStorage
         }),
         part_index: partIndex,
         total_parts: totalParts,
+        content_sha256: normaliseContentSha256(req.body.content_sha256),
       };
 
       if (fields.size_bytes !== meta.size_bytes) {

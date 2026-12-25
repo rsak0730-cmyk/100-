@@ -30,11 +30,24 @@ const log = logger.child({ mod: 'postgres' });
  * @param {{ max?: number }} [options]
  * @returns {Promise<import('pg').Pool>}
  */
-export async function createPool(connectionString, { max = 4 } = {}) {
+export async function createPool(
+  connectionString,
+  { max = 4, rejectUnauthorized } = {},
+) {
   const { default: pg } = await import('pg');
+  // Certificate verification is opt-in via DATABASE_SSL_REJECT_UNAUTHORIZED=true
+  // because Supabase's pooler presents a chain Node's default bundle has
+  // historically not trusted; forcing it on by default broke cold starts.
+  // Explicit opt-in is still requested in the deployment docs, and the
+  // payload remains end-to-end encrypted either way.
+  const verify =
+    rejectUnauthorized ??
+    (process.env.DATABASE_SSL_REJECT_UNAUTHORIZED === 'true' ||
+      process.env.DATABASE_SSL_REJECT_UNAUTHORIZED === '1');
+  const sslDisabled = /[?&]sslmode=disable(&|$)/.test(connectionString ?? '');
   return new pg.Pool({
     connectionString,
-    ssl: { rejectUnauthorized: false },
+    ssl: sslDisabled ? false : { rejectUnauthorized: verify },
     max,
     // Render free instances sleep, so a stale socket is normal on wake. Fail
     // fast and let the caller retry rather than queueing behind a dead peer.
@@ -56,11 +69,11 @@ export async function createPool(connectionString, { max = 4 } = {}) {
  * @param {string} connectionString
  * @returns {Promise<import('pg').Pool>}
  */
-export async function connectPool(connectionString) {
+export async function connectPool(connectionString, options = {}) {
   if (!connectionString) {
     throw new HttpError(500, 'DATABASE_URL is not set', { code: 'DATABASE_URL_MISSING' });
   }
-  const pool = await createPool(connectionString);
+  const pool = await createPool(connectionString, options);
 
   try {
     const { rows } = await pool.query('SELECT current_database() AS db, version() AS version');

@@ -48,6 +48,62 @@ export function createItemsRouter({ store, gateway }) {
     }
   });
 
+  /**
+   * GET /items/changes?after=<iso>&after_id=<uuid>&limit=<n>
+   *
+   * Incremental sync feed: every row changed since the cursor plus every
+   * hard-delete tombstone, merged in (changed_at, id) ASC order. This is
+   * the drift-safe replacement for offset paging — a concurrent insert or
+   * delete cannot shift a cursor page the way it shifts OFFSET pages, so
+   * the client can apply page-by-page and resume from the last applied
+   * entry after a crash. Registered before /:id so "changes" is not parsed
+   * as an item id.
+   */
+  router.get('/changes', async (req, res, next) => {
+    try {
+      if (typeof store.listChanges !== 'function') {
+        throw new HttpError(501, 'This store does not support the change feed', {
+          code: 'CHANGES_UNSUPPORTED',
+        });
+      }
+      const limit = Math.min(Math.max(Number(req.query.limit) || MAX_LIMIT, 1), MAX_LIMIT);
+      const after = req.query.after === undefined ? null : String(req.query.after);
+      let afterUpdatedAt = null;
+      if (after !== null && after !== '') {
+        const parsed = new Date(after);
+        if (Number.isNaN(parsed.getTime())) {
+          throw new HttpError(400, 'after must be an ISO timestamp', { field: 'after' });
+        }
+        afterUpdatedAt = parsed.toISOString();
+      }
+      const afterId = req.query.after_id === undefined ? '' : String(req.query.after_id);
+
+      // Fetch one extra entry to learn has_more without a count query.
+      const fetched = await store.listChanges({
+        afterUpdatedAt,
+        afterId,
+        limit: limit + 1,
+      });
+      const hasMore = fetched.length > limit;
+      const changes = fetched.slice(0, limit).map((entry) => ({
+        ...entry,
+        deleted: Boolean(entry.deleted),
+        changed_at: entry.changed_at ?? entry.updated_at ?? null,
+      }));
+      const last = changes[changes.length - 1];
+      res.set('Cache-Control', 'no-store');
+      res.json({
+        changes,
+        has_more: hasMore,
+        next_cursor: last
+          ? { updated_at: last.changed_at, id: last.id }
+          : { updated_at: afterUpdatedAt, id: afterId },
+      });
+    } catch (error) {
+      next(error);
+    }
+  });
+
   router.get('/:id', async (req, res, next) => {
     try {
       const id = normaliseUuid(req.params.id);
@@ -126,9 +182,20 @@ export function createItemsRouter({ store, gateway }) {
         throw notFound('This store does not support the trash', { code: 'TRASH_UNSUPPORTED' });
       }
       const force = req.query.force === '1' || req.query.force === 'true';
-      const expired = force
-        ? (await store.list({ limit: MAX_LIMIT, trashed: true }))
-        : await store.listExpiredTrash(30);
+      const expired = [];
+      if (force) {
+        // Collect every trashed row (offset paging is stable here because
+        // nothing is deleted until the collection finishes). A single
+        // first-page fetch silently left everything past MAX_LIMIT behind
+        // while the client mirrored a full purge locally.
+        for (let offset = 0; ; offset += MAX_LIMIT) {
+          const page = await store.list({ limit: MAX_LIMIT, offset, trashed: true });
+          expired.push(...page);
+          if (page.length < MAX_LIMIT) break;
+        }
+      } else {
+        expired.push(...(await store.listExpiredTrash(30)));
+      }
 
       const purged = [];
       for (const item of expired) {

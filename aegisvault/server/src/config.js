@@ -163,11 +163,21 @@ export function loadConfig(env = process.env) {
 
     const maxUploadMb = readInt('MAX_UPLOAD_MB', { fallback: Number(DEFAULTS.MAX_UPLOAD_MB), min: 1, max: 4000 });
 
+    // CORS: the Android client is native and ignores CORS entirely, so a
+    // wildcard default only ever helps a *browser* holding the bearer
+    // secret. Development keeps the permissive default; production fails
+    // closed (no cross-origin browser access) until CORS_ORIGIN names the
+    // exact dashboard origin(s) to allow.
+    const corsOrigin = readString('CORS_ORIGIN', {
+      required: false,
+      fallback: isProduction ? '' : DEFAULTS.CORS_ORIGIN,
+    });
+
     return Object.freeze({
       port,
       apiBasePath: '/',
       vaultSecret,
-      corsOrigin: readString('CORS_ORIGIN', { required: false, fallback: DEFAULTS.CORS_ORIGIN }),
+      corsOrigin,
       telegram: Object.freeze({
         apiId,
         apiHash: readString('TG_API_HASH'),

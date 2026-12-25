@@ -305,15 +305,25 @@ describe('list', () => {
 });
 
 describe('getByTelegramMessageId', () => {
-  test('always queries the unique index column so the stream route can find a mime type', async () => {
+  test('queries by message id (payload first) so the stream route can find a mime type', async () => {
     const pool = createRecordingPool(() => ({ rows: [row({ tg_message_id: 501 })] }));
     const store = new PostgresVaultStore(pool);
 
     const item = await store.getByTelegramMessageId(501);
-    const select = pool.calls.find((call) => call.sql.includes('WHERE tg_message_id'));
-    assert.match(select.sql, /WHERE tg_message_id = \$1/);
-    assert.deepEqual(select.values, [501]);
+    const select = pool.calls.find((call) => call.sql.includes('tg_message_id = $1'));
+    assert.match(select.sql, /tg_message_id = \$1 OR thumb_message_id = \$1/);
+    assert.deepEqual(select.values, [501, null]);
     assert.equal(item.tg_message_id, 501);
+  });
+
+  test('scopes by channel when the client supplies one', async () => {
+    const pool = createRecordingPool(() => ({ rows: [row({ tg_message_id: 501 })] }));
+    const store = new PostgresVaultStore(pool);
+
+    await store.getByTelegramMessageId(501, '-100999');
+    const select = pool.calls.find((call) => call.sql.includes('channel_id = $2'));
+    assert.ok(select, 'expected a channel-scoped query');
+    assert.deepEqual(select.values, [501, '-100999']);
   });
 });
 

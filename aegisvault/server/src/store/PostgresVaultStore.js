@@ -63,8 +63,22 @@ CREATE TABLE IF NOT EXISTS ${TABLE} (
 CREATE INDEX IF NOT EXISTS idx_vault_items_category   ON ${TABLE} (category);
 CREATE INDEX IF NOT EXISTS idx_vault_items_folder_id  ON ${TABLE} (folder_id);
 CREATE INDEX IF NOT EXISTS idx_vault_items_created_at ON ${TABLE} (created_at DESC);
-CREATE UNIQUE INDEX IF NOT EXISTS idx_vault_items_tg_message_id ON ${TABLE} (tg_message_id);
+-- Telegram message ids are unique only inside one channel, so the unique
+-- index is composite. Deployments created by older builds carry a unique
+-- index named idx_vault_items_tg_message_id on (tg_message_id) alone; drop
+-- it (name collision would otherwise keep the over-strict constraint) and
+-- recreate the plain lookup index under the same name.
+CREATE UNIQUE INDEX IF NOT EXISTS idx_vault_items_channel_tg_message_id ON ${TABLE} (channel_id, tg_message_id);
+DROP INDEX IF EXISTS idx_vault_items_tg_message_id;
+CREATE INDEX IF NOT EXISTS idx_vault_items_tg_message_id ON ${TABLE} (tg_message_id);
 CREATE INDEX IF NOT EXISTS idx_vault_items_trashed ON ${TABLE} (is_trashed) WHERE is_trashed;
+CREATE INDEX IF NOT EXISTS idx_vault_items_updated_at ON ${TABLE} (updated_at, id);
+-- Hard-delete tombstones feed the client's incremental sync: without them a
+-- deletion made on one device could never reach another device's cache.
+CREATE TABLE IF NOT EXISTS vault_tombstones (
+  id         uuid PRIMARY KEY,
+  deleted_at timestamptz NOT NULL DEFAULT now()
+);
 --
 -- CREATE TABLE IF NOT EXISTS is a no-op on an existing table, so a deployment
 -- created by an earlier build never receives the newer columns. These ALTERs
@@ -310,16 +324,85 @@ export class PostgresVaultStore {
    * The stream route uses this to answer with the real mime type so ExoPlayer
    * can pick a decoder; a missing row is not fatal there.
    */
-  async getByTelegramMessageId(messageId) {
+  async getByTelegramMessageId(messageId, channelId) {
     await this.migrate();
     try {
+      // Payload ids win over thumbnail ids (the stream route used to miss
+      // thumbnails entirely in this store), and an exact channel match wins
+      // over legacy rows whose channel was never recorded.
       const { rows } = await this.pool.query(
-        `SELECT * FROM ${TABLE} WHERE tg_message_id = $1 LIMIT 1`,
-        [messageId],
+        `SELECT * FROM ${TABLE}
+          WHERE (tg_message_id = $1 OR thumb_message_id = $1)
+            AND ($2::text IS NULL OR channel_id = $2)
+          ORDER BY (tg_message_id = $1) DESC, created_at DESC
+          LIMIT 1`,
+        [messageId, channelId ?? null],
       );
-      return this.toWire(rows[0]);
+      if (rows.length > 0) return this.toWire(rows[0]);
+      if (channelId) {
+        const { rows: fallback } = await this.pool.query(
+          `SELECT * FROM ${TABLE}
+            WHERE (tg_message_id = $1 OR thumb_message_id = $1)
+            ORDER BY (tg_message_id = $1) DESC, created_at DESC
+            LIMIT 1`,
+          [messageId],
+        );
+        return this.toWire(fallback[0]);
+      }
+      return null;
     } catch (error) {
       throw this.translate(error, 'getByTelegramMessageId');
+    }
+  }
+
+  /**
+   * One page of the unified change feed (see FileVaultStore.listChanges):
+   * items changed after the cursor plus tombstones, merged by
+   * (changed_at, id) ASC. Each side is fetched with the same limit — an
+   * entry beyond the first `limit` of its own side cannot belong to the
+   * merged first page, so slicing after the merge is exact.
+   */
+  async listChanges({ afterUpdatedAt = null, afterId = '', limit = 500 } = {}) {
+    await this.migrate();
+    const afterIso = afterUpdatedAt ?? '1970-01-01T00:00:00.000Z';
+    const cursorId = afterId ?? '';
+    const capped = Number.isInteger(limit) && limit > 0 ? limit : 500;
+    try {
+      const itemSql =
+        cursorId === ''
+          ? `SELECT * FROM ${TABLE} WHERE updated_at >= $1::timestamptz
+             ORDER BY updated_at ASC, id ASC LIMIT $2`
+          : `SELECT * FROM ${TABLE} WHERE (updated_at, id) > ($1::timestamptz, $2::uuid)
+             ORDER BY updated_at ASC, id ASC LIMIT $3`;
+      const itemValues = cursorId === '' ? [afterIso, capped] : [afterIso, cursorId, capped];
+      const { rows: itemRows } = await this.pool.query(itemSql, itemValues);
+
+      const tombSql =
+        cursorId === ''
+          ? `SELECT * FROM vault_tombstones WHERE deleted_at >= $1::timestamptz
+             ORDER BY deleted_at ASC, id ASC LIMIT $2`
+          : `SELECT * FROM vault_tombstones WHERE (deleted_at, id) > ($1::timestamptz, $2::uuid)
+             ORDER BY deleted_at ASC, id ASC LIMIT $3`;
+      const { rows: tombRows } = await this.pool.query(tombSql, itemValues);
+
+      const entries = itemRows.map((row) => {
+        const wire = this.toWire(row);
+        return { ...wire, changed_at: wire.updated_at, deleted: false };
+      });
+      for (const tomb of tombRows) {
+        entries.push({
+          id: tomb.id,
+          deleted: true,
+          changed_at: tomb.deleted_at instanceof Date ? tomb.deleted_at.toISOString() : tomb.deleted_at,
+        });
+      }
+      entries.sort((a, b) => {
+        const byTime = new Date(a.changed_at) - new Date(b.changed_at);
+        return byTime !== 0 ? byTime : String(a.id).localeCompare(String(b.id));
+      });
+      return entries.slice(0, capped);
+    } catch (error) {
+      throw this.translate(error, 'listChanges');
     }
   }
 
@@ -353,14 +436,14 @@ export class PostgresVaultStore {
     const sql =
       `INSERT INTO ${TABLE} (${columns.join(', ')}) ` +
       `VALUES (${placeholders.join(', ')}) ` +
-      'ON CONFLICT (tg_message_id) DO NOTHING ' +
+      'ON CONFLICT (channel_id, tg_message_id) DO NOTHING ' +
       'RETURNING *';
 
     try {
       const { rows } = await this.pool.query(sql, values);
       if (rows.length > 0) return this.toWire(rows[0]);
-      // Conflict: somebody already indexed this Telegram message.
-      const existing = await this.getByTelegramMessageId(input.tg_message_id);
+      // Conflict: somebody already indexed this Telegram message in this channel.
+      const existing = await this.getByTelegramMessageId(input.tg_message_id, input.channel_id);
       if (existing) return existing;
       throw upstream('Insert conflicted but the row could not be read back');
     } catch (error) {
@@ -407,6 +490,14 @@ export class PostgresVaultStore {
         [id],
       );
       if (rows.length === 0) throw notFound(`No vault item with id ${id}`);
+      // Tombstone for the incremental sync feed. Recorded after the delete
+      // commits; a crash in between loses only this sync hint (reconcile
+      // still converges the client), never the deletion itself.
+      await this.pool.query(
+        `INSERT INTO vault_tombstones (id, deleted_at) VALUES ($1, now())
+         ON CONFLICT (id) DO UPDATE SET deleted_at = EXCLUDED.deleted_at`,
+        [id],
+      );
       return this.toWire(rows[0]);
     } catch (error) {
       if (error instanceof HttpError) throw error;

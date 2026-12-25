@@ -34,18 +34,34 @@ export function createStreamRouter({ store, gateway, config }) {
    * carry the plaintext mime type (needed by ExoPlayer) and the row id.
    * A missing row is not an error: the blob can still be streamed.
    */
-  const findItemByMessageId = async (messageId) => {
+  const findItemByMessageId = async (messageId, { itemId, channelId } = {}) => {
+    // The client addresses each part by (item_id, channel_id, message_id):
+    // Telegram ids repeat across channels, so an exact item/channel match
+    // must win over a bare message-id scan. Legacy clients send neither and
+    // keep the old behaviour.
+    if (itemId && typeof store.getById === 'function') {
+      const byId = await store.getById(itemId).catch(() => null);
+      if (
+        byId &&
+        (Number(byId.tg_message_id) === messageId ||
+          (byId.thumb_message_id != null && Number(byId.thumb_message_id) === messageId))
+      ) {
+        return byId;
+      }
+    }
     if (typeof store.getByTelegramMessageId !== 'function') return null;
-    return store.getByTelegramMessageId(messageId);
+    return store.getByTelegramMessageId(messageId, channelId);
   };
 
   async function handle(req, res) {
     const messageId = normaliseMessageId(req.params.messageId);
     const headOnly = req.method === 'HEAD';
+    const itemId = typeof req.query.item_id === 'string' ? req.query.item_id : undefined;
+    const channelId = typeof req.query.channel_id === 'string' ? req.query.channel_id : undefined;
 
     let item = null;
     try {
-      item = await findItemByMessageId(messageId);
+      item = await findItemByMessageId(messageId, { itemId, channelId });
     } catch (error) {
       log.warn('metadata lookup failed, continuing with raw message id', errorContext(error));
     }
@@ -57,7 +73,9 @@ export function createStreamRouter({ store, gateway, config }) {
     const channelRef =
       item && typeof gateway.channelForItem === 'function'
         ? gateway.channelForItem(item.channel_id)
-        : undefined;
+        : channelId && typeof gateway.channelForItem === 'function'
+          ? gateway.channelForItem(channelId)
+          : undefined;
 
     let located;
     try {
@@ -211,11 +229,15 @@ export function createStreamRouter({ store, gateway, config }) {
   router.get('/:messageId/describe', async (req, res, next) => {
     try {
       const messageId = normaliseMessageId(req.params.messageId);
-      const item = await findItemByMessageId(messageId).catch(() => null);
+      const itemId = typeof req.query.item_id === 'string' ? req.query.item_id : undefined;
+      const channelId = typeof req.query.channel_id === 'string' ? req.query.channel_id : undefined;
+      const item = await findItemByMessageId(messageId, { itemId, channelId }).catch(() => null);
       const channelRef =
         item && typeof gateway.channelForItem === 'function'
           ? gateway.channelForItem(item.channel_id)
-          : undefined;
+          : channelId && typeof gateway.channelForItem === 'function'
+            ? gateway.channelForItem(channelId)
+            : undefined;
       const { document } = await gateway.getDocumentLocation(messageId, channelRef);
       const size = Number(document.size);
       const parsed = parseRangeHeader(req.get('range'), size);

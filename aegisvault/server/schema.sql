@@ -30,6 +30,14 @@ create table if not exists public.vault_items (
     -- Telegram message ids inside TG_CHANNEL_ID.
     tg_message_id     bigint      not null,
     thumb_message_id  bigint,
+    -- Channel holding this item's blobs ('-100...' display id). Message ids
+    -- are only unique per channel, so (channel_id, tg_message_id) is the
+    -- unique key; NULL means "primary channel at upload time" for old rows.
+    channel_id        text,
+    -- SHA-256 hex of the plaintext, for cross-device duplicate detection.
+    content_sha256    text,
+    -- Soft delete (30-day trash) flag.
+    is_trashed        boolean     not null default false,
     -- Split-upload linkage: NULL/NULL means the file was uploaded whole;
     -- otherwise part_index is the 0-based position within total_parts.
     part_index        integer check (part_index is null or part_index >= 0),
@@ -45,6 +53,32 @@ comment on table public.vault_items is
 -- existed in this file (safe to re-run alongside the CREATE TABLE above).
 alter table public.vault_items add column if not exists part_index integer;
 alter table public.vault_items add column if not exists total_parts integer;
+alter table public.vault_items add column if not exists channel_id text;
+alter table public.vault_items add column if not exists content_sha256 text;
+alter table public.vault_items add column if not exists is_trashed boolean not null default false;
+
+-- Composite uniqueness: the same Telegram message id can legitimately exist
+-- in two channels. NULL channel rows stay distinct under the default
+-- NULLS DISTINCT semantics, which matches rows written before channel
+-- recording existed.
+create unique index if not exists vault_items_channel_message_uidx
+    on public.vault_items (channel_id, tg_message_id);
+create index if not exists vault_items_tg_message_idx
+    on public.vault_items (tg_message_id);
+create index if not exists vault_items_updated_idx2
+    on public.vault_items (updated_at, id);
+create index if not exists vault_items_trashed_idx
+    on public.vault_items (is_trashed) where is_trashed;
+
+-- Hard-delete tombstones for the incremental sync change feed.
+create table if not exists public.vault_tombstones (
+    id         uuid primary key,
+    deleted_at timestamptz not null default now()
+);
+alter table public.vault_tombstones enable row level security;
+revoke all on public.vault_tombstones from anon;
+revoke all on public.vault_tombstones from authenticated;
+grant all on public.vault_tombstones to service_role;
 
 create index if not exists vault_items_category_created_idx
     on public.vault_items (category, created_at desc);

@@ -17,7 +17,9 @@ export async function createStore(config) {
   if (databaseUrl) {
     const { connectPool } = await import('../db.js');
     const { PostgresVaultStore } = await import('./PostgresVaultStore.js');
-    const pool = await connectPool(databaseUrl);
+    const pool = await connectPool(databaseUrl, {
+      max: config.database?.poolMax ?? 4,
+    });
     const store = new PostgresVaultStore(pool);
     // Run the DDL now rather than on the first request, so a permissions problem
     // shows up in the boot log next to the connection line.
