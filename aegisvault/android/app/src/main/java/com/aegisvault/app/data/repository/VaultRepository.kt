@@ -1,5 +1,6 @@
 package com.aegisvault.app.data.repository
 
+import android.util.Log
 import com.aegisvault.app.core.crypto.MetadataCodec
 import com.aegisvault.app.core.network.ApiResult
 import com.aegisvault.app.core.network.safeApiCall
@@ -265,7 +266,13 @@ class VaultRepository(
                 limit = SYNC_PAGE_SIZE,
             )
             if (!response.isSuccessful) {
-                if (response.code() == 404 || response.code() == 501) {
+                // 404/501: no change feed. 400: bridges predating the feed
+                // route GET /items/changes into GET /items/:id, which rejects
+                // "changes" as a non-UUID with 400 — same meaning: this bridge
+                // has no feed. The cursor is only an optimisation, so fall
+                // back to a full snapshot (complete-or-nothing) instead of
+                // failing every sync forever against such a bridge.
+                if (response.code() == 404 || response.code() == 501 || response.code() == 400) {
                     settings.clearSyncCursor()
                     return syncFullSnapshot(bearer)
                 }
@@ -416,10 +423,20 @@ class VaultRepository(
         )
         dao.upsert(optimistic)
 
-        if (pushMetadata(optimistic, codecRef)) {
-            ApiResult.Success(Unit)
-        } else {
-            ApiResult.Failure(
+        when (pushMetadata(optimistic, codecRef)) {
+            PushOutcome.SENT -> ApiResult.Success(Unit)
+            PushOutcome.REJECTED -> {
+                // Server validation said no (400) — retrying can never help.
+                // Keep the local edit (it is already applied above) but stop
+                // queueing it, and tell the user once, plainly.
+                dao.upsert(optimistic.copy(syncState = SyncState.SYNCED))
+                ApiResult.Failure(
+                    "The server rejected this change (it may be too large to " +
+                        "sync). It's kept on this device only and won't appear " +
+                        "on other devices.",
+                )
+            }
+            PushOutcome.RETRYABLE -> ApiResult.Failure(
                 "Couldn't reach the server — the change is saved on this " +
                     "device and will sync when the connection returns.",
             )
@@ -428,11 +445,14 @@ class VaultRepository(
 
     /**
      * Pushes every locally pending metadata edit to the server, oldest
-     * first by list order. Stops at the first failure (offline, locked,
-     * 5xx) so a dead connection is not hammered per row; the rest stay
-     * pending for the next sync. Called at the end of a successful sync.
+     * first by list order. Stops at the first retryable failure (offline,
+     * locked, 5xx) so a dead connection is not hammered per row; the rest
+     * stay pending for the next sync. A validation-rejected edit (400) is
+     * accepted locally instead: it will never succeed, and leaving it
+     * queued would block every later edit behind it forever (this loop
+     * breaks on failure). Called at the end of a successful sync.
      *
-     * @return how many edits the server accepted
+     * @return how many edits are no longer pending after this pass
      */
     private suspend fun flushPendingMetadata(): Int {
         if (decoy) return 0
@@ -440,18 +460,32 @@ class VaultRepository(
         val pending = dao.pendingBySyncState(SyncState.PENDING_METADATA)
         var flushed = 0
         for (entity in pending) {
-            if (!pushMetadata(entity, codecRef)) break
-            flushed++
+            when (pushMetadata(entity, codecRef)) {
+                PushOutcome.SENT -> flushed++
+                PushOutcome.REJECTED -> {
+                    Log.w(
+                        TAG,
+                        "metadata edit for ${entity.id} rejected by server (400); " +
+                            "keeping local state, dropping from pending queue",
+                    )
+                    dao.upsert(entity.copy(syncState = SyncState.SYNCED))
+                    flushed++
+                }
+                PushOutcome.RETRYABLE -> break
+            }
         }
         return flushed
     }
 
+    private enum class PushOutcome { SENT, REJECTED, RETRYABLE }
+
     /**
      * Sends one row's current local metadata to the server. On success the
      * server-echoed row replaces the local one (SYNCED again); on failure
-     * the local row is left untouched (still PENDING_METADATA).
+     * the local row is left untouched (still PENDING_METADATA), unless the
+     * server rejected the edit outright (400 → [PushOutcome.REJECTED]).
      */
-    private suspend fun pushMetadata(entity: VaultItemEntity, codecRef: MetadataCodec): Boolean {
+    private suspend fun pushMetadata(entity: VaultItemEntity, codecRef: MetadataCodec): PushOutcome {
         val tags = decryptTagsOf(entity)
         val result = safeApiCall {
             api.patchItem(
@@ -470,7 +504,11 @@ class VaultRepository(
                 dao.upsert(fresh)
             }
         }
-        return result is ApiResult.Success
+        return when (result) {
+            is ApiResult.Success -> PushOutcome.SENT
+            is ApiResult.Failure ->
+                if (result.status == 400) PushOutcome.REJECTED else PushOutcome.RETRYABLE
+        }
     }
 
     /**
@@ -805,6 +843,8 @@ class VaultRepository(
     }
 
     companion object {
+        private const val TAG = "VaultRepository"
+
         /** At most one Telegram check per this long; each is a round trip through the bridge. */
         private const val RECONCILE_INTERVAL_MS = 120_000L
 

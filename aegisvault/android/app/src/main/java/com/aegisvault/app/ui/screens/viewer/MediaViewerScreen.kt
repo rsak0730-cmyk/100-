@@ -651,6 +651,7 @@ private fun ExoVideoSurface(
     // reason so it can be shown (and reported) instead of guessed at.
     val failure = remember(player) { androidx.compose.runtime.mutableStateOf<String?>(null) }
     var hasVideoTrack by remember(player) { mutableStateOf(false) }
+    var isPlaying by remember(player) { mutableStateOf(false) }
 
     // --- audio / subtitle track selection + frame stepping + screenshots --
     // Track groups mirror ExoPlayer's Tracks (updated in onTracksChanged).
@@ -771,6 +772,10 @@ private fun ExoVideoSurface(
     androidx.compose.runtime.DisposableEffect(player) {
         val activePlayer = player
         val listener = object : androidx.media3.common.Player.Listener {
+            override fun onIsPlayingChanged(playing: Boolean) {
+                isPlaying = playing
+            }
+
             override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
                 failure.value = "${error.errorCodeName}: " +
                     (error.cause?.message ?: error.message ?: "unknown error")
@@ -956,8 +961,10 @@ private fun ExoVideoSurface(
         // Frame stepping: pause first so a step lands on a still frame, then
         // seek one nominal 30fps frame (players expose no exact frame-step
         // API this media3 version resolves; a paused seek lands on the frame
-        // at that timestamp).
-        Row(
+        // at that timestamp). Shown only while paused: floating over playing
+        // video they obstruct the picture (and subtitle area), and stepping
+        // is meaningless mid-playback anyway.
+        if (!isPlaying) Row(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             modifier = Modifier
                 .align(Alignment.BottomStart)

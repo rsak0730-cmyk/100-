@@ -511,7 +511,10 @@ class SettingsViewModel(private val container: AppContainer) : ViewModel() {
         }
 
         container.connectionStatus.value = ConnectionStatus.Checking
-        viewModelScope.launch {
+        // appScope, not viewModelScope: the verdict belongs to the app-level
+        // connectionStatus (see the doc above), and a cancelled ViewModel
+        // scope must not silently discard it back into a stuck "Checking".
+        container.appScope.launch {
             container.connectionStatus.value = container.probeConnection()
         }
         return true

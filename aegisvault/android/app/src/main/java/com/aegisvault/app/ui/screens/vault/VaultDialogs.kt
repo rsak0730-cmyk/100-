@@ -520,7 +520,8 @@ fun TagEditDialog(
         text = {
             Column {
                 Text(
-                    text = "Separate tags with commas.",
+                    text = "Separate tags with commas. Up to 24 tags, " +
+                        "48 characters each — longer lists can't sync.",
                     style = MaterialTheme.typography.bodySmall,
                     color = palette.textTertiary,
                 )
@@ -546,10 +547,14 @@ fun TagEditDialog(
         confirmButton = {
             TextButton(
                 onClick = {
+                    // Caps keep the encrypted tags blob under the bridge's
+                    // 4 KiB sync limit: 24 short tags worst-case still fit,
+                    // while unbounded input would be rejected (400) forever.
                     val tags = text.split(',')
-                        .map { it.trim() }
+                        .map { it.trim().take(48) }
                         .filter { it.isNotEmpty() }
                         .distinct()
+                        .take(24)
                     onConfirm(tags)
                 },
             ) {

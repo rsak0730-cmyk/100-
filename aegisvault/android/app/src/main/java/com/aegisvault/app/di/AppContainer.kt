@@ -54,6 +54,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.NonCancellable
+import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 
@@ -588,7 +590,14 @@ class AppContainer(context: Context) {
      * client retries a sleeping instance's platform error pages, so a cold start
      * reads as slow, not as broken.
      */
-    suspend fun probeConnection(): ConnectionStatus = withContext(Dispatchers.IO) {
+    suspend fun probeConnection(): ConnectionStatus = withContext(NonCancellable + Dispatchers.IO) {
+        // NonCancellable: callers assign the result into connectionStatus
+        // after awaiting. If a caller is cancelled mid-probe (tab switch,
+        // navigation, leaving Settings), a cancellable withContext would
+        // throw CancellationException and the assignment would never run —
+        // leaving the status stuck at Checking, which in turn suppresses
+        // every later auto-probe (the Vault screen skips while Checking).
+        // The per-call timeout below bounds the wait itself.
         val secret = settings.apiSecret
         if (secret.isBlank()) {
             return@withContext ConnectionStatus.Broken("No secret saved yet. Add it in Settings.")
@@ -606,7 +615,12 @@ class AppContainer(context: Context) {
                 .header("Authorization", "Bearer $secret")
                 .get()
                 .build()
-            httpClient.newCall(request).execute().use { response ->
+            val call = httpClient.newCall(request)
+            // Whole-call deadline (covers the interceptor's retries too), so
+            // a sleeping free-tier bridge can't hold the probe for minutes:
+            // connect (60s client default) + 3 attempts x 40s read timeout.
+            call.timeout().timeout(45, TimeUnit.SECONDS)
+            call.execute().use { response ->
                 when {
                     response.isSuccessful -> ConnectionStatus.Online(System.currentTimeMillis() - started)
                     response.code == 401 || response.code == 403 -> ConnectionStatus.Unauthorized
@@ -630,7 +644,16 @@ class AppContainer(context: Context) {
                     }
                 }
             }
-        }.getOrElse { error -> ConnectionStatus.Broken(describeNetworkError(error)) }
+        }.getOrElse { error ->
+            ConnectionStatus.Broken(
+                if (error is java.net.SocketTimeoutException) {
+                    "The server didn't answer in time — it may be waking up " +
+                        "(free servers sleep). Wait a moment and tap Retry."
+                } else {
+                    describeNetworkError(error)
+                },
+            )
+        }
     }
 
     /**
