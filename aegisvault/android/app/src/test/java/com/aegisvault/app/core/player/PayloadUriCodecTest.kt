@@ -50,7 +50,7 @@ class PayloadUriCodecTest {
         val encoded = PayloadUriCodec.encode(parts)
         // Two record separators for three parts; fields never contain ':'.
         assertEquals(2, encoded.count { it == ';' })
-        assertEquals(3 * 7 - 1, encoded.count { it == ':' })
+        assertEquals(3 * 6, encoded.count { it == ':' }) // 6 field separators per record
         assertTrue(encoded.contains("v2"))
         assertTrue(encoded.contains("legacy"))
     }
