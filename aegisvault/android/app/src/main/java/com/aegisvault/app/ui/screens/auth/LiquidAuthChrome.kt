@@ -265,7 +265,7 @@ fun GradientButton(
             )
             .alpha(if (enabled && !busy) 1f else 0.55f)
             .clickable(enabled = enabled && !busy, onClick = onClick)
-            .semantics { role(Role.Button) },
+            .semantics { role = Role.Button },
         contentAlignment = Alignment.Center,
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -321,7 +321,7 @@ fun GoogleSignInButton(
         modifier = modifier
             .height(52.dp)
             .clickable(enabled = enabled && !busy, onClick = onClick)
-            .semantics { role(Role.Button) },
+            .semantics { role = Role.Button },
         shape = RoundedCornerShape(26.dp),
         color = Color.White,
         contentColor = Color(0xFF1F1F1F),
