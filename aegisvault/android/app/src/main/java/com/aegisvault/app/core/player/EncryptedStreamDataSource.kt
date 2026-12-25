@@ -418,7 +418,7 @@ class EncryptedStreamDataSource(
             localPos += plain.size
             position += plain.size
             bytesRemaining -= plain.size
-            bytesTransferred(plain.size.toLong())
+            bytesTransferred(plain.size)
             return plain.size
         }
     }
@@ -441,7 +441,7 @@ class EncryptedStreamDataSource(
             localPos += n
             position += n
             bytesRemaining -= n
-            bytesTransferred(n.toLong())
+            bytesTransferred(n)
             return n
         }
     }
