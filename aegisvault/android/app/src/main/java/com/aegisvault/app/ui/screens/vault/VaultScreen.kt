@@ -160,6 +160,7 @@ fun VaultScreen(
     var tagTarget by remember { mutableStateOf<VaultItem?>(null) }
     var selectedIds by remember { mutableStateOf<Set<String>>(emptySet()) }
     var showBulkDelete by remember { mutableStateOf(false) }
+    var showBulkRename by remember { mutableStateOf(false) }
     val completedDownloads = remember(downloadStatuses) {
         downloadStatuses.values.filterIsInstance<DownloadViewModel.Status.Done>()
     }
@@ -242,6 +243,7 @@ fun VaultScreen(
                     selectedIds = emptySet()
                 },
                 onDelete = { showBulkDelete = true },
+                onRename = { showBulkRename = true },
             )
         } else {
             Row(
@@ -817,6 +819,25 @@ fun VaultScreen(
         )
     }
 
+    if (showBulkRename) {
+        BulkRenameDialog(
+            count = selectedIds.size,
+            onConfirm = { prefix ->
+                // Resolve against the live list (same stale-id guard as delete).
+                val chosen = items.filter { it.id in selectedIds }
+                chosen.forEach { item ->
+                    val newName = (prefix + item.displayName).trim()
+                    if (newName.isNotEmpty() && newName != item.displayName) {
+                        viewModel.renameItem(item, newName)
+                    }
+                }
+                selectedIds = emptySet()
+                showBulkRename = false
+            },
+            onDismiss = { showBulkRename = false },
+        )
+    }
+
     if (showDownloads) {
         DownloadsSheet(
             completed = completedDownloads,
@@ -1060,6 +1081,7 @@ private fun SelectionHeader(
     onToggleAll: () -> Unit,
     onDownload: () -> Unit,
     onDelete: () -> Unit,
+    onRename: () -> Unit = {},
 ) {
     val palette = NeumTheme.colors
     Row(
@@ -1100,6 +1122,17 @@ private fun SelectionHeader(
                     imageVector = if (allSelected) Icons.Outlined.Deselect else Icons.Outlined.SelectAll,
                     contentDescription = if (allSelected) "Select none" else "Select all",
                     tint = palette.textSecondary,
+                    modifier = Modifier.size(17.dp),
+                )
+            }
+        }
+        Spacer(Modifier.width(8.dp))
+        NeumCircleButton(diameter = 38.dp, onClick = onRename) {
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                Icon(
+                    imageVector = Icons.Outlined.DriveFileRenameOutline,
+                    contentDescription = "Rename selected",
+                    tint = palette.textPrimary,
                     modifier = Modifier.size(17.dp),
                 )
             }
@@ -1166,6 +1199,73 @@ private fun BulkDeleteDialog(
         confirmButton = {
             androidx.compose.material3.TextButton(onClick = onConfirm) {
                 Text("Delete all", color = palette.danger)
+            }
+        },
+        dismissButton = {
+            androidx.compose.material3.TextButton(onClick = onDismiss) {
+                Text("Cancel", color = palette.textTertiary)
+            }
+        },
+    )
+}
+
+/**
+ * Bulk rename: prepends [prefix] to every selected item's current name.
+ * Prefixing (rather than replacing or find/replace) keeps every name
+ * unique and predictable — the user always knows the result before
+ * confirming. Trimmed on apply; an empty prefix is a no-op.
+ */
+@Composable
+private fun BulkRenameDialog(
+    count: Int,
+    onConfirm: (String) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val palette = NeumTheme.colors
+    var prefix by remember { mutableStateOf("") }
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = palette.surface,
+        titleContentColor = palette.textPrimary,
+        textContentColor = palette.textSecondary,
+        icon = {
+            Icon(
+                imageVector = Icons.Outlined.DriveFileRenameOutline,
+                contentDescription = null,
+                tint = palette.accent,
+            )
+        },
+        title = {
+            Text(
+                text = if (count == 1) "Rename 1 file" else "Rename $count files",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold,
+            )
+        },
+        text = {
+            Column {
+                Text(
+                    text = "Prefix added to every name, e.g. \u201c2026- \u201d makes " +
+                        "\u201cphoto.jpg\u201d into \u201c2026- photo.jpg\u201d.",
+                    style = MaterialTheme.typography.bodySmall,
+                )
+                Spacer(Modifier.height(10.dp))
+                androidx.compose.foundation.text.BasicTextField(
+                    value = prefix,
+                    onValueChange = { prefix = it },
+                    singleLine = true,
+                    textStyle = MaterialTheme.typography.bodyMedium.copy(color = palette.textPrimary),
+                    cursorBrush = androidx.compose.ui.graphics.SolidColor(palette.accent),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+        },
+        confirmButton = {
+            androidx.compose.material3.TextButton(
+                onClick = { onConfirm(prefix) },
+                enabled = prefix.isNotBlank(),
+            ) {
+                Text("Rename all", color = palette.accent)
             }
         },
         dismissButton = {
