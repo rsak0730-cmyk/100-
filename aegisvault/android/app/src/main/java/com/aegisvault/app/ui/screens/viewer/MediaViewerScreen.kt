@@ -1,6 +1,7 @@
 package com.aegisvault.app.ui.screens.viewer
 
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -25,6 +26,8 @@ import androidx.compose.material.icons.outlined.ChevronLeft
 import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.outlined.Pause
+import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -76,17 +79,44 @@ fun MediaViewerScreen(
     downloads: com.aegisvault.app.ui.screens.downloads.DownloadViewModel,
     onClose: () -> Unit,
     modifier: Modifier = Modifier,
+    /** All photos (newest first) for paging/slideshow; empty = single image. */
+    photoSiblings: List<VaultItem> = emptyList(),
+    initialPhotoIndex: Int = 0,
 ) {
     val palette = NeumTheme.colors
     val state by viewModel.state.collectAsStateWithLifecycle()
     val page by viewModel.page.collectAsStateWithLifecycle()
 
-    LaunchedEffect(item.id) {
-        when (item.category) {
+    // Photo paging: the viewer holds one decrypted bitmap at a time, so
+    // prev/next (+ slideshow) swaps the loaded item rather than keeping a
+    // pager full of full-size decodes alive.
+    var photoIndex by remember(item.id, photoSiblings) {
+        mutableIntStateOf(
+            initialPhotoIndex.coerceIn(0, maxOf(0, photoSiblings.lastIndex)),
+        )
+    }
+    val shownItem = if (
+        item.category == com.aegisvault.app.domain.model.VaultCategory.PHOTOS &&
+        photoSiblings.isNotEmpty()
+    ) {
+        photoSiblings[photoIndex.coerceIn(0, photoSiblings.lastIndex)]
+    } else {
+        item
+    }
+    var slideshow by remember { mutableStateOf(false) }
+    LaunchedEffect(slideshow, photoIndex) {
+        if (slideshow && photoSiblings.size > 1) {
+            delay(4_000)
+            photoIndex = (photoIndex + 1) % photoSiblings.size
+        }
+    }
+
+    LaunchedEffect(shownItem.id) {
+        when (shownItem.category) {
             // Images and documents both decrypt into memory; videos stream.
             com.aegisvault.app.domain.model.VaultCategory.PHOTOS,
             com.aegisvault.app.domain.model.VaultCategory.DOCS,
-            -> viewModel.load(item)
+            -> viewModel.load(shownItem)
 
             else -> viewModel.clear()
         }
@@ -124,7 +154,7 @@ fun MediaViewerScreen(
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
                 Text(
-                    text = item.displayName,
+                    text = shownItem.displayName,
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Medium,
                     color = palette.textPrimary,
@@ -132,12 +162,27 @@ fun MediaViewerScreen(
                     overflow = TextOverflow.Ellipsis,
                 )
                 Text(
-                    text = "${formatBytes(item.sizeBytes)} · ${item.category.label}",
+                    text = "${formatBytes(shownItem.sizeBytes)} · ${shownItem.category.label}",
                     style = MaterialTheme.typography.labelSmall,
                     color = palette.textTertiary,
                 )
             }
-            NeumCircleButton(diameter = 40.dp, onClick = { downloads.download(item) }) {
+            if (shownItem.category == com.aegisvault.app.domain.model.VaultCategory.PHOTOS &&
+                photoSiblings.size > 1
+            ) {
+                NeumCircleButton(diameter = 40.dp, onClick = { slideshow = !slideshow }) {
+                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = if (slideshow) Icons.Outlined.Pause else Icons.Outlined.PlayArrow,
+                            contentDescription = if (slideshow) "Stop slideshow" else "Start slideshow",
+                            tint = palette.textSecondary,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                }
+                Spacer(Modifier.width(10.dp))
+            }
+            NeumCircleButton(diameter = 40.dp, onClick = { downloads.download(shownItem) }) {
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     Icon(
                         imageVector = Icons.Outlined.Download,
@@ -176,6 +221,48 @@ fun MediaViewerScreen(
                 )
 
                 else -> NoPreview(item)
+            }
+
+            if (shownItem.category == com.aegisvault.app.domain.model.VaultCategory.PHOTOS &&
+                photoSiblings.size > 1
+            ) {
+                Row(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .padding(bottom = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    NeumCircleButton(diameter = 40.dp, onClick = {
+                        if (photoIndex > 0) photoIndex--
+                    }) {
+                        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Outlined.ChevronLeft,
+                                contentDescription = "Previous photo",
+                                tint = palette.textSecondary,
+                                modifier = Modifier.size(19.dp),
+                            )
+                        }
+                    }
+                    Spacer(Modifier.width(10.dp))
+                    NeumPill(
+                        text = "${photoIndex + 1} / ${photoSiblings.size}",
+                        color = palette.textSecondary,
+                    )
+                    Spacer(Modifier.width(10.dp))
+                    NeumCircleButton(diameter = 40.dp, onClick = {
+                        if (photoIndex < photoSiblings.lastIndex) photoIndex++
+                    }) {
+                        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Outlined.ChevronRight,
+                                contentDescription = "Next photo",
+                                tint = palette.textSecondary,
+                                modifier = Modifier.size(19.dp),
+                            )
+                        }
+                    }
+                }
             }
         }
 
@@ -392,6 +479,11 @@ private fun ZoomableImage(
 
     val image = remember(bitmap) { bitmap.asImageBitmap() }
 
+    LaunchedEffect(bitmap) {
+        scale = 1f
+        offset = Offset.Zero
+    }
+
     Box(
         modifier = modifier
             .pointerInput(Unit) {
@@ -405,6 +497,18 @@ private fun ZoomableImage(
                     scale = nextScale
                     offset = nextOffset
                 }
+            }
+            .pointerInput(bitmap) {
+                detectTapGestures(
+                    onDoubleTap = {
+                        if (scale > 1.02f) {
+                            scale = 1f
+                            offset = Offset.Zero
+                        } else {
+                            scale = 2.5f
+                        }
+                    },
+                )
             },
         contentAlignment = Alignment.Center,
     ) {

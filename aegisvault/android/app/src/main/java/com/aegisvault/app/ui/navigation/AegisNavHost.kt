@@ -522,12 +522,21 @@ fun AegisNavHost(
                 if (item != null) {
                     val viewerViewModel: ViewerViewModel = viewModel(factory = containerFactory(container) { ViewerViewModel(it) })
                     val downloads: DownloadViewModel = viewModel(factory = containerFactory(container) { DownloadViewModel(it) })
+                    val photoSiblings = remember(itemId, items) {
+                        items.filter {
+                            it.category == com.aegisvault.app.domain.model.VaultCategory.PHOTOS
+                        }.sortedByDescending { it.createdAtEpochMs }
+                    }
                     MediaViewerScreen(
                         item = item,
                         container = container,
                         viewModel = viewerViewModel,
                         downloads = downloads,
                         onClose = { navController.popBackStack() },
+                        photoSiblings = photoSiblings,
+                        initialPhotoIndex = photoSiblings
+                            .indexOfFirst { it.id == itemId }
+                            .coerceAtLeast(0),
                     )
                 } else {
                     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {

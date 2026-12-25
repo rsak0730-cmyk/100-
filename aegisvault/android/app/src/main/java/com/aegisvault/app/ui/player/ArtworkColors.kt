@@ -6,7 +6,6 @@ import android.graphics.drawable.BitmapDrawable
 import androidx.compose.ui.graphics.Color
 import coil.Coil
 import coil.request.ImageRequest
-import coil.request.allowHardware
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 

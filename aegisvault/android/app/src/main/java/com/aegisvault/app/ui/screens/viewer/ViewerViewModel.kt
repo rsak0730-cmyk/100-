@@ -75,6 +75,11 @@ class ViewerViewModel(private val container: AppContainer) : ViewModel() {
             _state.value = State.Error("Vault is locked")
             return
         }
+        // One full-size bitmap at a time: the viewer pages/slideshows images
+        // through this single state, so recycle the previous decode first.
+        (_state.value as? State.Ready)?.bitmap?.let { previous ->
+            if (!previous.isRecycled) previous.recycle()
+        }
         _state.value = State.Loading
         viewModelScope.launch {
             val result = withContext(Dispatchers.IO) {
