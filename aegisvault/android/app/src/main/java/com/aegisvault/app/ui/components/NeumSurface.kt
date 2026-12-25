@@ -1,50 +1,48 @@
 package com.aegisvault.app.ui.components
 
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.scale
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import com.aegisvault.app.ui.theme.Motion
 import com.aegisvault.app.ui.theme.NeumState
-import com.aegisvault.app.ui.theme.NeumTheme
-import com.aegisvault.app.ui.theme.neumorphic
-import com.aegisvault.app.ui.theme.neumorphicSheen
 
 /**
- * The workhorse surface of the app.
+ * The workhorse surface of the app: a flat Material 3 card.
  *
- * A neomorphic card is a filled shape plus two offset shadows, so this composable
- * owns three things the raw [neumorphic] modifier cannot:
- *  - press feedback: it shrinks slightly and switches to the Pressed shadow,
- *  - clipping: children cannot paint over the shadow fringes,
- *  - an optional interior sheen for large panels.
+ * This kept its name and signature from the neomorphic design so call sites did
+ * not churn, but the rendering is now standard: a solid [MaterialTheme.colorScheme]
+ * fill clipped to [shape], with at most a small flat shadow when [elevation] is
+ * positive. The `state` and `sheen` parameters are retained for compatibility and
+ * ignored — there is no pressed/raised shadow swap and no press scaling any more;
+ * interactive surfaces get the framework ripple and a [Role.Button] semantic
+ * (the old custom clickable exposed no button role to accessibility services).
  *
- * @param state forces a visual state; null means "derive it from press".
- * @param onClick when non-null the surface becomes a button and animates.
+ * @param onClick when non-null the surface is interactive.
  * @param onLongClick enables long-press; used by item grids for action sheets.
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun NeumSurface(
     modifier: Modifier = Modifier,
-    shape: Shape = RoundedCornerShape(20.dp),
+    shape: Shape = RoundedCornerShape(16.dp),
     elevation: Dp = 8.dp,
     backgroundColor: Color = Color.Unspecified,
     state: NeumState? = null,
@@ -53,49 +51,28 @@ fun NeumSurface(
     onLongClick: (() -> Unit)? = null,
     content: @Composable BoxScope.() -> Unit,
 ) {
-    val palette = NeumTheme.colors
-    val fill = if (backgroundColor == Color.Unspecified) palette.surface else backgroundColor
-
-    val interaction = remember { MutableInteractionSource() }
-    val pressed by interaction.collectIsPressedAsState()
-    // Spring, not tween. A tween's duration is measured in milliseconds, so the same
-    // 110 ms press shows 7 frames on a 60 Hz panel and 18 on a 165 Hz one and the
-    // motion visibly differs between devices. A spring integrates against elapsed
-    // time, so the motion is identical and only the sampling gets finer.
-    val animatedScale by animateFloatAsState(
-        targetValue = if (pressed) Motion.PRESS_SCALE else 1f,
-        animationSpec = Motion.standard(),
-        label = "neumPress",
-    )
-
-    val effectiveState = state ?: if (pressed) NeumState.Pressed else NeumState.Raised
+    val fill = if (backgroundColor == Color.Unspecified) {
+        MaterialTheme.colorScheme.surface
+    } else {
+        backgroundColor
+    }
     val interactive = onClick != null || onLongClick != null
+    // Flat design: call sites pass historical elevation values (6–14dp) that were
+    // tuned for offset-shadow fringes. Honour the intent ("slightly lifted") with
+    // a small standard shadow instead of the literal depth.
+    val shadowElevation = if (elevation > 0.dp) minOf(elevation, 3.dp) else 0.dp
 
     Box(
         modifier = modifier
-            .scale(animatedScale)
-            .neumorphic(
-                state = effectiveState,
-                palette = palette,
-                shape = shape,
-                elevation = elevation,
-                backgroundColor = fill,
-            )
-            // Clip *after* the shadows, not before.
-            //
-            // `neumorphic` paints its two offset shadows with `drawBehind`, and they
-            // deliberately extend past the node's bounds — that fringe is the entire
-            // depth cue. Clipping first cut them off, so every card lost its shadow
-            // while the recessed wells kept theirs, and a card next to an inset no
-            // longer looked like the same family. The clip still exists, so children
-            // cannot paint over the fringes.
+            .shadow(shadowElevation, shape, clip = false)
             .clip(shape)
-            .then(if (sheen) Modifier.neumorphicSheen(palette) else Modifier)
+            .background(fill)
             .then(
                 if (interactive) {
                     Modifier.combinedClickable(
-                        interactionSource = interaction,
-                        indication = null,
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = ripple(),
+                        role = if (onClick != null) Role.Button else null,
                         onClick = { onClick?.invoke() },
                         onLongClick = onLongClick,
                     )
@@ -108,8 +85,10 @@ fun NeumSurface(
 }
 
 /**
- * A recessed container: search fields, pill rows, progress tracks and the
- * category tabs all sit *inside* the page rather than on top of it.
+ * A recessed container: search fields, pill rows and progress tracks.
+ *
+ * Flat equivalent of the old pressed-in well: the highest surface container tone
+ * against the page, no inner shadow painting.
  */
 @Composable
 fun NeumInset(
@@ -119,33 +98,26 @@ fun NeumInset(
     backgroundColor: Color = Color.Unspecified,
     content: @Composable BoxScope.() -> Unit,
 ) {
-    val palette = NeumTheme.colors
     Box(
-        modifier = modifier.neumorphic(
-            state = NeumState.Inset,
-            palette = palette,
-            shape = shape,
-            elevation = elevation,
-            backgroundColor = if (backgroundColor == Color.Unspecified) palette.base else backgroundColor,
-        ),
+        modifier = modifier
+            .clip(shape)
+            .background(
+                if (backgroundColor == Color.Unspecified) {
+                    MaterialTheme.colorScheme.surfaceContainerHighest
+                } else {
+                    backgroundColor
+                },
+            ),
         content = content,
     )
 }
 
 /**
- * A raised circular control: transport buttons, dial keys, header icons.
+ * A circular control: transport buttons, dial keys, header icons.
  *
- * ## Touch target
- *
- * The visual diameter is often 28–42.dp — a 48.dp circle next to a row of text
- * looks like a button drawn by someone who had not seen the row. `combinedClickable`
- * inside [NeumSurface] sizes its hit area to the node, so those controls used to
- * have exactly that smaller area to hit: 30.dp is 62% of the 48.dp Android
- * minimum, and at 26.dp most of a thumb press missed.
- *
- * The fix is a transparent hit box of at least [MIN_TOUCH_TARGET], with the
- * circle centred inside it, so the artwork is unchanged but the target is the
- * size a fingertip actually occupies.
+ * The visual disc may be smaller than 48dp, so a transparent hit box of at least
+ * [MIN_TOUCH_TARGET] owns the click as well; taps on the margin fire the same
+ * action as taps on the disc.
  */
 @Composable
 fun NeumCircleButton(
@@ -157,16 +129,13 @@ fun NeumCircleButton(
     content: @Composable BoxScope.() -> Unit,
 ) {
     val target = maxOf(diameter, MIN_TOUCH_TARGET)
-    // The outer box owns the click as well. Previously only the drawn circle was
-    // clickable, so a 34 dp button still had a 34 dp target and the 48 dp box
-    // around it was decoration. A tap on the margin now fires the same action;
-    // taps on the circle itself are still handled by the surface (press feedback).
     Box(
         modifier = modifier
             .size(target)
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
-                indication = null,
+                indication = ripple(bounded = false),
+                role = Role.Button,
                 onClick = onClick,
             ),
         contentAlignment = Alignment.Center,

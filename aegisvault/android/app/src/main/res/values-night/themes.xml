@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources xmlns:tools="http://schemas.android.com/tools">
+    <!--
+      Night frame of Theme.AegisVault: dark window background with light bar
+      icons, matching the Dark colour scheme. Must declare every attribute the
+      day version declares (a style variant does not inherit from values/).
+    -->
+    <style name="Theme.AegisVault" parent="Theme.AppCompat.NoActionBar">
+        <item name="android:windowBackground">@color/vault_window_background_dark</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:windowLightNavigationBar" tools:targetApi="27">false</item>
+        <item name="android:windowDrawsSystemBarBackgrounds">true</item>
+        <item name="android:windowLayoutInDisplayCutoutMode" tools:targetApi="28">shortEdges</item>
+    </style>
+</resources>

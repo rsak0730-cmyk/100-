@@ -32,7 +32,6 @@ import androidx.compose.ui.unit.dp
 import com.aegisvault.app.ui.components.NeumInset
 import com.aegisvault.app.ui.components.NeumSurface
 import com.aegisvault.app.ui.theme.NeumTheme
-import com.aegisvault.app.ui.theme.neonCyan
 
 /**
  * The persistent bar that floats above the bottom navigation.
@@ -160,20 +159,17 @@ fun MiniPlayer(
 @Composable
 private fun MiniProgressBar(progress: Float, modifier: Modifier = Modifier) {
     val palette = NeumTheme.colors
+    val track = MaterialTheme.colorScheme.surfaceContainerHighest
     Canvas(modifier) {
-        drawRect(color = palette.shadow.copy(alpha = 0.6f))
+        drawRect(color = track)
         val filled = size.width * progress.coerceIn(0f, 1f)
         if (filled > 0f) {
             drawRect(
-                brush = Brush.horizontalGradient(
-                    colors = listOf(palette.accent, palette.neonCyan),
-                    startX = 0f,
-                    endX = maxOf(filled, 1f),
-                ),
+                color = palette.accentFill,
                 size = androidx.compose.ui.geometry.Size(filled, size.height),
             )
             drawCircle(
-                color = palette.accent,
+                color = palette.accentFill,
                 radius = 2.dp.toPx(),
                 center = Offset(filled, size.height / 2f),
             )

@@ -16,7 +16,6 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.unit.dp
 import com.aegisvault.app.ui.theme.NeumTheme
-import com.aegisvault.app.ui.theme.neonCyan
 import kotlin.math.abs
 import kotlin.math.sin
 
@@ -71,14 +70,7 @@ fun WaveformVisualizer(
             val top = (maxHeight - barHeight) / 2f
 
             drawLine(
-                brush = Brush.verticalGradient(
-                    colors = listOf(
-                        palette.accent,
-                        palette.neonCyan,
-                    ),
-                    startY = top,
-                    endY = top + barHeight,
-                ),
+                color = palette.accent,
                 start = Offset(x, top),
                 end = Offset(x, top + barHeight),
                 strokeWidth = barWidth.toPx(),
@@ -86,16 +78,5 @@ fun WaveformVisualizer(
             )
         }
 
-        // A faint reflection line makes the bars feel seated in the surface.
-        drawRect(
-            brush = Brush.verticalGradient(
-                colors = listOf(
-                    palette.accent.copy(alpha = 0.06f * amplitude),
-                    androidx.compose.ui.graphics.Color.Transparent,
-                ),
-            ),
-            topLeft = Offset(0f, size.height * 0.5f),
-            size = Size(size.width, size.height * 0.5f),
-        )
     }
 }

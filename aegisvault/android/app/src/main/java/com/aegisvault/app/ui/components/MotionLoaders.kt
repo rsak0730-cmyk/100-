@@ -7,16 +7,19 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -96,12 +99,9 @@ fun EnergySpinner(
             size = arcSize,
             style = Stroke(width = stroke, cap = StrokeCap.Round),
         )
-        // leading arc: short, bright, fast
+        // leading arc: short, bright, fast — flat solid colour, no gradient.
         drawArc(
-            brush = Brush.sweepGradient(
-                colors = listOf(color.copy(alpha = 0.15f), color, Color.White.copy(alpha = 0.9f)),
-                center = Offset(this.size.width / 2f, this.size.height / 2f),
-            ),
+            color = color,
             startAngle = lead,
             sweepAngle = 96f,
             useCenter = false,
@@ -155,53 +155,20 @@ fun PulseDots(
 }
 
 /**
- * A sweeping sheen used as a skeleton placeholder.
+ * A flat skeleton placeholder block.
  *
- * `progress` is read only inside the draw scope so the shimmer is a pure function of
- * the animation clock: no recomposition per frame, just a redraw. An animated modifier
- * that recomposes would cost measurably more on a 165 Hz panel.
+ * Kept under its historical name; the travelling sheen band is gone, so
+ * placeholders are static solid container tones that cost no animation.
  */
 @Composable
 fun SheenBox(
     modifier: Modifier = Modifier,
     radius: Dp = 12.dp,
-    base: Color = NeumTheme.colors.surface,
+    base: Color = MaterialTheme.colorScheme.surfaceContainerHighest,
 ) {
-    val palette = NeumTheme.colors
-    val transition = rememberInfiniteTransition(label = "sheen")
-    val progress by transition.animateFloat(
-        initialValue = -0.6f,
-        targetValue = 1.6f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(1500, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart,
-        ),
-        label = "sheenProgress",
-    )
-
     Box(
-        modifier = modifier,
-    ) {
-        Canvas(Modifier.matchParentSize()) {
-            drawRoundRect(
-                color = base,
-                cornerRadius = androidx.compose.ui.geometry.CornerRadius(radius.toPx()),
-            )
-            // A narrow band of light travelling across the placeholder.
-            val bandWidth = size.width * 0.34f
-            val x = progress * (size.width + bandWidth) - bandWidth
-            drawRoundRect(
-                brush = Brush.horizontalGradient(
-                    colors = listOf(
-                        Color.Transparent,
-                        palette.highlight.copy(alpha = 0.55f),
-                        Color.Transparent,
-                    ),
-                    startX = x,
-                    endX = x + bandWidth,
-                ),
-                cornerRadius = androidx.compose.ui.geometry.CornerRadius(radius.toPx()),
-            )
-        }
-    }
+        modifier
+            .clip(RoundedCornerShape(radius))
+            .background(base),
+    )
 }

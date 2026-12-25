@@ -78,7 +78,6 @@ import com.aegisvault.app.ui.components.LoadingDots
 import com.aegisvault.app.ui.components.NeumButton
 import com.aegisvault.app.ui.components.NeumChip
 import com.aegisvault.app.ui.components.NeumSurface
-import com.aegisvault.app.ui.components.rememberShimmerBrush
 import com.aegisvault.app.ui.theme.NeumTheme
 import kotlinx.coroutines.delay
 import java.text.SimpleDateFormat
@@ -423,7 +422,7 @@ private fun StepLine(step: UploadStep) {
     }
 }
 
-/** A progress bar whose fill eases to the new value and carries a moving glint. */
+/** A progress bar whose fill eases to the new value. Flat solid accent fill. */
 @Composable
 private fun ProgressBar(fraction: Float) {
     val palette = NeumTheme.colors
@@ -432,25 +431,20 @@ private fun ProgressBar(fraction: Float) {
         animationSpec = tween(durationMillis = 350),
         label = "progress",
     )
-    val glint = rememberShimmerBrush()
     Canvas(
         Modifier
             .fillMaxWidth()
             .height(8.dp),
     ) {
         val radius = CornerRadius(size.height / 2f, size.height / 2f)
-        drawRoundRect(palette.base, size = size, cornerRadius = radius)
+        // Visible track on the page (the old track colour was the page colour
+        // itself, so an incomplete upload read as a plain accent dash).
+        drawRoundRect(palette.highlight, size = size, cornerRadius = radius)
         val width = (size.width * eased).coerceAtLeast(size.height)
         drawRoundRect(
-            brush = Brush.horizontalGradient(listOf(palette.accent, palette.accentFill)),
+            color = palette.accentFill,
             size = Size(width, size.height),
             cornerRadius = radius,
-        )
-        drawRoundRect(
-            brush = glint,
-            size = Size(width, size.height),
-            cornerRadius = radius,
-            alpha = 0.35f,
         )
     }
 }

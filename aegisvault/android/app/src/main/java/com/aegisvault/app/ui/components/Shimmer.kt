@@ -2,8 +2,8 @@ package com.aegisvault.app.ui.components
 
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.StartOffset
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
@@ -17,14 +17,13 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.unit.Dp
@@ -32,45 +31,21 @@ import androidx.compose.ui.unit.dp
 import com.aegisvault.app.ui.theme.NeumTheme
 
 /**
- * A moving highlight for placeholder shapes.
+ * A rounded placeholder block shown while content loads.
  *
- * One infinite transition per call site; the brush is cheap to build and the
- * sweep is just an offset, so a screenful of skeleton cards costs a single
- * animated float each.
+ * Flat solid container tone — the previous animated shimmer sweep is gone, so a
+ * screenful of placeholders no longer runs an infinite animation per block.
  */
-@Composable
-fun rememberShimmerBrush(): Brush {
-    val palette = NeumTheme.colors
-    val transition = rememberInfiniteTransition(label = "shimmer")
-    val sweep by transition.animateFloat(
-        initialValue = -500f,
-        targetValue = 1300f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 1300, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart,
-        ),
-        label = "shimmer-sweep",
-    )
-    val colors = if (palette.shimmer.size >= 2) {
-        palette.shimmer
-    } else {
-        listOf(palette.surface, palette.accentSoft, palette.surface)
-    }
-    return Brush.linearGradient(
-        colors = colors,
-        start = Offset(sweep, 0f),
-        end = Offset(sweep + 500f, 260f),
-    )
-}
-
-/** A rounded placeholder block with the shimmer sweep. */
 @Composable
 fun ShimmerBlock(
     modifier: Modifier = Modifier,
     shape: Shape = RoundedCornerShape(12.dp),
 ) {
-    val brush = rememberShimmerBrush()
-    Box(modifier = modifier.clip(shape).background(brush))
+    Box(
+        modifier = modifier
+            .clip(shape)
+            .background(MaterialTheme.colorScheme.surfaceContainerHigh),
+    )
 }
 
 /**

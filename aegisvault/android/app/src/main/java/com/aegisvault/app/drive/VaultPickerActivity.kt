@@ -21,6 +21,9 @@ import com.aegisvault.app.core.media.FileSignatureAnalyzer.SmartFolder
 import com.aegisvault.app.core.security.ScreenGuard
 import com.aegisvault.app.data.local.VaultItemEntity
 import com.aegisvault.app.ui.picker.VaultPickerScreen
+import com.aegisvault.app.data.prefs.ThemePreferences
+import com.aegisvault.app.ui.theme.AegisVaultTheme
+import com.aegisvault.app.ui.theme.ThemeMode
 import com.aegisvault.app.ui.picker.PickerState
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -57,6 +60,8 @@ import java.util.concurrent.TimeUnit
  * removes it after [SHARE_TTL_MINUTES] even if the user never returns.
  */
 class VaultPickerActivity : ComponentActivity() {
+
+    private var pickerThemeMode by mutableStateOf(ThemeMode.SYSTEM)
 
     private val container by lazy {
         (application as AegisVaultApplication).container
@@ -126,7 +131,17 @@ class VaultPickerActivity : ComponentActivity() {
         allowMultiple = intent.getBooleanExtra(EXTRA_ALLOW_MULTIPLE, true)
         startFolder = folderForMime(requestedType)
 
+        // The picker is a separate entry point from MainActivity, so it follows
+        // the same persisted theme preference (starting at System, which matches
+        // the OS window background, until DataStore answers).
+        lifecycleScope.launch {
+            ThemePreferences(this@VaultPickerActivity).themeMode.collect { mode ->
+                pickerThemeMode = mode
+            }
+        }
+
         setContent {
+            AegisVaultTheme(mode = pickerThemeMode) {
             VaultPickerScreen(
                 state = pickerState,
                 folder = startFolder,
@@ -154,6 +169,7 @@ class VaultPickerActivity : ComponentActivity() {
                 onUnlock = ::submitPin,
                 unlocking = unlocking.value,
             )
+            }
         }
 
         if (container.session.keysOrNull() == null) {

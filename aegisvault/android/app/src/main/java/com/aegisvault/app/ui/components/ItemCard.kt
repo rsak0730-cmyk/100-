@@ -362,25 +362,10 @@ fun CategoryArtwork(
     accent: Color,
     modifier: Modifier = Modifier,
 ) {
-    val palette = NeumTheme.colors
-    Box(modifier, contentAlignment = Alignment.Center) {
-        Canvas(Modifier.fillMaxSize()) {
-            drawRect(
-                brush = Brush.linearGradient(
-                    colors = listOf(
-                        accent.copy(alpha = if (palette.isLight) 0.16f else 0.22f),
-                        palette.base,
-                    ),
-                    start = Offset.Zero,
-                    end = Offset(size.width, size.height),
-                ),
-            )
-            drawCircle(
-                color = accent.copy(alpha = 0.10f),
-                radius = size.minDimension * 0.42f,
-                center = Offset(size.width * 0.72f, size.height * 0.28f),
-            )
-        }
+    Box(
+        modifier.background(MaterialTheme.colorScheme.surfaceContainerHigh),
+        contentAlignment = Alignment.Center,
+    ) {
         Icon(
             imageVector = iconFor(item.category),
             contentDescription = null,

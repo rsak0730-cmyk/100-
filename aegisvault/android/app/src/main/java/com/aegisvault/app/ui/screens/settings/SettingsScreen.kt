@@ -45,6 +45,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.Switch
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -52,6 +53,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -74,6 +77,8 @@ import com.aegisvault.app.ui.theme.MonoStyle
 import com.aegisvault.app.di.ConnectionStatus
 import com.aegisvault.app.ui.theme.NeumTheme
 import com.aegisvault.app.ui.theme.ThemeMode
+import com.aegisvault.app.ui.theme.VaultDarkPalette
+import com.aegisvault.app.ui.theme.VaultLightPalette
 
 /**
  * Settings: connection, appearance, security and key facts.
@@ -157,7 +162,7 @@ fun SettingsScreen(
                     Spacer(Modifier.width(10.dp))
                     Column(Modifier.weight(1f)) {
                         Text(
-                            text = "Neomorphic theme",
+                            text = "Appearance",
                             style = MaterialTheme.typography.titleMedium,
                             color = palette.textPrimary,
                         )
@@ -769,15 +774,27 @@ private fun ThemeSwatch(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val palette = mode.palette
+    val scheme = MaterialTheme.colorScheme
+    // System has no single palette: its card previews with the currently
+    // resolved scheme and a split light/dark dot.
+    val preview = when (mode) {
+        ThemeMode.LIGHT -> VaultLightPalette
+        ThemeMode.DARK -> VaultDarkPalette
+        ThemeMode.SYSTEM -> null
+    }
+    val ink = preview?.textPrimary ?: scheme.onBackground
+    val muted = preview?.textTertiary ?: scheme.onSurfaceVariant
+    val checkTint = preview?.accent ?: scheme.primary
     // `defaultMinSize`, not a fixed height: this card stacks two text lines, and
     // at a 200% font scale 84.dp cut the swatch label off mid-glyph. A minimum
     // keeps the cards visually equal in the common case while letting them grow.
     NeumSurface(
-        modifier = modifier.heightIn(min = 84.dp),
+        modifier = modifier
+            .heightIn(min = 84.dp)
+            .semantics { contentDescription = "${mode.label} theme" },
         shape = RoundedCornerShape(14.dp),
         elevation = if (selected) 3.dp else 7.dp,
-        backgroundColor = palette.base,
+        backgroundColor = preview?.base ?: scheme.background,
         state = if (selected) com.aegisvault.app.ui.theme.NeumState.Inset else null,
         onClick = onClick,
     ) {
@@ -789,14 +806,30 @@ private fun ThemeSwatch(
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Canvas(Modifier.size(14.dp)) {
-                    drawCircle(color = palette.accent)
+                    if (preview == null) {
+                        // Split preview dot: light accent on the left, dark on the right.
+                        drawArc(
+                            color = VaultLightPalette.accent,
+                            startAngle = 90f,
+                            sweepAngle = 180f,
+                            useCenter = true,
+                        )
+                        drawArc(
+                            color = VaultDarkPalette.accent,
+                            startAngle = 270f,
+                            sweepAngle = 180f,
+                            useCenter = true,
+                        )
+                    } else {
+                        drawCircle(color = preview.accent)
+                    }
                 }
                 Spacer(Modifier.weight(1f))
                 if (selected) {
                     Icon(
                         imageVector = Icons.Outlined.Check,
                         contentDescription = null,
-                        tint = palette.accent,
+                        tint = checkTint,
                         modifier = Modifier.size(14.dp),
                     )
                 }
@@ -805,14 +838,18 @@ private fun ThemeSwatch(
                 Text(
                     text = mode.label,
                     style = MaterialTheme.typography.labelLarge,
-                    color = palette.textPrimary,
+                    color = ink,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
                 Text(
-                    text = if (palette.isLight) "Light" else "Dark",
+                    text = when (mode) {
+                        ThemeMode.SYSTEM -> "Follow system"
+                        ThemeMode.LIGHT -> "Light"
+                        ThemeMode.DARK -> "Dark"
+                    },
                     style = MaterialTheme.typography.labelSmall,
-                    color = palette.textTertiary,
+                    color = muted,
                 )
             }
         }
@@ -857,46 +894,12 @@ private fun ToggleRow(
 }
 
 /**
- * A neomorphic switch: the knob is a raised disc inside a recessed track, so the
- * "on" state reads as the knob having slid into the lit end.
+ * A standard Material 3 [Switch]. Kept under its historical name so the
+ * settings rows that call it did not need to change.
  */
 @Composable
 private fun NeumSwitch(checked: Boolean, onCheckedChange: (Boolean) -> Unit) {
-    val palette = NeumTheme.colors
-    NeumInset(
-        modifier = Modifier
-            .width(52.dp)
-            .height(30.dp),
-        shape = RoundedCornerShape(15.dp),
-        elevation = 4.dp,
-    ) {
-        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.CenterStart) {
-            Row(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(3.dp)
-                    .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null,
-                    ) { onCheckedChange(!checked) },
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = if (checked) Arrangement.End else Arrangement.Start,
-            ) {
-                NeumSurface(
-                    modifier = Modifier.size(24.dp),
-                    shape = RoundedCornerShape(12.dp),
-                    elevation = 5.dp,
-                    backgroundColor = if (checked) palette.accentSoft else palette.surface,
-                ) {
-                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        Canvas(Modifier.size(8.dp)) {
-                            drawCircle(color = if (checked) palette.accent else palette.textTertiary)
-                        }
-                    }
-                }
-            }
-        }
-    }
+    Switch(checked = checked, onCheckedChange = onCheckedChange)
 }
 
 @Composable

@@ -1,30 +1,29 @@
 package com.aegisvault.app.ui.components
 
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -33,17 +32,15 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import com.aegisvault.app.ui.theme.NeumTheme
-import com.aegisvault.app.ui.theme.shimmerBrush
 
 /**
- * The primary call to action: a raised slab that sinks when pressed and shows a
- * spinner in place of its label while busy.
+ * The primary call to action: a standard filled Material 3 [Button].
  *
- * The accent is used for the label and icon rather than the fill. A solid neon
- * button on a neomorphic page breaks the illusion — the whole surface would look
- * painted on — so the "active" signal is carried by colour, and the shape stays
- * carved from the same material as everything else.
+ * Keeps its historical name/signature from the neomorphic design. The fill is
+ * always `colorScheme.primary` with its paired `onPrimary` ink (both clear
+ * 4.5:1); the old accent-as-text-on-surface treatment is gone. [accent] is
+ * retained for call-site compatibility and ignored. While [loading], a small
+ * progress indicator replaces the icon and the button is disabled.
  */
 @Composable
 fun NeumButton(
@@ -56,57 +53,39 @@ fun NeumButton(
     accent: Color? = null,
     height: Dp = 52.dp,
 ) {
-    val palette = NeumTheme.colors
-    val tint = accent ?: palette.accent
     val clickable = enabled && !loading
-
-    NeumSurface(
+    Button(
+        onClick = onClick,
         modifier = modifier.height(height),
-        shape = RoundedCornerShape(height / 2),
-        elevation = 10.dp,
-        backgroundColor = palette.surface,
-        onClick = if (clickable) onClick else null,
+        enabled = clickable,
+        shape = RoundedCornerShape(50),
+        contentPadding = PaddingValues(horizontal = 22.dp),
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 22.dp),
-            horizontalArrangement = Arrangement.Center,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            when {
-                loading -> CircularProgressIndicator(
-                    modifier = Modifier.size(18.dp),
-                    color = tint,
-                    strokeWidth = 2.dp,
-                )
+        when {
+            loading -> CircularProgressIndicator(
+                modifier = Modifier.size(18.dp),
+                color = LocalContentColor.current,
+                strokeWidth = 2.dp,
+            )
 
-                icon != null -> Icon(
-                    imageVector = icon,
-                    contentDescription = null,
-                    tint = if (clickable) tint else palette.textTertiary,
-                    modifier = Modifier.size(18.dp),
-                )
-            }
-
-            if (loading || icon != null) Spacer(Modifier.width(10.dp))
-
-            Text(
-                text = text,
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.SemiBold,
-                color = when {
-                    !clickable -> palette.textTertiary
-                    else -> tint
-                },
+            icon != null -> Icon(
+                imageVector = icon,
+                contentDescription = null,
+                modifier = Modifier.size(18.dp),
             )
         }
+        if (loading || icon != null) Spacer(Modifier.width(10.dp))
+        Text(
+            text = text,
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.SemiBold,
+        )
     }
 }
 
 /**
- * Secondary action: same material, no accent. Used for Cancel, Back and every
- * "less important than the primary" control.
+ * Secondary action: a standard [OutlinedButton]. Used for Cancel, Back and
+ * every "less important than the primary" control.
  */
 @Composable
 fun NeumGhostButton(
@@ -116,43 +95,37 @@ fun NeumGhostButton(
     icon: ImageVector? = null,
     enabled: Boolean = true,
 ) {
-    val palette = NeumTheme.colors
-    NeumSurface(
+    val scheme = MaterialTheme.colorScheme
+    OutlinedButton(
+        onClick = onClick,
         modifier = modifier.height(46.dp),
-        shape = RoundedCornerShape(23.dp),
-        elevation = 6.dp,
-        backgroundColor = palette.base,
-        onClick = if (enabled) onClick else null,
+        enabled = enabled,
+        shape = RoundedCornerShape(50),
+        border = BorderStroke(1.dp, scheme.outlineVariant),
+        colors = ButtonDefaults.outlinedButtonColors(contentColor = scheme.onSurfaceVariant),
+        contentPadding = PaddingValues(horizontal = 18.dp),
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 18.dp),
-            horizontalArrangement = Arrangement.Center,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            if (icon != null) {
-                Icon(
-                    imageVector = icon,
-                    contentDescription = null,
-                    tint = palette.textSecondary,
-                    modifier = Modifier.size(16.dp),
-                )
-                Spacer(Modifier.width(8.dp))
-            }
-            Text(
-                text = text,
-                style = MaterialTheme.typography.titleMedium,
-                color = if (enabled) palette.textSecondary else palette.textTertiary,
+        if (icon != null) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                modifier = Modifier.size(16.dp),
             )
+            Spacer(Modifier.width(8.dp))
         }
+        Text(
+            text = text,
+            style = MaterialTheme.typography.titleMedium,
+        )
     }
 }
 
 /**
- * Category / filter chip. Selected chips are *inset* (pressed into the surface)
- * which is the prettiest trick in neomorphic design: selection reads as "this
- * one is pushed in", with no border or fill change needed.
+ * Category / filter chip: a standard Material 3 [FilterChip].
+ *
+ * Selection is carried by the secondary-container fill and the chip's built-in
+ * selected semantics, replacing the old "pressed-in well" trick. [FilterChip]
+ * enforces the 48dp minimum interactive size internally.
  */
 @Composable
 fun NeumChip(
@@ -162,69 +135,39 @@ fun NeumChip(
     modifier: Modifier = Modifier,
     accent: Color? = null,
 ) {
-    val palette = NeumTheme.colors
-    val tint = accent ?: palette.accent
-    // 38.dp tall is below the 48.dp touch minimum, and a chip row is exactly where
-    // mis-taps happen: the chips sit adjacent, so an undersized target selects the
-    // neighbour. The pill stays 38.dp; a transparent wrapper supplies the height.
-    // Padding on the surface's own modifier would not work — `combinedClickable`
-    // is applied *inside* that chain, so padding shrinks the target rather than
-    // growing it.
-    Box(
-        modifier = modifier
-            .heightIn(min = MIN_TOUCH_TARGET)
-            // The wrapper supplies the height, so it must supply the tap too: a
-            // click handled only by the 38 dp pill left the extra 10 dp dead.
-            .clickable(
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null,
-                onClick = onClick,
-            ),
-        contentAlignment = Alignment.Center,
-    ) {
-        NeumSurface(
-            modifier = Modifier.height(38.dp),
-            shape = RoundedCornerShape(19.dp),
-            elevation = if (selected) 4.dp else 7.dp,
-            backgroundColor = if (selected) palette.base else palette.surface,
-            state = if (selected) com.aegisvault.app.ui.theme.NeumState.Inset else null,
-            onClick = onClick,
-        ) {
-            Box(
-                modifier = Modifier.padding(horizontal = 16.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(
-                    text = label,
-                    style = MaterialTheme.typography.labelLarge,
-                    color = if (selected) tint else palette.textSecondary,
-                    maxLines = 1,
-                )
-            }
-        }
-    }
+    val scheme = MaterialTheme.colorScheme
+    FilterChip(
+        selected = selected,
+        onClick = onClick,
+        modifier = modifier,
+        label = { Text(text = label, maxLines = 1) },
+        colors = FilterChipDefaults.filterChipColors(
+            containerColor = scheme.surface,
+            labelColor = scheme.onSurfaceVariant,
+            selectedContainerColor = accent?.copy(alpha = 0.14f) ?: scheme.secondaryContainer,
+            selectedLabelColor = accent ?: scheme.onSecondaryContainer,
+        ),
+    )
 }
 
-/** Small status badge, e.g. "Online" or a file type. */
+/** Small status badge, e.g. "Online" or a file type. Flat outlined pill. */
 @Composable
 fun NeumPill(
     text: String,
     color: Color,
     modifier: Modifier = Modifier,
 ) {
-    val palette = NeumTheme.colors
-    NeumSurface(
-        modifier = modifier.height(26.dp),
-        shape = RoundedCornerShape(13.dp),
-        elevation = 4.dp,
-        backgroundColor = palette.base,
-        sheen = false,
+    Surface(
+        modifier = modifier,
+        shape = RoundedCornerShape(50),
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 11.dp),
+            modifier = Modifier.padding(horizontal = 11.dp, vertical = 5.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            androidx.compose.foundation.Canvas(Modifier.size(6.dp)) {
+            Canvas(Modifier.size(6.dp)) {
                 drawCircle(color = color)
             }
             Spacer(Modifier.width(7.dp))
@@ -238,10 +181,10 @@ fun NeumPill(
 }
 
 /**
- * Section header with the neon shimmer.
+ * Section header text.
  *
- * The gradient is animated by shifting the brush rather than moving the text, so
- * glyphs stay pixel-aligned and there is no sub-pixel jitter.
+ * Retained under its historical name from the neomorphic design; this is now
+ * plain Material 3 heading text in `onSurface` — no animated gradient sweep.
  */
 @Composable
 fun ShimmerText(
@@ -249,30 +192,10 @@ fun ShimmerText(
     modifier: Modifier = Modifier,
     style: TextStyle = MaterialTheme.typography.headlineLarge,
 ) {
-    val palette = NeumTheme.colors
-    val transition = rememberInfiniteTransition(label = "shimmer")
-    val progress by transition.animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 4_200),
-            repeatMode = RepeatMode.Restart,
-        ),
-        label = "shimmerProgress",
-    )
-
-    // Gradient text has to go through SpanStyle: Material3's Text has no brush
-    // parameter, and TextStyle.copy() does not expose one either.
     Text(
-        text = androidx.compose.ui.text.buildAnnotatedString {
-            append(text)
-            addStyle(
-                androidx.compose.ui.text.SpanStyle(brush = shimmerBrush(palette, progress)),
-                start = 0,
-                end = text.length,
-            )
-        },
+        text = text,
         modifier = modifier,
         style = style,
+        color = MaterialTheme.colorScheme.onSurface,
     )
 }

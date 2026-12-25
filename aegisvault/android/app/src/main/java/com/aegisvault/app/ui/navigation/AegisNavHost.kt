@@ -35,6 +35,12 @@ import androidx.compose.material.icons.outlined.VideoLibrary
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.Surface
+import androidx.compose.ui.semantics.Role
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -63,13 +69,9 @@ import com.aegisvault.app.di.AppContainer
 import com.aegisvault.app.di.containerFactory
 import com.aegisvault.app.domain.model.VaultItem
 import com.aegisvault.app.playback.AudioEffects
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.foundation.Canvas
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import com.aegisvault.app.ui.components.HeroBackdrop
-import com.aegisvault.app.ui.components.NeumSurface
 import com.aegisvault.app.ui.player.MiniPlayer
 import com.aegisvault.app.ui.player.NowPlayingScreen
 import com.aegisvault.app.ui.player.QueueScreen
@@ -701,101 +703,54 @@ private fun BottomBar(
     onSettings: () -> Unit,
     onLock: () -> Unit,
 ) {
-    val palette = NeumTheme.colors
-    val tabs = Tab.entries
-    val selectedIndex = tabs.indexOfFirst { it.route == currentRoute }
-
-    // Where the liquid indicator should sit, in fractions of the row. Derived from
-    // the index rather than from measured positions so the spring can be seeded
-    // before the first layout — a pill that jumps into place on open reads as a
-    // glitch, not as liquid.
-    val target = if (selectedIndex < 0) 0f else (selectedIndex + 0.5f) / (tabs.size + 2)
-
-    // AnimateFloatAsState with a spring is integrated against elapsed time, so the
-    // deformation is the same on a 60 Hz and a 165 Hz panel; only the sampling
-    // improves. `Motion.liquid` is deliberately under-damped so the blob overshoots
-    // and settles instead of sliding.
-    val position by animateFloatAsState(
-        targetValue = target,
-        animationSpec = Motion.liquid(),
-        label = "liquidPill",
-    )
-
-    NeumSurface(
+    val scheme = MaterialTheme.colorScheme
+    // Flat floating bar: one container tone, a hairline outline and a small
+    // standard shadow. The previous liquid indicator (an under-damped spring
+    // driving a radial accent bloom behind the tabs) is gone; selection is a
+    // plain secondary-container pill on the active tab.
+    Surface(
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 10.dp, vertical = 8.dp),
         shape = RoundedCornerShape(24.dp),
-        elevation = 14.dp,
-        sheen = true,
+        color = scheme.surfaceContainer,
+        shadowElevation = 3.dp,
+        border = BorderStroke(1.dp, scheme.outlineVariant),
     ) {
-        Box(Modifier.fillMaxWidth()) {
-            // The indicator is drawn *behind* the items, as a soft accent pool. It is
-            // not a filled pill with a hard edge: a hard shape competing with the
-            // neomorphic wells is what made the old selection unreadable, so this is
-            // a radial bloom that fades before it reaches the next tab.
-            Canvas(
-                modifier = Modifier
-                    .matchParentSize()
-                    .padding(horizontal = 8.dp, vertical = 8.dp),
-            ) {
-                val cx = size.width * position
-                val radius = size.height * 0.95f
-                drawCircle(
-                    brush = Brush.radialGradient(
-                        colors = listOf(
-                            palette.accent.copy(alpha = 0.26f),
-                            palette.accent.copy(alpha = 0.10f),
-                            Color.Transparent,
-                        ),
-                        center = Offset(cx, size.height / 2f),
-                        radius = radius * 2.1f,
-                    ),
-                    radius = radius * 2.1f,
-                    center = Offset(cx, size.height / 2f),
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 8.dp, vertical = 8.dp),
+            horizontalArrangement = Arrangement.SpaceEvenly,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Tab.entries.forEach { tab ->
+                BarItem(
+                    tab = tab,
+                    selected = currentRoute == tab.route,
+                    badge = if (tab == Tab.TIMELINE) uploadingCount else 0,
+                    onClick = { onSelect(tab) },
                 )
             }
-
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 8.dp, vertical = 8.dp),
-                horizontalArrangement = Arrangement.SpaceEvenly,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Tab.entries.forEach { tab ->
-                    BarItem(
-                        tab = tab,
-                        selected = currentRoute == tab.route,
-                        badge = if (tab == Tab.TIMELINE) uploadingCount else 0,
-                        onClick = { onSelect(tab) },
-                    )
-                }
-                BarAction(Icons.Outlined.Settings, "Settings", onClick = onSettings)
-                BarAction(Icons.Outlined.Lock, "Lock", onClick = onLock)
-            }
+            BarAction(Icons.Outlined.Settings, "Settings", onClick = onSettings)
+            BarAction(Icons.Outlined.Lock, "Lock", onClick = onLock)
         }
     }
 }
 
 @Composable
 private fun RowScope.BarItem(tab: Tab, selected: Boolean, badge: Int, onClick: () -> Unit) {
-    val palette = NeumTheme.colors
-    // Width was a hard 64.dp. Three tabs plus two 46.dp actions is 284.dp of
-    // fixed width before any padding in a `SpaceEvenly` row, which overflowed on
-    // a 320dp-wide screen and clipped the last action. `weight(1f)` shares the
-    // row instead. Height was a hard 46.dp while the content is a 17.dp icon
-    // plus a text line, so at a 200% font scale the label spilled out of the
-    // pill and overlapped the screen edge.
-    NeumSurface(
-        modifier = Modifier
+    val scheme = MaterialTheme.colorScheme
+    // `weight(1f)` shares the row instead of a hard width, which overflowed on
+    // narrow screens. Height is a 48dp minimum (not a fixed size) so labels stay
+    // intact at large font scales.
+    Box(
+        Modifier
             .weight(1f)
-            .heightIn(min = 46.dp),
-        shape = RoundedCornerShape(14.dp),
-        elevation = if (selected) 3.dp else 6.dp,
-        backgroundColor = if (selected) palette.base else palette.surface,
-        state = if (selected) com.aegisvault.app.ui.theme.NeumState.Inset else null,
-        onClick = onClick,
+            .heightIn(min = 48.dp)
+            .clip(RoundedCornerShape(14.dp))
+            .background(if (selected) scheme.secondaryContainer else Color.Transparent)
+            .selectable(selected = selected, onClick = onClick, role = Role.Tab),
     ) {
         Column(
             modifier = Modifier
@@ -808,37 +763,27 @@ private fun RowScope.BarItem(tab: Tab, selected: Boolean, badge: Int, onClick: (
                 Icon(
                     imageVector = tab.icon,
                     contentDescription = tab.label,
-                    tint = if (selected) palette.accent else palette.textTertiary,
-                    modifier = Modifier.size(17.dp),
+                    tint = if (selected) scheme.onSecondaryContainer else scheme.onSurfaceVariant,
+                    modifier = Modifier.size(20.dp),
                 )
-                // A pulsing dot while files are uploading, so the tab announces work
+                // A static dot while files are uploading, so the tab announces work
                 // that is happening even when it is not the one on screen.
                 if (badge > 0) {
-                    val pulse by androidx.compose.animation.core.rememberInfiniteTransition(label = "badge")
-                        .animateFloat(
-                            initialValue = 0.7f,
-                            targetValue = 1.15f,
-                            animationSpec = androidx.compose.animation.core.infiniteRepeatable(
-                                androidx.compose.animation.core.tween(650),
-                                androidx.compose.animation.core.RepeatMode.Reverse,
-                            ),
-                            label = "badge-pulse",
-                        )
                     Box(
                         Modifier
                             .align(Alignment.TopEnd)
                             .offset(x = 5.dp, y = (-3).dp)
-                            .size(9.dp)
-                            .scale(pulse)
-                            .clip(androidx.compose.foundation.shape.CircleShape)
-                            .background(palette.accent),
+                            .size(8.dp)
+                            .clip(CircleShape)
+                            .background(scheme.primary),
                     )
                 }
             }
+            Spacer(Modifier.height(2.dp))
             Text(
                 text = tab.label,
                 style = MaterialTheme.typography.labelSmall,
-                color = if (selected) palette.accent else palette.textTertiary,
+                color = if (selected) scheme.onSecondaryContainer else scheme.onSurfaceVariant,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
@@ -848,21 +793,20 @@ private fun RowScope.BarItem(tab: Tab, selected: Boolean, badge: Int, onClick: (
 
 @Composable
 private fun BarAction(icon: ImageVector, label: String, onClick: () -> Unit) {
-    val palette = NeumTheme.colors
-    NeumSurface(
-        modifier = Modifier.size(46.dp),
-        shape = RoundedCornerShape(14.dp),
-        elevation = 6.dp,
-        onClick = onClick,
+    val scheme = MaterialTheme.colorScheme
+    Box(
+        Modifier
+            .size(48.dp)
+            .clip(CircleShape)
+            .clickable(role = Role.Button, onClick = onClick),
+        contentAlignment = Alignment.Center,
     ) {
-        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            Icon(
-                imageVector = icon,
-                contentDescription = label,
-                tint = palette.textTertiary,
-                modifier = Modifier.size(17.dp),
-            )
-        }
+        Icon(
+            imageVector = icon,
+            contentDescription = label,
+            tint = scheme.onSurfaceVariant,
+            modifier = Modifier.size(22.dp),
+        )
     }
 }
 

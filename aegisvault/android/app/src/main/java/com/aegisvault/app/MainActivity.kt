@@ -14,6 +14,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.compose.foundation.background
 import androidx.compose.material.icons.outlined.GppBad
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
@@ -119,11 +120,29 @@ class MainActivity : AppCompatActivity() {
         // recents thumbnail captures the first frame.
         ScreenGuard.enable(this)
 
+        // Start following the persisted theme immediately, before the early-exit
+        // screens below compose, so they render in the saved appearance instead
+        // of a hardcoded default palette. Until the first DataStore emission
+        // lands they use ThemeMode.SYSTEM, which matches the OS and the XML
+        // window background (values / values-night), so there is no dark flash.
+        lifecycleScope.launch {
+            container.themePreferences.themeMode.collectLatest { mode ->
+                if (mode != themeMode) themeMode = mode
+            }
+        }
+
         // Refuse to run from a repackaged APK. Checked before anything else so a
         // tampered build cannot reach the unlock screen at all.
         signatureVerdict = SignatureVerifier(this).verify()
         if (!signatureVerdict.trusted) {
-            setContent { TamperedBuildScreen(signatureVerdict.reason) }
+            // Wrapped in the app theme like every other screen: previously this
+            // composed outside AegisVaultTheme and read the static default
+            // (dark) palette locals even on a light system.
+            setContent {
+                AegisVaultTheme(mode = themeMode ?: ThemeMode.SYSTEM) {
+                    TamperedBuildScreen(signatureVerdict.reason)
+                }
+            }
             return
         }
 
@@ -134,10 +153,12 @@ class MainActivity : AppCompatActivity() {
         // recreation would immediately show the calculator again.
         if (container.settings.stealthMode && !container.session.isUnlocked) {
             setContent {
-                CalculatorScreen(
-                    pinLength = 6,
-                    onUnlock = ::tryUnlockFromCalculator,
-                )
+                AegisVaultTheme(mode = themeMode ?: ThemeMode.SYSTEM) {
+                    CalculatorScreen(
+                        pinLength = 6,
+                        onUnlock = ::tryUnlockFromCalculator,
+                    )
+                }
             }
             return
         }
@@ -156,16 +177,18 @@ class MainActivity : AppCompatActivity() {
 
         // `setContent` must be called from onCreate directly: it is a @Composable
         // host entry point and cannot legally be invoked from inside a coroutine.
-        // The theme therefore starts at the default and is corrected on the first
-        // DataStore emission, which is one frame at most because the window
-        // background is already the right colour (see res/values/colors.xml).
+        // The theme therefore starts at ThemeMode.SYSTEM (the default) and is
+        // corrected on the first DataStore emission. System mode already matches
+        // the OS and the XML window background, so only an explicit Light/Dark
+        // saved choice can show a brief first-frame correction; a blocking
+        // DataStore read on the main thread to avoid it is not worth the jank.
         setContent {
             val active = themeMode ?: ThemeMode.default
             AegisVaultTheme(mode = active) {
                 Box(
                     Modifier
                         .fillMaxSize()
-                        .background(NeumTheme.colors.base),
+                        .background(MaterialTheme.colorScheme.background),
                 ) {
                     AegisNavHost(
                         container = container,
@@ -194,12 +217,6 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
-        // Follow the persisted theme for the lifetime of the activity.
-        lifecycleScope.launch {
-            container.themePreferences.themeMode.collectLatest { mode ->
-                if (mode != themeMode) themeMode = mode
-            }
-        }
 
         observeOriginalDeletion()
     }

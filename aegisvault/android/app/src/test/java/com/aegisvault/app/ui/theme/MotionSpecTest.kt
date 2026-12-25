@@ -1,67 +1,48 @@
 package com.aegisvault.app.ui.theme
 
-import androidx.compose.animation.core.SpringSpec
+import androidx.compose.animation.core.TweenSpec
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * The motion language's invariants.
+ * The motion language's invariants after the flat redesign.
  *
- * ## Why these are assertions rather than comments
- *
- * The user asked for animation that "feels like 120 fps, supported up to 165". The
- * honest mechanism is that every animation is a *spring*: Compose samples at the
- * display's vsync, so a 165 Hz panel gets finer sampling for free, while the motion
- * itself is defined by physical constants and is therefore identical everywhere.
- *
- * A `tween` breaks that: it is specified in milliseconds, so the same 110 ms press
- * shows 7 frames at 60 Hz and 18 at 165 Hz and looks different per device. The first
- * assertion below is the guard — if the house spec ever becomes a duration, the feel
- * silently degrades per device and nothing else would notice.
+ * The previous system deliberately used springs (and asserted that a tween
+ * would feel different per device). The redesign removed the effects those
+ * springs existed for — press scaling, the liquid bottom-bar blob — in favour
+ * of standard Material state animations, leaving only quiet value tweens here.
+ * These assertions pin the new contract instead: every preset is a short tween
+ * (≤300 ms) so motion reads as feedback, never as a wait, and the list stagger
+ * stays capped.
  */
 class MotionSpecTest {
 
-    @Test
-    fun `the house spec is a spring, not a duration`() {
-        assertTrue(
-            "Motion.standard() must be a SpringSpec — a tween's duration is measured in " +
-                "milliseconds, so the animation would differ between refresh rates",
-            Motion.standard<Float>() is SpringSpec<Float>,
-        )
-        assertTrue(Motion.arrival<Float>() is SpringSpec<Float>)
-        assertTrue(Motion.liquid<Float>() is SpringSpec<Float>)
+    private fun durationOf(spec: Any): Int {
+        assertTrue("expected a TweenSpec but was $spec", spec is TweenSpec<*>)
+        return (spec as TweenSpec<*>).durationMillis
     }
 
     @Test
-    fun `the liquid spec is under-damped so it deforms`() {
-        val liquid = Motion.liquid<Float>() as SpringSpec<Float>
-        val standard = Motion.standard<Float>() as SpringSpec<Float>
-        // Damping is a public field on SpringSpec; a liquid indicator has to overshoot,
-        // and a button press must not.
-        assertTrue(
-            "liquid dampingRatio ${liquid.dampingRatio} should be below standard " +
-                "${standard.dampingRatio} so the pill overshoots",
-            liquid.dampingRatio < standard.dampingRatio,
-        )
+    fun `house specs are short tweens`() {
+        assertEquals(200, durationOf(Motion.standard<Float>()))
+        assertEquals(250, durationOf(Motion.arrival<Float>()))
+        assertEquals(300, durationOf(Motion.liquid<Float>()))
+        assertEquals(260, durationOf(Motion.screenIn))
+        assertEquals(180, durationOf(Motion.quickFade))
     }
 
     @Test
-    fun `the liquid spec is softer than the press spec`() {
-        val liquid = Motion.liquid<Float>() as SpringSpec<Float>
-        val standard = Motion.standard<Float>() as SpringSpec<Float>
-        assertTrue(
-            "liquid stiffness ${liquid.stiffness} should be below standard " +
-                "${standard.stiffness} so travel takes longer than a press",
-            liquid.stiffness < standard.stiffness,
+    fun `no preset exceeds the motion budget`() {
+        val durations = listOf(
+            durationOf(Motion.standard<Float>()),
+            durationOf(Motion.arrival<Float>()),
+            durationOf(Motion.liquid<Float>()),
+            durationOf(Motion.screenIn),
+            durationOf(Motion.screenOut),
+            durationOf(Motion.quickFade),
         )
-    }
-
-    @Test
-    fun `press scale is subtle but visible`() {
-        // Below ~0.99 the press is imperceptible; below ~0.94 it reads as a broken
-        // layout rather than a push.
-        assertTrue(Motion.PRESS_SCALE in 0.94f..0.99f)
+        assertTrue("durations $durations exceed 300ms", durations.all { it <= 300 })
     }
 
     @Test

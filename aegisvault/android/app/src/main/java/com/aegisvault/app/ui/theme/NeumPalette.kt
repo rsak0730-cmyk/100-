@@ -3,32 +3,31 @@ package com.aegisvault.app.ui.theme
 import androidx.compose.ui.graphics.Color
 
 /**
- * A complete palette for the app's raised-and-recessed surfaces.
+ * Flat Material 3 colour tokens for the app.
  *
- * Every surface must know the colour of the light it is lit by (top-left) and the
- * colour of the shadow it casts (bottom-right). Those two values are what make a
- * shape look lifted from — or pressed into — the page, so they live in the palette
- * rather than being derived at the call site.
+ * This type survives from the previous neomorphic design as a thin compatibility
+ * shim: screens still read `NeumTheme.colors.*`, but every value now maps 1:1 onto
+ * a Material 3 [androidx.compose.material3.ColorScheme] role (see
+ * `NeumPalette.toColorScheme()` in Theme.kt) and surfaces are flat — no offset
+ * shadows, glows, sheens or gradients are derived from this palette any more.
  *
- * ## What changed in this redesign
+ *  - [base] → `ColorScheme.background` (the page)
+ *  - [surface] → `ColorScheme.surface` (cards)
+ *  - [highlight] → `ColorScheme.surfaceContainerHighest` (raised containers)
+ *  - [shadow] → `ColorScheme.outlineVariant` (hairlines, tracks, dividers)
+ *  - [accent] → `ColorScheme.primary` as ink (text/icons; clears 4.5:1)
+ *  - [accentFill] → `ColorScheme.primary` as a fill, paired with `onPrimary`
+ *  - [textSecondary] → `ColorScheme.onSurfaceVariant`
  *
- * The previous palettes put a card (`surface`) within 4% of the page (`base`), so a
- * card was told apart from the page only by a faint shadow. On a phone in daylight
- * that read as one grey smear with text floating on it. Here a card is visibly a
- * different surface: about 1.14:1 lighter than the page in the dark theme, and pure
- * white on a warm paper page in the light one. The shadows then only have to polish
- * an edge that is already there.
+ * [accentGlow], [accentSoft], [shimmer] and the `neonCyan` extension are retained
+ * only so older call sites keep compiling; they now resolve to the flat accent or
+ * neutral container colours. New code should read [androidx.compose.material3.MaterialTheme]
+ * roles directly.
  *
- * Every text token clears WCAG AA on the page, on a card and on the rim colour, and
- * primary text clears AAA. [PaletteContrastTest] pins that, so a retune that breaks
- * readability fails the build instead of shipping.
+ * Every text token clears WCAG AA (4.5:1) on the page, on a card and on the
+ * highest container; primary text clears AAA. ContrastTest pins that, so a retune
+ * that breaks readability fails the build instead of shipping.
  *
- * @property base the page colour; recessed wells (search fields, tracks) use it too.
- * @property surface the colour of a raised card, one clear step off [base].
- * @property highlight top-left light and the rim of a raised card.
- * @property shadow bottom-right shadow.
- * @property accent brand colour as *ink*: text, icons, outlines. Must clear 4.5:1.
- * @property accentFill the same hue as a *fill*: badges, progress ends, big shapes.
  * @property isLight whether the theme is light (drives status bar icons).
  */
 data class NeumPalette(
@@ -38,15 +37,6 @@ data class NeumPalette(
     val highlight: Color,
     val shadow: Color,
     val accent: Color,
-
-    /**
-     * Vivid accent for *large fills* — a 22dp selection badge, a progress arc's
-     * thick end, a decorative dot — where the shape is big enough to read as
-     * "accent-coloured" without the hue having to carry meaning at small size.
-     *
-     * Separate from [accent] because the two roles have opposite contrast needs.
-     * Ink must clear 4.5:1 against the page; a fill must look saturated.
-     */
     val accentFill: Color,
     val accentGlow: Color,
     val accentSoft: Color,
@@ -57,119 +47,131 @@ data class NeumPalette(
     val warning: Color,
     val danger: Color,
     val isLight: Boolean,
-    /** Gradient stops for the shimmering header text. */
     val shimmer: List<Color>,
 )
 
 /**
- * Midnight — the default dark theme.
- *
- * A deep blue-black page (`#0B1020`) with cards one clear step lighter (`#161D36`)
- * and a periwinkle accent. The page is deliberately not pure black: black has no
- * room for a shadow, and it makes a cool-toned card look like a hole.
- *
- * Measured on page / card / rim: primary text 17.5 / 15.4 / 12.4, secondary
- * 10.1 / 8.9 / 7.1, tertiary 7.3 / 6.4 / 5.1, accent ink 8.3 / 7.3 / 5.9.
+ * Dark theme: neutral near-black page (`#121316`) with cards one step lighter
+ * (`#1E1F24`) and a soft blue primary. Measured worst-case on page / card /
+ * container: primary text 15.2 / 13.4 / 11.2, secondary 10.7 / 9.5 / 7.9,
+ * tertiary 7.9 / 7.0 / 5.9, accent ink 10.6 / 9.4 / 7.8.
  */
-val NeonSkyPalette = NeumPalette(
-    name = "Midnight",
-    base = Color(0xFF0B1020),
-    surface = Color(0xFF161D36),
-    highlight = Color(0xFF232D52),
-    shadow = Color(0xFF04070F),
-    accent = Color(0xFF8FA8FF),
-    accentFill = Color(0xFF6F8CFF),
-    accentGlow = Color(0x556F8CFF),
-    accentSoft = Color(0x226F8CFF),
-    textPrimary = Color(0xFFF3F6FF),
-    textSecondary = Color(0xFFB3BDD8),
-    textTertiary = Color(0xFF94A0C0),
-    success = Color(0xFF41E0A0),
-    warning = Color(0xFFFFC857),
-    danger = Color(0xFFFF7A8C),
+val VaultDarkPalette = NeumPalette(
+    name = "Dark",
+    base = Color(0xFF121316),
+    surface = Color(0xFF1E1F24),
+    highlight = Color(0xFF33353C),
+    shadow = Color(0xFF44464F),
+    accent = Color(0xFFA8C4FA),
+    accentFill = Color(0xFFA8C4FA),
+    accentGlow = Color(0xFFA8C4FA),
+    accentSoft = Color(0x1AA8C4FA),
+    textPrimary = Color(0xFFE7E8EC),
+    textSecondary = Color(0xFFC2C4CC),
+    textTertiary = Color(0xFFA6A9B5),
+    success = Color(0xFF6FD598),
+    warning = Color(0xFFFFCE6B),
+    danger = Color(0xFFF2B8B5),
     isLight = false,
     shimmer = listOf(
-        Color(0xFF8FA8FF),
-        Color(0xFF6FD3FF),
-        Color(0xFFB28CFF),
-        Color(0xFF8FA8FF),
+        Color(0xFF33353C),
+        Color(0xFF282A30),
+        Color(0xFF33353C),
     ),
 )
 
 /**
- * Linen — the light theme.
- *
- * A warm paper page (`#F3F1EC`) with pure-white cards, so a card is unmistakable
- * without any shadow at all, and an ink-blue accent (`#2B49C9`). Warm rather than
- * the previous blue-grey, which turned every grey label into a cold smudge.
- *
- * Measured on page / card: primary text 16.0 / 18.1, secondary 7.2 / 8.2,
- * tertiary 5.5 / 6.3, accent ink 6.4 / 7.2; the status colours all clear 4.8.
+ * Light theme: neutral grey page (`#F7F7F9`) with pure-white cards, so a card is
+ * unmistakable without any shadow at all, and a deep blue primary.
+ * Measured worst-case on page / card / container: primary text 16.6 / 17.8 / 14.7,
+ * secondary 8.3 / 8.9 / 7.3, tertiary 5.9 / 6.3 / 5.2, accent ink 6.0 / 6.5 / 5.4.
  */
-val PorcelainPalette = NeumPalette(
-    name = "Linen",
-    base = Color(0xFFF3F1EC),
+val VaultLightPalette = NeumPalette(
+    name = "Light",
+    base = Color(0xFFF7F7F9),
     surface = Color(0xFFFFFFFF),
-    highlight = Color(0xFFFFFFFF),
-    shadow = Color(0xFFD6D0C4),
-    accent = Color(0xFF2B49C9),
-    accentFill = Color(0xFF4A67F0),
-    accentGlow = Color(0x444A67F0),
-    accentSoft = Color(0x1A4A67F0),
-    textPrimary = Color(0xFF14161D),
-    textSecondary = Color(0xFF484F63),
-    textTertiary = Color(0xFF586078),
-    success = Color(0xFF0F7A4D),
-    warning = Color(0xFF8F5200),
-    danger = Color(0xFFB3202B),
+    highlight = Color(0xFFE0E1E8),
+    shadow = Color(0xFFC4C7D0),
+    accent = Color(0xFF3555C4),
+    accentFill = Color(0xFF3555C4),
+    accentGlow = Color(0xFF3555C4),
+    accentSoft = Color(0x1A3555C4),
+    textPrimary = Color(0xFF15181E),
+    textSecondary = Color(0xFF454A58),
+    textTertiary = Color(0xFF5A6070),
+    success = Color(0xFF0E7A3E),
+    warning = Color(0xFF8A5A00),
+    danger = Color(0xFFB3261E),
     isLight = true,
     shimmer = listOf(
-        Color(0xFF2B49C9),
-        Color(0xFF4A67F0),
-        Color(0xFF7A5CF0),
-        Color(0xFF2B49C9),
+        Color(0xFFE0E1E8),
+        Color(0xFFE6E7EC),
+        Color(0xFFE0E1E8),
     ),
 )
 
 /**
  * Persisted identity of a theme; stored in DataStore as [storageKey].
  *
- * The storage keys are unchanged on purpose so a saved preference still resolves;
- * only the display names and the colours behind them are new.
+ * Three modes: [SYSTEM] follows the OS light/dark setting and re-resolves live
+ * when it changes, [LIGHT] and [DARK] pin one appearance. [default] is [SYSTEM]
+ * so a fresh install (and the first frame before DataStore answers) matches the
+ * platform instead of always starting dark.
+ *
+ * Legacy installs stored `neon_sky` / `porcelain` for the old dark/light themes;
+ * [fromStorage] maps those onto [DARK] / [LIGHT] so an existing saved preference
+ * keeps resolving to the same appearance.
  */
-enum class ThemeMode(val storageKey: String, val label: String, val palette: NeumPalette) {
-    NEON_SKY("neon_sky", "Midnight", NeonSkyPalette),
-    PORCELAIN("porcelain", "Linen", PorcelainPalette),
+enum class ThemeMode(val storageKey: String, val label: String) {
+    SYSTEM("system", "System"),
+    LIGHT("light", "Light"),
+    DARK("dark", "Dark"),
     ;
 
-    val next: ThemeMode
-        get() = if (this == NEON_SKY) PORCELAIN else NEON_SKY
+    /** Whether this mode renders dark, given the OS setting for [SYSTEM]. */
+    fun resolveDarkTheme(isSystemDark: Boolean): Boolean = when (this) {
+        SYSTEM -> isSystemDark
+        LIGHT -> false
+        DARK -> true
+    }
+
+    /** The flat palette this mode renders as, given the OS setting. */
+    fun palette(isSystemDark: Boolean): NeumPalette =
+        if (resolveDarkTheme(isSystemDark)) VaultDarkPalette else VaultLightPalette
 
     companion object {
-        val default: ThemeMode = NEON_SKY
+        val default: ThemeMode = SYSTEM
 
-        fun fromStorage(value: String?): ThemeMode =
-            entries.firstOrNull { it.storageKey == value } ?: default
+        fun fromStorage(value: String?): ThemeMode = when (value) {
+            // Keys written by the previous two-theme version.
+            "neon_sky" -> DARK
+            "porcelain" -> LIGHT
+            else -> entries.firstOrNull { it.storageKey == value } ?: default
+        }
     }
 }
 
-/** Bright accent for thin glows and focus rings; legible as a line on either page. */
-val NeumPalette.neonCyan: Color get() = if (isLight) Color(0xFF4A67F0) else Color(0xFF9DB4FF)
+/**
+ * Formerly a second neon hue used for gradient fills. Flat design has one accent,
+ * so this now resolves to [accent]; kept so any missed call site keeps compiling
+ * with a sane colour instead of a glow.
+ */
+val NeumPalette.neonCyan: Color get() = accent
 
 /**
  * A distinct hue per category, each legible as an icon or tag on both themes
- * (every value clears 4.5:1 on the page and on a card; the light ones are darker
- * so they do not wash out on white).
+ * (every value clears 4.5:1 on the page, on a card and on the highest container;
+ * the light values are darker so they do not wash out on white).
  */
 fun NeumPalette.categoryAccent(category: com.aegisvault.app.domain.model.VaultCategory): Color =
     when (category) {
         com.aegisvault.app.domain.model.VaultCategory.PHOTOS -> accent
         com.aegisvault.app.domain.model.VaultCategory.VIDEOS ->
-            if (isLight) Color(0xFFC2410C) else Color(0xFFFF9F6B)
+            if (isLight) Color(0xFFB34700) else Color(0xFFF0A868)
         com.aegisvault.app.domain.model.VaultCategory.DOCS ->
-            if (isLight) Color(0xFF0E7490) else Color(0xFF5CD6E0)
+            if (isLight) Color(0xFF00696D) else Color(0xFF7ED3D9)
         com.aegisvault.app.domain.model.VaultCategory.APKS -> success
         com.aegisvault.app.domain.model.VaultCategory.MUSIC ->
-            if (isLight) Color(0xFFBE185D) else Color(0xFFF58BD4)
+            if (isLight) Color(0xFFA4133C) else Color(0xFFF2A7C3)
         com.aegisvault.app.domain.model.VaultCategory.OTHER -> textSecondary
     }

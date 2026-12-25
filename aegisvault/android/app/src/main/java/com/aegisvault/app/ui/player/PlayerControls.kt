@@ -41,7 +41,6 @@ import androidx.compose.ui.unit.dp
 import com.aegisvault.app.domain.model.VaultItem
 import com.aegisvault.app.ui.components.NeumCircleButton
 import com.aegisvault.app.ui.theme.NeumTheme
-import com.aegisvault.app.ui.theme.neonCyan
 
 /**
  * The transport row: shuffle, previous, play/pause, next, repeat.
@@ -172,41 +171,21 @@ fun NeumSeekBar(
             val top = (size.height - trackHeight) / 2f
             val corner = CornerRadius(trackHeight / 2f, trackHeight / 2f)
 
-            // Inset groove: dark on top, light rim underneath.
+            // Flat track: highest container tone under a solid accent fill.
             drawRoundRect(
-                color = palette.shadow.copy(alpha = 0.85f),
+                color = palette.highlight,
                 topLeft = Offset(0f, top),
                 size = Size(size.width, trackHeight),
-                cornerRadius = corner,
-            )
-            drawRoundRect(
-                color = palette.highlight.copy(alpha = 0.45f),
-                topLeft = Offset(0f, top + 1.5f),
-                size = Size(size.width, trackHeight - 1.5f),
                 cornerRadius = corner,
             )
 
             val filled = (size.width * progress.coerceIn(0f, 1f))
             if (filled > 0f) {
                 drawRoundRect(
-                    brush = Brush.horizontalGradient(
-                        colors = listOf(palette.accent, palette.neonCyan),
-                        startX = 0f,
-                        endX = maxOf(filled, 1f),
-                    ),
+                    color = palette.accentFill,
                     topLeft = Offset(0f, top),
                     size = Size(filled, trackHeight),
                     cornerRadius = corner,
-                )
-                // Outer glow on the thumb end.
-                drawCircle(
-                    brush = Brush.radialGradient(
-                        colors = listOf(palette.accentGlow, Color.Transparent),
-                        center = Offset(filled, size.height / 2f),
-                        radius = 18.dp.toPx(),
-                    ),
-                    radius = 18.dp.toPx(),
-                    center = Offset(filled, size.height / 2f),
                 )
                 drawCircle(
                     // A 14dp solid disc: fill role, so the vivid hue. Its shape and
