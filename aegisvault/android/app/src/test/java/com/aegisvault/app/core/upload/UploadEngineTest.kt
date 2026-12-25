@@ -71,7 +71,7 @@ class UploadEngineTest {
         val deadline = System.currentTimeMillis() + timeoutMs
         while (!cond()) {
             if (System.currentTimeMillis() > deadline) {
-                fail<Unit>("condition not met within ${timeoutMs}ms")
+                fail("condition not met within ${timeoutMs}ms")
             }
             Thread.sleep(10)
         }
@@ -145,7 +145,7 @@ class UploadEngineTest {
         val engine = engine { job, gate, emit ->
             entered.complete(Unit)
             gate.awaitOpen()
-            emit(EngineProgress(job.key, 1f, UploadFileUseCase.Progress.Stage.UPLOADING))
+            emit(EngineProgress(job.key, 1f, UploadFileUseCase.Progress.Stage.ENCRYPTING_UPLOADING))
             success(job)
         }
         val done = CompletableDeferred<BatchSummary>()
