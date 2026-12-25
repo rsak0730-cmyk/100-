@@ -6,6 +6,8 @@ import android.graphics.BitmapFactory
 import android.util.Log
 import com.aegisvault.app.core.crypto.AesCtrEngine
 import com.aegisvault.app.core.crypto.VaultCryptoEngine
+import com.aegisvault.app.core.storage.CacheBudgets
+import com.aegisvault.app.core.storage.DirEviction
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.ByteArrayOutputStream
@@ -154,6 +156,14 @@ class RemoteImageLoader(
         val dir = java.io.File(context.cacheDir, "previews").apply { mkdirs() }
         val file = java.io.File(dir, "preview-$messageId.jpg")
         file.writeBytes(out.toByteArray())
+        // Bound decrypted-preview growth; the startup sweep is the backstop
+        // for entries written by a process that died before this ran.
+        DirEviction.evict(
+            dir,
+            CacheBudgets.PREVIEW_MAX_BYTES,
+            CacheBudgets.PREVIEW_MAX_AGE_MS,
+            System.currentTimeMillis(),
+        )
         file
     }
 

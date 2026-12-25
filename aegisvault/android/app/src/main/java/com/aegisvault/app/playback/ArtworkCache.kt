@@ -6,6 +6,8 @@ import android.util.Log
 import androidx.core.content.FileProvider
 import com.aegisvault.app.core.crypto.ThumbnailFactory
 import com.aegisvault.app.core.player.RemoteImageLoader
+import com.aegisvault.app.core.storage.CacheBudgets
+import com.aegisvault.app.core.storage.DirEviction
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -26,7 +28,10 @@ import java.io.File
  * Decrypted art is *plaintext on disk*, which is acceptable only because:
  *  - it lives in `cacheDir`, which Android excludes from backup,
  *  - it is deleted on lock ([clear]) along with the keys,
- *  - it is a 320 px JPEG of a thumbnail, not the original file.
+ *  - it is a 320 px JPEG of a thumbnail, not the original file,
+ *  - the directory is byte/age-capped ([CacheBudgets.ARTWORK_MAX_BYTES]),
+ *    enforced on every write and by the startup sweeper — lock-clearing
+ *    alone let the directory grow without bound during a long session.
  *
  * Cache keys are the thumbnail message id, so re-opening a track reuses the file
  * instead of re-downloading and re-decrypting it.
@@ -72,6 +77,15 @@ class ArtworkCache(
                     bitmap.compress(android.graphics.Bitmap.CompressFormat.JPEG, 88, out)
                 }
                 bitmap.recycle()
+                // Everyday cap (the startup sweep is only the backstop).
+                // The just-written file is the newest, so the policy's
+                // keep-newest rule protects it from self-eviction.
+                DirEviction.evict(
+                    cacheDir(),
+                    CacheBudgets.ARTWORK_MAX_BYTES,
+                    CacheBudgets.ARTWORK_MAX_AGE_MS,
+                    System.currentTimeMillis(),
+                )
                 uriFor(file)
             } finally {
                 java.util.Arrays.fill(plain, 0.toByte())

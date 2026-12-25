@@ -24,6 +24,7 @@ import android.util.Log
 import androidx.core.content.ContextCompat
 import com.aegisvault.app.core.upload.UploadService
 import com.aegisvault.app.core.upload.UploadTracker
+import com.aegisvault.app.core.storage.CacheSweeper
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.CoroutineExceptionHandler
@@ -246,6 +247,13 @@ class AppContainer(context: Context) {
      * Decrypted cover art cache used by the media notification. Cleared on lock.
      */
     val artworkCache: ArtworkCache by lazy { ArtworkCache(appContext, imageLoader) }
+
+    /**
+     * Startup sweeper + cache-bound enforcer for `cacheDir` (cloud-first
+     * Phase 2). Pure `java.io` policy, so it is safe to run before unlock:
+     * it touches only transient spools/caches, never Room or prefs.
+     */
+    val cacheSweeper: CacheSweeper by lazy { CacheSweeper(appContext.cacheDir) }
 
     /**
      * Single process-wide bridge to the music service.
