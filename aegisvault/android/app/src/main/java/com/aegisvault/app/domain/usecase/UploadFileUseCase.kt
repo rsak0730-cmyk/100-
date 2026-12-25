@@ -1040,6 +1040,7 @@ class UploadFileUseCase(
             }
             legacyResult
             }
+            result
         } catch (t: Throwable) {
             if (t is kotlinx.coroutines.CancellationException) throw t
             Log.e(TAG, "upload failed for $displayName", t)

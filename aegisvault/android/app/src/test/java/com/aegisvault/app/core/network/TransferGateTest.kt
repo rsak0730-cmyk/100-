@@ -84,8 +84,8 @@ class TransferGateTest {
     fun policyBlockHoldsWriterUntilAllowed() {
         // Wi-Fi-only / charging-only settings ride on this same latch: while
         // the provider says no, awaitOpen waits even though nobody paused.
-        @Volatile var allowed = false
-        val gate = TransferGate(allowed = { allowed })
+        val allowed = java.util.concurrent.atomic.AtomicBoolean(false)
+        val gate = TransferGate(allowed = { allowed.get() })
         val entered = CountDownLatch(1)
         val error = AtomicReference<Throwable?>(null)
         val writer = thread {
@@ -96,7 +96,7 @@ class TransferGateTest {
         Thread.sleep(150)
         assertTrue("writer must stay held while policy blocks", writer.isAlive)
 
-        allowed = true
+        allowed.set(true)
         writer.join(2_000)
         assertFalse(writer.isAlive)
         assertTrue(error.get() == null)
