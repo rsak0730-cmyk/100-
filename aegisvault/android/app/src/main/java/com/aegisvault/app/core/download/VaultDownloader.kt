@@ -8,6 +8,7 @@ import android.os.Environment
 import android.provider.MediaStore
 import android.util.Log
 import com.aegisvault.app.core.crypto.AesCtrEngine
+import com.aegisvault.app.core.network.TransferGate
 import com.aegisvault.app.core.crypto.VaultCryptoEngine
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
@@ -59,6 +60,8 @@ class VaultDownloader(
         /** Smoothed throughput in bytes/second. */
         val bytesPerSecond: Long,
         val fileName: String,
+        /** Seconds left at the current speed; -1 when unknown (no speed yet). */
+        val etaSeconds: Long = -1,
     ) {
         val megabytesPerSecond: Double
             get() = bytesPerSecond / (1024.0 * 1024.0)
@@ -105,6 +108,8 @@ class VaultDownloader(
      *        picked up and the token never sits in a captured string.
      * @param baseUrlProvider resolved per download for the same reason.
      * @param onProgress invoked on `Dispatchers.IO` roughly every 64 KB.
+     * @param gate optional pause/cancel/policy gate, consulted between chunks
+     *        (download engine); null = ungated one-shot calls.
      */
     suspend fun download(
         messageId: Long,
@@ -116,6 +121,7 @@ class VaultDownloader(
         bearerProvider: () -> String,
         baseUrlProvider: () -> String,
         onProgress: (Progress) -> Unit,
+        gate: TransferGate? = null,
     ): Result = downloadParts(
         parts = listOf(PartRef(messageId, ivHex, totalBytes)),
         aesKey = aesKey,
@@ -124,6 +130,7 @@ class VaultDownloader(
         bearerProvider = bearerProvider,
         baseUrlProvider = baseUrlProvider,
         onProgress = onProgress,
+        gate = gate,
     )
 
     /**
@@ -141,6 +148,9 @@ class VaultDownloader(
      * @param parts ciphertext parts in file order.
      * @param onProgress reports whole-file bytes/fraction (summed across
      *   parts), invoked on `Dispatchers.IO` roughly every 64 KB.
+     * @param gate optional pause/cancel/policy gate (download engine),
+     *        consulted between chunks; a cancelled gate fails the download
+     *        and the pending MediaStore entry is deleted as usual.
      */
     suspend fun downloadParts(
         parts: List<PartRef>,
@@ -150,6 +160,7 @@ class VaultDownloader(
         bearerProvider: () -> String,
         baseUrlProvider: () -> String,
         onProgress: (Progress) -> Unit,
+        gate: TransferGate? = null,
     ): Result = withContext(Dispatchers.IO) {
         require(aesKey.size == 32) { "AES-256 needs a 32-byte key" }
         require(parts.isNotEmpty()) { "No parts to download" }
@@ -197,6 +208,7 @@ class VaultDownloader(
                             isLastPart = position == parts.lastIndex,
                             fileName = safeName,
                             onProgress = onProgress,
+                            gate = gate,
                         )
                         // A short read means the connection dropped mid-part.
                         // Succeeding here would hand the user a file whose tail
@@ -242,6 +254,7 @@ class VaultDownloader(
         isLastPart: Boolean,
         fileName: String,
         onProgress: (Progress) -> Unit,
+        gate: TransferGate? = null,
     ): Long {
         val buffer = ByteArray(CHUNK)
         var written = 0L
@@ -265,6 +278,11 @@ class VaultDownloader(
                     },
                     bytesPerSecond = smoothed,
                     fileName = fileName,
+                    etaSeconds = if (smoothed > 0L && grandTotal > total) {
+                        (grandTotal - total) / smoothed
+                    } else {
+                        -1L
+                    },
                 ),
             )
         }
@@ -273,6 +291,12 @@ class VaultDownloader(
             // Cooperative cancellation: between 64 KB chunks is frequent enough
             // that Cancel feels instant, and it costs nothing when never used.
             coroutineContext.ensureActive()
+
+            // Pause/policy gate (download engine): blocks this IO thread while
+            // paused or while Wi-Fi/charging constraints are unmet; a cancelled
+            // gate throws IOException, which the caller turns into a deleted
+            // pending entry — never a half-written visible file.
+            gate?.awaitOpen()
 
             val read = input.read(buffer)
             if (read < 0) break
@@ -283,6 +307,8 @@ class VaultDownloader(
                 output.write(plain)
                 written += plain.size
                 windowBytes += plain.size
+                // Bandwidth ceiling after the write (see EncryptingRequestBody).
+                gate?.acquireBandwidth(plain.size.toLong())
             }
 
             val now = System.currentTimeMillis()

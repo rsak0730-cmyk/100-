@@ -31,17 +31,21 @@ object TransferScheduler {
      *
      * @param requiresWifi true when the user restricted large downloads to
      *        unmetered networks; WorkManager then waits rather than failing.
+     * @param requiresCharging true when the user restricted transfers to
+     *        mains power; WorkManager waits for a charger instead of failing.
      */
     fun enqueueDownload(
         context: Context,
         itemId: String,
         requiresWifi: Boolean = false,
+        requiresCharging: Boolean = false,
     ) {
         val constraints = Constraints.Builder()
             .setRequiredNetworkType(
                 if (requiresWifi) NetworkType.UNMETERED else NetworkType.CONNECTED,
             )
             .setRequiresBatteryNotLow(true)
+            .setRequiresCharging(requiresCharging)
             .build()
 
         val request = OneTimeWorkRequestBuilder<TransferWorker>()

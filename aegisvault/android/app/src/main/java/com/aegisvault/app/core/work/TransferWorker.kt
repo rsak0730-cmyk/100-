@@ -11,6 +11,9 @@ import com.aegisvault.app.AegisVaultApplication
 import com.aegisvault.app.data.local.AegisDatabase
 import com.aegisvault.app.data.prefs.SecureSettings
 import com.aegisvault.app.core.download.VaultDownloader
+import com.aegisvault.app.core.network.RateLimiter
+import com.aegisvault.app.core.network.TransferConstraints
+import com.aegisvault.app.core.network.TransferGate
 import com.aegisvault.app.data.remote.VaultApi
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
@@ -117,6 +120,18 @@ class TransferWorker(
                 onProgress = { progress ->
                     progressChannel.trySend(progress.fraction)
                 },
+                // Same Settings policy as the in-app engine: Wi-Fi/charging
+                // holds and the per-transfer speed cap, read live.
+                gate = TransferGate(
+                    allowed = {
+                        TransferConstraints.constraintsMet(
+                            applicationContext,
+                            settings.wifiOnlyTransfers,
+                            settings.chargingOnlyTransfers,
+                        )
+                    },
+                    rateLimiter = RateLimiter { settings.transferRateLimitBytesPerSecond },
+                ),
             )
             Result.success(workDataOf(KEY_URI to result.uri.toString()))
         } catch (error: IOException) {

@@ -92,6 +92,9 @@ class EncryptingRequestBody(
                 val encrypted = cipher.update(buffer, 0, read) ?: continue
                 if (encrypted.isEmpty()) continue
                 sink.write(encrypted)
+                // Bandwidth ceiling: sleeps outside the gate lock, after the
+                // bytes are on the wire, so pause/cancel stay instant.
+                gate?.acquireBandwidth(read.toLong())
                 total += read
                 remaining -= read
                 onProgress?.invoke(total)

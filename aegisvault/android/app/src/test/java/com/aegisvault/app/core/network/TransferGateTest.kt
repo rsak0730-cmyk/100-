@@ -1,5 +1,6 @@
 package com.aegisvault.app.core.network
 
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
@@ -77,5 +78,60 @@ class TransferGateTest {
         gate.pause()
         assertFalse(gate.isPaused)
         assertTrue(gate.isCancelled)
+    }
+
+    @Test
+    fun policyBlockHoldsWriterUntilAllowed() {
+        // Wi-Fi-only / charging-only settings ride on this same latch: while
+        // the provider says no, awaitOpen waits even though nobody paused.
+        @Volatile var allowed = false
+        val gate = TransferGate(allowed = { allowed })
+        val entered = CountDownLatch(1)
+        val error = AtomicReference<Throwable?>(null)
+        val writer = thread {
+            entered.countDown()
+            runCatching { gate.awaitOpen() }.exceptionOrNull()?.let { error.set(it) }
+        }
+        assertTrue(entered.await(2, TimeUnit.SECONDS))
+        Thread.sleep(150)
+        assertTrue("writer must stay held while policy blocks", writer.isAlive)
+
+        allowed = true
+        writer.join(2_000)
+        assertFalse(writer.isAlive)
+        assertTrue(error.get() == null)
+    }
+
+    @Test
+    fun cancelReleasesPolicyBlockedWriter() {
+        val gate = TransferGate(allowed = { false })
+        val error = AtomicReference<Throwable?>(null)
+        val writer = thread {
+            runCatching { gate.awaitOpen() }.exceptionOrNull()?.let { error.set(it) }
+        }
+        Thread.sleep(150)
+        gate.cancel()
+        writer.join(2_000)
+        assertFalse(writer.isAlive)
+        assertTrue(error.get() is IOException)
+    }
+
+    @Test
+    fun bandwidthAcquireDelegatesToLimiter() {
+        val sleeps = mutableListOf<Long>()
+        var now = 0L
+        val limiter = RateLimiter(
+            rateProvider = { 1_000L },
+            clockNanos = { now },
+            sleeper = { sleeps += it },
+        )
+        val gate = TransferGate(rateLimiter = limiter)
+        gate.acquireBandwidth(1_000) // first second is free
+        assertTrue(sleeps.isEmpty())
+        gate.acquireBandwidth(1_000) // second second must wait 1000 ms at the same instant
+        assertEquals(listOf(1_000L), sleeps)
+        now = 2_000_000_000L
+        gate.acquireBandwidth(1_000) // reservation drained: free again
+        assertEquals(listOf(1_000L), sleeps)
     }
 }

@@ -34,6 +34,12 @@ class SecureSettings(context: Context) {
         val virtualDrive: Boolean = true,
         /** LRU offline audio cache ceiling, in bytes. */
         val cacheLimitBytes: Long = 500L * 1024 * 1024,
+        /** Transfers hold until the device is on Wi-Fi. Off by default. */
+        val wifiOnlyTransfers: Boolean = false,
+        /** Transfers hold until the device is charging. Off by default. */
+        val chargingOnlyTransfers: Boolean = false,
+        /** Per-transfer bandwidth ceiling in bytes/second; 0 = unlimited. */
+        val transferRateLimitBytesPerSecond: Long = 0,
     ) {
         val isConfigured: Boolean
             // The factory placeholder is not a server: counting it as configured sent
@@ -77,6 +83,9 @@ class SecureSettings(context: Context) {
         intruderAlerts = prefs.getBoolean(KEY_INTRUDER, false),
         virtualDrive = prefs.getBoolean(KEY_VIRTUAL_DRIVE, true),
         cacheLimitBytes = prefs.getLong(KEY_CACHE_LIMIT, 500L * 1024 * 1024),
+        wifiOnlyTransfers = prefs.getBoolean(KEY_WIFI_ONLY_TRANSFERS, false),
+        chargingOnlyTransfers = prefs.getBoolean(KEY_CHARGING_ONLY_TRANSFERS, false),
+        transferRateLimitBytesPerSecond = prefs.getLong(KEY_TRANSFER_RATE_LIMIT, 0),
     )
 
     val baseUrl: String get() = _state.value.baseUrl
@@ -91,6 +100,9 @@ class SecureSettings(context: Context) {
     val intruderAlerts: Boolean get() = _state.value.intruderAlerts
     val virtualDrive: Boolean get() = _state.value.virtualDrive
     val cacheLimitBytes: Long get() = _state.value.cacheLimitBytes
+    val wifiOnlyTransfers: Boolean get() = _state.value.wifiOnlyTransfers
+    val chargingOnlyTransfers: Boolean get() = _state.value.chargingOnlyTransfers
+    val transferRateLimitBytesPerSecond: Long get() = _state.value.transferRateLimitBytesPerSecond
 
     /** Base URL with a guaranteed trailing slash (Retrofit requirement). */
     fun normalizedBaseUrl(): String {
@@ -155,6 +167,23 @@ class SecureSettings(context: Context) {
         _state.value = _state.value.copy(cacheLimitBytes = clamped)
     }
 
+    fun setWifiOnlyTransfers(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_WIFI_ONLY_TRANSFERS, enabled).apply()
+        _state.value = _state.value.copy(wifiOnlyTransfers = enabled)
+    }
+
+    fun setChargingOnlyTransfers(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_CHARGING_ONLY_TRANSFERS, enabled).apply()
+        _state.value = _state.value.copy(chargingOnlyTransfers = enabled)
+    }
+
+    /** Sets the per-transfer ceiling; negative input means unlimited. */
+    fun setTransferRateLimitBytesPerSecond(bytesPerSecond: Long) {
+        val clamped = bytesPerSecond.coerceAtLeast(0)
+        prefs.edit().putLong(KEY_TRANSFER_RATE_LIMIT, clamped).apply()
+        _state.value = _state.value.copy(transferRateLimitBytesPerSecond = clamped)
+    }
+
     fun setVerboseLogging(enabled: Boolean) {
         prefs.edit().putBoolean(KEY_VERBOSE, enabled).apply()
         _state.value = _state.value.copy(verboseLogging = enabled)
@@ -195,6 +224,9 @@ class SecureSettings(context: Context) {
         private const val KEY_INTRUDER = "intruder_alerts"
         private const val KEY_VIRTUAL_DRIVE = "virtual_drive"
         private const val KEY_CACHE_LIMIT = "cache_limit_bytes"
+        private const val KEY_WIFI_ONLY_TRANSFERS = "wifi_only_transfers"
+        private const val KEY_CHARGING_ONLY_TRANSFERS = "charging_only_transfers"
+        private const val KEY_TRANSFER_RATE_LIMIT = "transfer_rate_limit_bps"
 
         /**
          * Turns whatever the user typed into a clean base URL, or null.

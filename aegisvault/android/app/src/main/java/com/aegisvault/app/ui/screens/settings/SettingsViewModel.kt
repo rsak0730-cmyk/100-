@@ -39,6 +39,12 @@ class SettingsViewModel(private val container: AppContainer) : ViewModel() {
         val virtualDrive: Boolean = true,
         /** Offline music cache ceiling in MB (100–2048). */
         val cacheLimitMb: Int = 500,
+        /** Transfers hold until on Wi-Fi. */
+        val wifiOnlyTransfers: Boolean = false,
+        /** Transfers hold until charging. */
+        val chargingOnlyTransfers: Boolean = false,
+        /** Per-transfer speed cap in MB/s; 0 = unlimited. */
+        val transferLimitMb: Int = 0,
         /** Log request lines (never the secret) for diagnosing connection trouble. */
         val verboseLogging: Boolean = false,
         val duressBusy: Boolean = false,
@@ -108,6 +114,9 @@ class SettingsViewModel(private val container: AppContainer) : ViewModel() {
             intruderAlerts = settings.intruderAlerts,
             virtualDrive = settings.virtualDrive,
             cacheLimitMb = (settings.cacheLimitBytes / (1024L * 1024L)).toInt(),
+            wifiOnlyTransfers = settings.wifiOnlyTransfers,
+            chargingOnlyTransfers = settings.chargingOnlyTransfers,
+            transferLimitMb = (settings.transferRateLimitBytesPerSecond / (1024L * 1024L)).toInt(),
             verboseLogging = settings.verboseLogging,
         )
     }
@@ -409,6 +418,23 @@ class SettingsViewModel(private val container: AppContainer) : ViewModel() {
     fun setVerboseLogging(enabled: Boolean) {
         settings.setVerboseLogging(enabled)
         _state.value = _state.value.copy(verboseLogging = enabled)
+    }
+
+    fun setWifiOnlyTransfers(enabled: Boolean) {
+        settings.setWifiOnlyTransfers(enabled)
+        _state.value = _state.value.copy(wifiOnlyTransfers = enabled)
+    }
+
+    fun setChargingOnlyTransfers(enabled: Boolean) {
+        settings.setChargingOnlyTransfers(enabled)
+        _state.value = _state.value.copy(chargingOnlyTransfers = enabled)
+    }
+
+    fun setTransferLimitMb(megabytesPerSecond: Int) {
+        settings.setTransferRateLimitBytesPerSecond(
+            if (megabytesPerSecond <= 0) 0 else megabytesPerSecond.toLong() * 1024L * 1024L,
+        )
+        _state.value = _state.value.copy(transferLimitMb = megabytesPerSecond.coerceAtLeast(0))
     }
 
     fun setStripExif(enabled: Boolean) {

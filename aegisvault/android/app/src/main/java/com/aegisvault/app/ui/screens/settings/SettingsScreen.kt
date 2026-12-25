@@ -24,7 +24,9 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.ArrowBack
+import androidx.compose.material.icons.outlined.BatteryChargingFull
 import androidx.compose.material.icons.outlined.BugReport
+import androidx.compose.material.icons.outlined.Wifi
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.CloudDownload
 import androidx.compose.material.icons.outlined.CloudOff
@@ -556,6 +558,61 @@ fun SettingsScreen(
                     onClick = { viewModel.sendTestUpload() },
                     modifier = Modifier.fillMaxWidth(),
                 )
+            }
+        }
+
+        Spacer(Modifier.height(16.dp))
+
+        // --- transfers ----------------------------------------------------
+        SectionLabel("TRANSFERS")
+        NeumSurface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(16.dp),
+            elevation = 8.dp,
+        ) {
+            Column(Modifier.padding(16.dp)) {
+                ToggleRow(
+                    icon = Icons.Outlined.Wifi,
+                    title = "Wi-Fi only transfers",
+                    subtitle = "Uploads and downloads wait until Wi-Fi is connected",
+                    checked = state.wifiOnlyTransfers,
+                    onCheckedChange = viewModel::setWifiOnlyTransfers,
+                )
+                NeumDivider(Modifier.padding(vertical = 12.dp))
+                ToggleRow(
+                    icon = Icons.Outlined.BatteryChargingFull,
+                    title = "Only while charging",
+                    subtitle = "Transfers hold while the battery is not on power",
+                    checked = state.chargingOnlyTransfers,
+                    onCheckedChange = viewModel::setChargingOnlyTransfers,
+                )
+                NeumDivider(Modifier.padding(vertical = 12.dp))
+                Text(
+                    text = "Per-transfer speed limit",
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.Medium,
+                    color = palette.textPrimary,
+                )
+                Text(
+                    text = "Applies to each upload and download separately.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = palette.textTertiary,
+                )
+                Spacer(Modifier.height(8.dp))
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    listOf(0 to "Unlimited", 1 to "1 MB/s", 2 to "2 MB/s", 5 to "5 MB/s", 10 to "10 MB/s").forEach { (mb, label) ->
+                        NeumChip(
+                            label = label,
+                            selected = state.transferLimitMb == mb,
+                            onClick = { viewModel.setTransferLimitMb(mb) },
+                        )
+                    }
+                }
             }
         }
 
