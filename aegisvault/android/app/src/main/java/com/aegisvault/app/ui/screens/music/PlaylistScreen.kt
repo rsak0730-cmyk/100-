@@ -46,6 +46,7 @@ import com.aegisvault.app.ui.components.NeumCircleButton
 import com.aegisvault.app.ui.components.NeumInset
 import com.aegisvault.app.ui.components.NeumSurface
 import com.aegisvault.app.ui.components.ShimmerText
+import com.aegisvault.app.ui.components.SecureDialogWindow
 import com.aegisvault.app.ui.theme.NeumTheme
 
 /**
@@ -81,6 +82,7 @@ fun PlaylistScreen(
             textContentColor = palette.textSecondary,
             title = { Text("Delete \"${playlist.name}\"?") },
             text = {
+                SecureDialogWindow()
                 Text(
                     text = "The playlist is removed. Its tracks stay in the vault and are not deleted.",
                     style = MaterialTheme.typography.bodySmall,

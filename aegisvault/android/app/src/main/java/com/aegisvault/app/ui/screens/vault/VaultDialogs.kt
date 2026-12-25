@@ -58,6 +58,7 @@ import com.aegisvault.app.ui.components.NeumDivider
 import com.aegisvault.app.ui.components.NeumGhostButton
 import com.aegisvault.app.ui.components.NeumInset
 import com.aegisvault.app.ui.components.NeumSurface
+import com.aegisvault.app.ui.components.SecureDialogWindow
 import com.aegisvault.app.ui.screens.downloads.DownloadViewModel
 import com.aegisvault.app.ui.theme.AegisVaultTheme
 import com.aegisvault.app.ui.theme.NeumTheme
@@ -518,6 +519,7 @@ fun TagEditDialog(
         },
         title = { Text("Tags") },
         text = {
+            SecureDialogWindow()
             Column {
                 Text(
                     text = "Separate tags with commas. Up to 24 tags, " +
@@ -600,6 +602,7 @@ fun DeleteConfirmDialog(
             )
         },
         text = {
+            SecureDialogWindow()
             Text(
                 text = "The encrypted blob is removed from the Telegram channel and the index row " +
                     "is deleted. This cannot be undone.",
@@ -723,6 +726,7 @@ fun NamePromptDialog(
                 )
             },
             text = {
+                SecureDialogWindow()
                 NeumInset(
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(12.dp),

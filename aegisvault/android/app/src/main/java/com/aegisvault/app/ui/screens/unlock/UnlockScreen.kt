@@ -51,6 +51,7 @@ import com.aegisvault.app.ui.components.NeumInset
 import com.aegisvault.app.ui.components.NeumSurface
 import com.aegisvault.app.ui.components.ShimmerText
 import com.aegisvault.app.ui.components.VaultDial
+import com.aegisvault.app.ui.components.SecureDialogWindow
 import com.aegisvault.app.ui.theme.NeumTheme
 import kotlinx.coroutines.launch
 
@@ -570,6 +571,7 @@ fun UnlockScreen(
                 onDismissRequest = onDismissRecoveryKey,
                 title = { Text(text = "Save your recovery key") },
                 text = {
+                    SecureDialogWindow()
                     Column {
                         Text(
                             text = "This key restores your vault after a reinstall, " +

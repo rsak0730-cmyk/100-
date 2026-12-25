@@ -87,6 +87,7 @@ import com.aegisvault.app.ui.components.NeumInset
 import com.aegisvault.app.ui.components.NeumPill
 import com.aegisvault.app.ui.components.NeumSurface
 import com.aegisvault.app.ui.components.ShimmerText
+import com.aegisvault.app.ui.components.SecureDialogWindow
 import com.aegisvault.app.core.upload.formatEta
 import com.aegisvault.app.ui.screens.downloads.DownloadViewModel
 import com.aegisvault.app.ui.theme.NeumTheme
@@ -1292,6 +1293,7 @@ private fun BulkDeleteDialog(
             )
         },
         text = {
+            SecureDialogWindow()
             Text(
                 text = "Each encrypted blob is removed from the Telegram channel and its index " +
                     "row is deleted. This cannot be undone.",
@@ -1345,6 +1347,7 @@ private fun BulkRenameDialog(
             )
         },
         text = {
+            SecureDialogWindow()
             Column {
                 Text(
                     text = "Prefix added to every name, e.g. \u201c2026- \u201d makes " +

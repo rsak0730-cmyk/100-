@@ -46,6 +46,7 @@ import com.aegisvault.app.ui.components.NeumInset
 import com.aegisvault.app.ui.components.NeumPill
 import com.aegisvault.app.ui.components.NeumSurface
 import com.aegisvault.app.ui.components.formatBytes
+import com.aegisvault.app.ui.components.SecureDialogWindow
 import com.aegisvault.app.ui.theme.NeumTheme
 
 /**
@@ -339,6 +340,7 @@ private fun ConfirmDialog(
             Text(text = title, color = palette.textPrimary)
         },
         text = {
+            SecureDialogWindow()
             Text(text = body, color = palette.textSecondary)
         },
         confirmButton = {
