@@ -33,6 +33,10 @@ class PlaybackController(
     private val context: Context,
     private val artworkCache: ArtworkCache,
     private val thumbKeyProvider: () -> ByteArray?,
+    /** Saved resume position for an item id, or 0 when there is none. */
+    private val positionProvider: (String) -> Long = { 0L },
+    /** Persists the current position so playback can resume where it stopped. */
+    private val positionSaver: (String, Long, Long) -> Unit = { _, _, _ -> },
 ) {
 
     /** Everything the mini player and now-playing screen need to render. */
@@ -54,6 +58,7 @@ class PlaybackController(
         val currentIndex: Int = 0,
         /** `VaultItem.id` of the track on the deck, so lists can highlight it. */
         val currentMediaId: String? = null,
+        val playbackSpeed: Float = 1f,
         /**
          * The live queue as the controller sees it.
          *
@@ -92,6 +97,8 @@ class PlaybackController(
     private var pendingQueue: List<MediaItem> = emptyList()
     private var pendingStartIndex: Int = 0
     private var pendingStartPosition: Long = 0L
+
+    private var lastPositionSaveMs = 0L
 
     private val listener = object : Player.Listener {
         override fun onEvents(player: Player, events: Player.Events) {
@@ -162,17 +169,24 @@ class PlaybackController(
         // notification can render on the first frame instead of flashing empty.
         val items = tracks.map { toMediaItem(it) }
         val safeIndex = startIndex.coerceIn(0, items.lastIndex)
+        // Resume where this track stopped when the caller did not ask for an
+        // explicit start (Continue Listening, Music tab replays).
+        val startPos = if (startPositionMs > 0L) {
+            startPositionMs
+        } else {
+            positionProvider(tracks[safeIndex].id)
+        }
         _queueItems.value = tracks.associateBy { it.id }
 
         val active = controller
         if (active == null) {
             pendingQueue = items
             pendingStartIndex = safeIndex
-            pendingStartPosition = startPositionMs
+            pendingStartPosition = startPos
             connect()
             return
         }
-        active.setMediaItems(items, safeIndex, startPositionMs)
+        active.setMediaItems(items, safeIndex, startPos)
         active.prepare()
         active.playWhenReady = true
     }
@@ -270,12 +284,22 @@ class PlaybackController(
         }.onFailure { Log.w(TAG, "could not change playback speed", it) }
     }
 
+    /** Cycles the speed preset chip on the player (0.5x–2x). */
+    fun cycleSpeed() {
+        val active = controller ?: return
+        val speeds = listOf(0.5f, 0.85f, 1f, 1.25f, 1.5f, 2f)
+        val current = active.playbackParameters.speed
+        val count = speeds.firstOrNull { it > current + 0.01f } ?: speeds.first()
+        setPlaybackSpeed(count)
+        publishState(active)
+    }
+
     /** Current playback position, for lyric synchronization. */
     val positionMs: Long get() = controller?.currentPosition ?: 0L
 
     fun togglePlayPause() {
         val active = controller ?: return
-        if (active.isPlaying) active.pause() else active.play()
+        if (active.isPlaying) pause() else active.play()
     }
 
     fun play() {
@@ -283,6 +307,13 @@ class PlaybackController(
     }
 
     fun pause() {
+        controller?.let { active ->
+            val id = active.currentMediaItem?.mediaId
+            val duration = active.duration
+            if (id != null && duration > 0L && active.currentPosition > 0L) {
+                positionSaver(id, active.currentPosition, duration)
+            }
+        }
         controller?.pause()
     }
 
@@ -335,6 +366,17 @@ class PlaybackController(
     }
 
     private fun publishState(player: Player) {
+        // Persist the resume position at most every 5 s: state publishes on
+        // player events, and the encrypted-prefs write is not free.
+        val mediaId = player.currentMediaItem?.mediaId
+        val duration = player.duration.coerceAtLeast(0L)
+        if (mediaId != null && duration > 0L && player.currentPosition > 3_000L) {
+            val now = System.currentTimeMillis()
+            if (now - lastPositionSaveMs > 5_000L) {
+                lastPositionSaveMs = now
+                positionSaver(mediaId, player.currentPosition, duration)
+            }
+        }
         val metadata = player.currentMediaItem?.mediaMetadata
         _state.value = State(
             connected = true,
@@ -353,6 +395,7 @@ class PlaybackController(
             queueSize = player.mediaItemCount,
             currentIndex = player.currentMediaItemIndex.coerceAtLeast(0),
             currentMediaId = player.currentMediaItem?.mediaId,
+            playbackSpeed = player.playbackParameters.speed,
             // `getMediaItemAt` throws for an out-of-range index rather than
             // returning null, and the timeline can change between the count and
             // the read (a removal from the queue screen, a track ending).

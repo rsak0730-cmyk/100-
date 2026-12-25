@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -32,6 +33,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -50,11 +52,13 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.aegisvault.app.di.AppContainer
 import com.aegisvault.app.domain.model.VaultItem
 import com.aegisvault.app.ui.components.NeumCircleButton
+import com.aegisvault.app.ui.components.NeumChip
 import com.aegisvault.app.ui.components.NeumInset
 import com.aegisvault.app.ui.components.NeumPill
 import com.aegisvault.app.ui.components.NeumSurface
 import com.aegisvault.app.ui.components.formatBytes
 import com.aegisvault.app.ui.theme.NeumTheme
+import kotlinx.coroutines.delay
 
 /**
  * Photo viewer and video player.
@@ -478,8 +482,11 @@ private fun ExoVideoSurface(
     keys: com.aegisvault.app.core.security.VaultSession.Keys,
 ) {
     val context = androidx.compose.ui.platform.LocalContext.current
+    var retryKey by remember { mutableIntStateOf(0) }
+    var speedIndex by remember { mutableIntStateOf(2) }
+    val speedPresets = listOf(0.5f, 0.85f, 1f, 1.25f, 1.5f, 2f)
 
-    val player = remember(item.id, keys) {
+    val player = remember(item.id, keys, retryKey) {
         val dataSourceFactory = com.aegisvault.app.core.player.EncryptedStreamDataSource.Factory(
             httpClient = container.httpClient,
             // Providers, matching the service: the viewer can outlive a Settings
@@ -513,6 +520,11 @@ private fun ExoVideoSurface(
                 )
                 prepare()
                 playWhenReady = true
+                // Continue Watching: resume where this video stopped (saved
+                // by the periodic saver below / on dispose).
+                container.settings.playbackPosition(item.id)?.let { saved ->
+                    if (saved.positionMs > 3_000L) seekTo(saved.positionMs)
+                }
             }
     }
 
@@ -539,8 +551,34 @@ private fun ExoVideoSurface(
         }
         player.addListener(listener)
         onDispose {
+            // Last-chance position save: leaving mid-video (back, lock,
+            // tab switch) disposes this surface before anything else runs.
+            val duration = player.duration
+            if (duration > 0L && player.currentPosition > 3_000L) {
+                container.settings.savePlaybackPosition(
+                    item.id,
+                    player.currentPosition,
+                    duration,
+                )
+            }
             player.removeListener(listener)
             player.release()
+        }
+    }
+
+    // Periodic resume-position saves while playing (5 s cadence, same
+    // encrypted store the music controller writes to).
+    LaunchedEffect(player) {
+        while (true) {
+            delay(5_000)
+            val duration = player.duration
+            if (player.isPlaying && duration > 0L && player.currentPosition > 3_000L) {
+                container.settings.savePlaybackPosition(
+                    item.id,
+                    player.currentPosition,
+                    duration,
+                )
+            }
         }
     }
 
@@ -558,15 +596,47 @@ private fun ExoVideoSurface(
             },
             modifier = Modifier.fillMaxSize(),
         )
+        // Speed cycling (pitch preserved: this is film/speech, not music).
+        NeumChip(
+            label = if (speedPresets[speedIndex] % 1f == 0f) {
+                "${speedPresets[speedIndex].toInt()}x"
+            } else {
+                "${speedPresets[speedIndex]}x"
+            },
+            selected = speedPresets[speedIndex] != 1f,
+            onClick = {
+                speedIndex = (speedIndex + 1) % speedPresets.size
+                val speed = speedPresets[speedIndex]
+                player.playbackParameters =
+                    androidx.media3.common.PlaybackParameters(speed, 1f)
+            },
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .padding(10.dp),
+        )
         failure.value?.let { reason ->
-            Text(
-                text = "Can't play this video\n$reason",
-                style = MaterialTheme.typography.bodySmall,
-                color = androidx.compose.ui.graphics.Color(0xFFFFB4BD),
+            Column(
                 modifier = Modifier
                     .align(Alignment.Center)
                     .padding(16.dp),
-            )
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Text(
+                    text = "Can't play this video\n$reason",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = androidx.compose.ui.graphics.Color(0xFFFFB4BD),
+                    textAlign = TextAlign.Center,
+                )
+                Spacer(Modifier.height(12.dp))
+                NeumChip(
+                    label = "Retry",
+                    selected = false,
+                    onClick = {
+                        failure.value = null
+                        retryKey++
+                    },
+                )
+            }
         }
     }
 }

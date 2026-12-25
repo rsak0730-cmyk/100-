@@ -280,6 +280,9 @@ private fun FolderRow(
     }
 }
 
+/** Reserved tag backing the Favorites section (stored in the encrypted tags blob). */
+const val FAVORITE_TAG = "favorite"
+
 /**
  * The long-press action sheet for one item.
  *
@@ -287,9 +290,6 @@ private fun FolderRow(
  *        rather than disabled, because a playlist of a PDF is not a thing.
  */
 @Composable
-/** Reserved tag backing the Favorites section (stored in the encrypted tags blob). */
-const val FAVORITE_TAG = "favorite"
-
 fun ItemActionsSheet(
     item: VaultItem,
     folders: List<VaultFolder>,

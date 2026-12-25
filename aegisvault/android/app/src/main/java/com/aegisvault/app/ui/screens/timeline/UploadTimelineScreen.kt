@@ -36,6 +36,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -77,6 +78,7 @@ import com.aegisvault.app.core.upload.formatEta
 import com.aegisvault.app.core.upload.formatTransferRate
 import com.aegisvault.app.core.upload.UploadStep
 import com.aegisvault.app.core.upload.UploadTracker
+import com.aegisvault.app.ui.navigation.PickKind
 import com.aegisvault.app.ui.components.LoadingDots
 import com.aegisvault.app.ui.components.NeumButton
 import com.aegisvault.app.ui.components.NeumChip
@@ -100,6 +102,7 @@ import kotlin.math.roundToInt
 fun UploadTimelineScreen(
     tracker: UploadTracker,
     onPickFiles: () -> Unit,
+    onPickKind: (PickKind) -> Unit = {},
     onPause: (Long) -> Unit = {},
     onResume: (Long) -> Unit = {},
     onCancel: (Long) -> Unit = {},
@@ -157,6 +160,8 @@ fun UploadTimelineScreen(
             OverallUploadProgress(activeEntries)
         }
 
+        PickerKindRow(onPickKind = onPickKind)
+
         if (entries.isEmpty()) {
             EmptyTimeline(onPickFiles = onPickFiles)
         } else {
@@ -194,6 +199,27 @@ private fun SummaryRow(active: Int, stored: Int, failed: Int) {
         SummaryTile("Sending", active, palette.accent, Modifier.weight(1f))
         SummaryTile("Stored", stored, palette.success, Modifier.weight(1f))
         SummaryTile("Failed", failed, if (failed > 0) palette.danger else palette.textTertiary, Modifier.weight(1f))
+    }
+}
+
+/** Typed picker entry points. The system pickers are the only file-source
+ *  UI the app owns: no in-app browser, originals never touched. */
+@Composable
+private fun PickerKindRow(onPickKind: (PickKind) -> Unit) {
+    val kinds = listOf(
+        PickKind.PHOTOS to "Photos",
+        PickKind.VIDEOS to "Videos",
+        PickKind.AUDIO to "Audio",
+        PickKind.DOCUMENTS to "Documents",
+        PickKind.ANY to "All files",
+    )
+    LazyRow(
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        items(kinds, key = { it.first.name }) { (kind, label) ->
+            NeumChip(label = "Add $label", selected = false, onClick = { onPickKind(kind) })
+        }
     }
 }
 

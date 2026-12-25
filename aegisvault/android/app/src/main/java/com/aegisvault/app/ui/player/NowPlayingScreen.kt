@@ -1,5 +1,12 @@
 package com.aegisvault.app.ui.player
 
+import android.provider.Settings
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -26,13 +33,19 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -74,6 +87,7 @@ fun NowPlayingScreen(
     onSeek: (Float) -> Unit,
     onDownload: () -> Unit,
     onOpenQueue: () -> Unit = {},
+    onCycleSpeed: () -> Unit = {},
     modifier: Modifier = Modifier,
     /** Synced lyrics for the current track, or null when there is no .lrc. */
     lyrics: LrcParser.Lyrics? = null,
@@ -88,9 +102,57 @@ fun NowPlayingScreen(
     var showFx by remember { mutableStateOf(false) }
     var showLyrics by remember { mutableStateOf(false) }
 
+    // Liquid backdrop: the cover's dominant colour, extracted async (cached
+    // per artwork) and washed diagonally behind the player. The wash drifts
+    // only while playing and only when the system animator scale allows
+    // motion — with reduced motion it is a still tint, never a loop.
+    val context = LocalContext.current
+    val dynamicColor by produceState<Color?>(
+        initialValue = null,
+        key1 = artworkUri,
+    ) {
+        value = artworkUri?.let { ArtworkDominantColors.dominant(context, it) }
+    }
+    val motionAllowed = remember(context) {
+        runCatching {
+            Settings.Global.getFloat(
+                context.contentResolver,
+                Settings.Global.ANIMATOR_DURATION_SCALE,
+                1f,
+            ) > 0f
+        }.getOrDefault(true)
+    }
+    val glowTransition = rememberInfiniteTransition(label = "player-glow")
+    val glowPhase by glowTransition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 7000, easing = LinearEasing),
+            repeatMode = RepeatMode.Reverse,
+        ),
+        label = "glow-phase",
+    )
+    val glowShift = if (motionAllowed && state.isPlaying) glowPhase else 0f
+
     Column(
         modifier = modifier
             .fillMaxSize()
+            .drawBehind {
+                val tint = dynamicColor ?: return@drawBehind
+                val shift = size.width * 0.25f * glowShift
+                drawRect(
+                    brush = Brush.linearGradient(
+                        colors = listOf(
+                            tint.copy(alpha = 0.30f),
+                            tint.copy(alpha = 0.08f),
+                            Color.Transparent,
+                        ),
+                        start = Offset(-shift, 0f),
+                        end = Offset(size.width * 0.9f + shift, size.height * 0.7f),
+                    ),
+                    size = size,
+                )
+            }
             .statusBarsPadding()
             .verticalScroll(rememberScrollState())
             .padding(horizontal = 22.dp),
@@ -259,6 +321,12 @@ fun NowPlayingScreen(
                 selected = false,
                 onClick = onOpenQueue,
             )
+            Spacer(Modifier.width(8.dp))
+            NeumChip(
+                label = speedLabel(state.playbackSpeed),
+                selected = state.playbackSpeed != 1f,
+                onClick = onCycleSpeed,
+            )
             if (effects != null && effectsState.supported) {
                 Spacer(Modifier.width(8.dp))
                 NeumChip(
@@ -419,6 +487,9 @@ fun QueueRow(
         }
     }
 }
+
+private fun speedLabel(speed: Float): String =
+    if (speed % 1f == 0f) "${speed.toInt()}x" else "${speed}x"
 
 /** Grayscale filter for the "downloaded" state on artwork. */
 internal val DownloadedFilter = ColorFilter.colorMatrix(ColorMatrix().apply { setToSaturation(0.4f) })

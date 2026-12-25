@@ -196,6 +196,58 @@ class SecureSettings(context: Context) {
         _state.value = _state.value.copy(downloadTreeUri = uriString)
     }
 
+    // ------------------------------------------------------------------
+    // Playback positions (Continue Watching / Listening)
+    //
+    // Encoded as `itemId|positionMs|durationMs|updatedAtMs;...` newest first,
+    // capped at [MAX_PLAYBACK_POSITIONS]. Item ids are opaque UUIDs and the
+    // store lives in the encrypted prefs, so resuming never leaks a title.
+    // Positions at/after 95% are dropped on save: a finished track should
+    // restart next time, not resume at the last second forever.
+    // ------------------------------------------------------------------
+
+    data class PlaybackPosition(
+        val itemId: String,
+        val positionMs: Long,
+        val durationMs: Long,
+        val updatedAtMs: Long,
+    ) {
+        val fraction: Float
+            get() = if (durationMs > 0L) {
+                (positionMs.toFloat() / durationMs).coerceIn(0f, 1f)
+            } else {
+                0f
+            }
+    }
+
+    fun playbackPositions(): List<PlaybackPosition> =
+        decodePlaybackPositions(prefs.getString(KEY_PLAYBACK_POSITIONS, "") ?: "")
+
+    fun playbackPosition(itemId: String): PlaybackPosition? =
+        playbackPositions().firstOrNull { it.itemId == itemId }
+
+    fun savePlaybackPosition(itemId: String, positionMs: Long, durationMs: Long) {
+        if (itemId.isBlank() || durationMs <= 0L || positionMs <= 0L) return
+        if (positionMs.toDouble() / durationMs.toDouble() >= 0.95) {
+            clearPlaybackPosition(itemId)
+            return
+        }
+        val now = System.currentTimeMillis()
+        val merged = (listOf(PlaybackPosition(itemId, positionMs, durationMs, now)) +
+            playbackPositions().filter { it.itemId != itemId })
+            .take(MAX_PLAYBACK_POSITIONS)
+        prefs.edit()
+            .putString(KEY_PLAYBACK_POSITIONS, encodePlaybackPositions(merged))
+            .apply()
+    }
+
+    fun clearPlaybackPosition(itemId: String) {
+        val remaining = playbackPositions().filter { it.itemId != itemId }
+        prefs.edit()
+            .putString(KEY_PLAYBACK_POSITIONS, encodePlaybackPositions(remaining))
+            .apply()
+    }
+
     fun setVerboseLogging(enabled: Boolean) {
         prefs.edit().putBoolean(KEY_VERBOSE, enabled).apply()
         _state.value = _state.value.copy(verboseLogging = enabled)
@@ -212,6 +264,25 @@ class SecureSettings(context: Context) {
     }
 
     companion object {
+
+        /** Pure codec for the playback-position store (unit-tested off-device). */
+        fun decodePlaybackPositions(raw: String): List<PlaybackPosition> {
+            if (raw.isBlank()) return emptyList()
+            return raw.split(';').mapNotNull { entry ->
+                val parts = entry.split('|')
+                if (parts.size != 4) return@mapNotNull null
+                val pos = parts[1].toLongOrNull() ?: return@mapNotNull null
+                val dur = parts[2].toLongOrNull() ?: return@mapNotNull null
+                val updated = parts[3].toLongOrNull() ?: return@mapNotNull null
+                if (parts[0].isBlank() || dur <= 0L || pos <= 0L) return@mapNotNull null
+                PlaybackPosition(parts[0], pos, dur, updated)
+            }.sortedByDescending { it.updatedAtMs }
+        }
+
+        fun encodePlaybackPositions(entries: List<PlaybackPosition>): String =
+            entries.joinToString(";") {
+                "${it.itemId}|${it.positionMs}|${it.durationMs}|${it.updatedAtMs}"
+            }
         /**
          * The deployed bridge.
          *
@@ -240,6 +311,8 @@ class SecureSettings(context: Context) {
         private const val KEY_CHARGING_ONLY_TRANSFERS = "charging_only_transfers"
         private const val KEY_TRANSFER_RATE_LIMIT = "transfer_rate_limit_bps"
         private const val KEY_DOWNLOAD_TREE_URI = "download_tree_uri"
+        private const val KEY_PLAYBACK_POSITIONS = "playback_positions_v1"
+        private const val MAX_PLAYBACK_POSITIONS = 100
 
         /**
          * Turns whatever the user typed into a clean base URL, or null.

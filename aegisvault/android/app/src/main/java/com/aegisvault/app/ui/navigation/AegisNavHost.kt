@@ -133,6 +133,9 @@ private enum class Tab(val route: String, val label: String, val icon: ImageVect
     DOWNLOAD(Routes.DOWNLOAD, "Download", Icons.Outlined.Download),
 }
 
+/** What the Upload center's picker chips ask the system for. */
+enum class PickKind { PHOTOS, VIDEOS, AUDIO, DOCUMENTS, ANY }
+
 /** Which name prompt is open. One state, because they are mutually exclusive. */
 private enum class CreatePrompt { PLAYLIST, RENAME }
 
@@ -158,6 +161,7 @@ fun AegisNavHost(
     onSelectTheme: (ThemeMode) -> Unit,
     onBiometricRequest: () -> Unit,
     onRequestPickFiles: () -> Unit,
+    onRequestPickKind: (PickKind) -> Unit = { onRequestPickFiles() },
     sharedUris: List<String>,
     onConsumeSharedUris: () -> Unit,
     modifier: Modifier = Modifier,
@@ -469,6 +473,7 @@ fun AegisNavHost(
                 UploadTimelineScreen(
                     tracker = container.uploadTracker,
                     onPickFiles = onRequestPickFiles,
+                    onPickKind = onRequestPickKind,
                     onPause = { entryId -> container.uploadEngine.pause(entryId) },
                     onResume = { entryId -> container.uploadEngine.resume(entryId) },
                     onCancel = { entryId -> container.uploadEngine.cancel(entryId) },
@@ -562,6 +567,7 @@ fun AegisNavHost(
                     onNext = container.playback::next,
                     onPrevious = container.playback::previous,
                     onShuffle = container.playback::toggleShuffle,
+                    onCycleSpeed = container.playback::cycleSpeed,
                     onRepeat = container.playback::cycleRepeat,
                     onSeek = container.playback::seekToFraction,
                     onDownload = {

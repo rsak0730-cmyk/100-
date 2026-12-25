@@ -44,11 +44,13 @@ import androidx.compose.material.icons.outlined.SelectAll
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.ViewList
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -70,9 +72,11 @@ import com.aegisvault.app.ui.components.ConnectionBanner
 import com.aegisvault.app.ui.components.SkeletonGrid
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
+import com.aegisvault.app.data.prefs.SecureSettings
 import com.aegisvault.app.domain.model.VaultCategory
 import com.aegisvault.app.domain.model.VaultItem
 import com.aegisvault.app.ui.components.ItemRow
+import com.aegisvault.app.ui.components.iconFor
 import com.aegisvault.app.ui.components.ItemTile
 import com.aegisvault.app.ui.components.NeumButton
 import com.aegisvault.app.ui.components.NeumChip
@@ -152,6 +156,7 @@ fun VaultScreen(
     var showFolders by remember { mutableStateOf(false) }
     var confirmDelete by remember { mutableStateOf<VaultItem?>(null) }
     var showDownloads by remember { mutableStateOf(false) }
+    var positionsRefresh by remember { mutableIntStateOf(0) }
     var tagTarget by remember { mutableStateOf<VaultItem?>(null) }
     var selectedIds by remember { mutableStateOf<Set<String>>(emptySet()) }
     var showBulkDelete by remember { mutableStateOf(false) }
@@ -171,7 +176,12 @@ fun VaultScreen(
     val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
     androidx.compose.runtime.DisposableEffect(lifecycleOwner) {
         val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
-            if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) viewModel.sync()
+            if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
+                viewModel.sync()
+                // Playback positions are read from prefs on composition;
+                // bump so the Continue row refreshes after viewer/player.
+                positionsRefresh++
+            }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
@@ -419,6 +429,23 @@ fun VaultScreen(
 
         // --- storage health ----------------------------------------------
         HomeStatsStrip(items = allItems)
+
+        // --- continue watching / listening ------------------------------
+        val continueEntries = remember(allItems, positionsRefresh) {
+            val settings = container?.settings
+            if (settings == null) {
+                emptyList()
+            } else {
+                val byId = allItems.associateBy { it.id }
+                settings.playbackPositions().mapNotNull { pos ->
+                    byId[pos.itemId]?.let { pos to it }
+                }
+            }
+        }
+        ContinueWatchingRow(
+            entries = continueEntries,
+            onOpenItem = onOpenItem,
+        )
 
         // --- folder + layout row ------------------------------------------
         Row(
@@ -814,6 +841,80 @@ private fun formatHomeBytes(bytes: Long): String = when {
     bytes < 1024L * 1024L * 1024L ->
         String.format(java.util.Locale.US, "%.1f MB", bytes / (1024.0 * 1024.0))
     else -> String.format(java.util.Locale.US, "%.2f GB", bytes / (1024.0 * 1024.0 * 1024.0))
+}
+
+/**
+ * Continue Watching / Listening row: items with a saved playback position
+ * (music controller and video viewer share the one encrypted store),
+ * newest first. Empty when nothing is part-way through.
+ */
+@Composable
+private fun ContinueWatchingRow(
+    entries: List<Pair<SecureSettings.PlaybackPosition, VaultItem>>,
+    onOpenItem: (String) -> Unit,
+) {
+    if (entries.isEmpty()) return
+    val palette = NeumTheme.colors
+    Spacer(Modifier.height(8.dp))
+    Text(
+        text = "Continue",
+        style = MaterialTheme.typography.titleSmall,
+        fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold,
+        color = palette.textPrimary,
+        modifier = Modifier.padding(horizontal = 18.dp),
+    )
+    Spacer(Modifier.height(8.dp))
+    LazyRow(
+        contentPadding = PaddingValues(horizontal = 18.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        items(entries, key = { it.second.id }) { (pos, item) ->
+            NeumSurface(
+                modifier = Modifier.width(204.dp),
+                shape = RoundedCornerShape(16.dp),
+                elevation = 6.dp,
+                onClick = { onOpenItem(item.id) },
+            ) {
+                Column(Modifier.padding(12.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            imageVector = iconFor(item.category),
+                            contentDescription = null,
+                            tint = palette.accent,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = item.displayName,
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold,
+                            color = palette.textPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                    Spacer(Modifier.height(10.dp))
+                    LinearProgressIndicator(
+                        progress = { pos.fraction },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(5.dp),
+                        color = palette.accent,
+                        trackColor = palette.highlight,
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    val remaining = (pos.durationMs - pos.positionMs).coerceAtLeast(0L)
+                    Text(
+                        text = "${(pos.fraction * 100).toInt()}% \u00b7 " +
+                            VaultItem.formatDuration(remaining) + " left",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = palette.textTertiary,
+                    )
+                }
+            }
+        }
+    }
 }
 
 // ---------------------------------------------------------------------

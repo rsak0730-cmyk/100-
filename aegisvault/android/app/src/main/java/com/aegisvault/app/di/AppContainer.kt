@@ -669,6 +669,8 @@ class AppContainer(context: Context) {
             context = appContext,
             artworkCache = artworkCache,
             thumbKeyProvider = { session.keysOrNull()?.aesKey },
+            positionProvider = { id -> settings.playbackPosition(id)?.positionMs ?: 0L },
+            positionSaver = { id, pos, dur -> settings.savePlaybackPosition(id, pos, dur) },
         )
     }
 

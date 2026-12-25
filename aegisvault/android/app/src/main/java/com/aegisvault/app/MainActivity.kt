@@ -197,6 +197,7 @@ class MainActivity : AppCompatActivity() {
                         onSelectTheme = ::selectTheme,
                         onBiometricRequest = ::promptBiometrics,
                         onRequestPickFiles = ::openDocumentPicker,
+                        onRequestPickKind = { kind -> openPickerForKind(kind) },
                         sharedUris = sharedUris,
                         onConsumeSharedUris = { sharedUris = emptyList() },
                     )
@@ -331,6 +332,51 @@ class MainActivity : AppCompatActivity() {
      * only a fallback, and if neither exists the user is told instead of left
      * tapping a button that does nothing.
      */
+    /** Typed pickers for the Upload center chips. Each falls back to the
+     *  all-files document picker, then to a toast — never a silent no-op. */
+    private fun openPickerForKind(kind: com.aegisvault.app.ui.navigation.PickKind) {
+        when (kind) {
+            com.aegisvault.app.ui.navigation.PickKind.PHOTOS -> launchPhotoPicker(
+                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
+            )
+            com.aegisvault.app.ui.navigation.PickKind.VIDEOS -> launchPhotoPicker(
+                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly),
+            )
+            com.aegisvault.app.ui.navigation.PickKind.AUDIO ->
+                launchDocuments(arrayOf("audio/*"))
+            com.aegisvault.app.ui.navigation.PickKind.DOCUMENTS ->
+                launchDocuments(
+                    arrayOf(
+                        "application/pdf",
+                        "text/*",
+                        "application/msword",
+                        "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                        "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+                        "application/zip",
+                    ),
+                )
+            com.aegisvault.app.ui.navigation.PickKind.ANY -> openDocumentPicker()
+        }
+    }
+
+    private fun launchPhotoPicker(request: PickVisualMediaRequest) {
+        runCatching { photoPicker.launch(request) }.onFailure { first ->
+            Log.w(TAG, "photo picker unavailable", first)
+            launchDocuments(arrayOf("image/*", "video/*"))
+        }
+    }
+
+    private fun launchDocuments(mimes: Array<String>) {
+        runCatching { documentPicker.launch(mimes) }.onFailure { first ->
+            Log.w(TAG, "document picker unavailable", first)
+            runCatching { documentPicker.launch(arrayOf("*/*")) }.onFailure { second ->
+                Log.e(TAG, "no file picker available", second)
+                Toast.makeText(this, "No file picker found on this phone", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
     private fun openDocumentPicker() {
         runCatching { documentPicker.launch(arrayOf("*/*")) }.onFailure { first ->
             Log.w(TAG, "document picker unavailable", first)
