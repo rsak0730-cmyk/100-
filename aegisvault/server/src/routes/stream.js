@@ -1,0 +1,225 @@
+/**
+ * GET /stream/:messageId
+ *
+ * Serves the encrypted Telegram document with full HTTP Range support so that
+ * ExoPlayer can seek without downloading the whole blob:
+ *
+ *   GET /stream/12345                       -> 200 (whole file)
+ *   GET /stream/12345   Range: bytes=0-1023 -> 206 Partial Content
+ *   GET /stream/12345   Range: bytes=5000-  -> 206 from 5000 to EOF
+ *   GET /stream/12345   Range: bytes=-4096  -> 206 last 4096 bytes
+ *   GET /stream/12345   HEAD                 -> 200 + lengths, no body
+ *
+ * Bytes are pulled from Telegram in 1 MiB chunks, so RAM stays flat even for
+ * multi-gigabyte videos.
+ */
+import { Router } from 'express';
+import { logger, errorContext } from '../lib/logger.js';
+import { HttpError, gone } from '../lib/errors.js';
+import { contentRange, parseRangeHeader, unsatisfiedRange } from '../lib/range.js';
+import { normaliseMessageId } from '../lib/validation.js';
+import { ConcurrencyGate } from '../lib/async.js';
+
+const log = logger.child({ mod: 'stream' });
+
+export function createStreamRouter({ store, gateway, config }) {
+  const router = Router();
+  const gate = new ConcurrencyGate(config.limits.maxConcurrentStreams, {
+    queueTimeoutMs: config.limits.streamQueueTimeoutMs,
+    name: 'stream',
+  });
+
+  /**
+   * Looks up the metadata row for a Telegram message id so the response can
+   * carry the plaintext mime type (needed by ExoPlayer) and the row id.
+   * A missing row is not an error: the blob can still be streamed.
+   */
+  const findItemByMessageId = async (messageId) => {
+    if (typeof store.getByTelegramMessageId !== 'function') return null;
+    return store.getByTelegramMessageId(messageId);
+  };
+
+  async function handle(req, res) {
+    const messageId = normaliseMessageId(req.params.messageId);
+    const headOnly = req.method === 'HEAD';
+
+    let item = null;
+    try {
+      item = await findItemByMessageId(messageId);
+    } catch (error) {
+      log.warn('metadata lookup failed, continuing with raw message id', errorContext(error));
+    }
+
+    let located;
+    try {
+      located = await gateway.getDocumentLocation(messageId);
+    } catch (error) {
+      // The message was deleted from the Telegram channel (the Telegram app, a cleanup
+      // bot...). A 502 told the app nothing, so it retried the thumbnail on every
+      // refresh forever. Say so with a status it can act on, and drop the dead row so the
+      // item stops being listed.
+      if (/Telegram message \d+ not found/i.test(error?.message ?? '')) {
+        if (item) await Promise.resolve(store.remove(item.id)).catch(() => {});
+        throw gone('This file no longer exists in the Telegram channel', {
+          code: 'MESSAGE_GONE',
+          tgMessageId: messageId,
+        });
+      }
+      throw error;
+    }
+    const { document, location } = located;
+    const size = Number(document.size);
+    if (!Number.isSafeInteger(size) || size <= 0) {
+      throw new HttpError(500, `Telegram document ${messageId} reports size ${document.size}`);
+    }
+
+    // `document.id` is a BigInteger with a custom toString(); normalise it so
+    // the header can never contain control characters.
+    const documentIdToken = String(document.id ?? '')
+      .replace(/[^0-9a-zA-Z_-]/g, '')
+      .slice(0, 32) || 'doc';
+    const etag = `"tg-${messageId}-${documentIdToken}-${size}"`;
+    const lastModified = new Date(Number(document.date) * 1000).toUTCString();
+    const mimeType = item?.mime_type || 'application/octet-stream';
+
+    res.set('Accept-Ranges', 'bytes');
+    res.set('Content-Type', mimeType);
+    res.set('ETag', etag);
+    res.set('Last-Modified', lastModified);
+    res.set('Cache-Control', 'private, max-age=0, must-revalidate');
+    res.set('X-Vault-Item-Id', item?.id ?? '');
+    if (item?.encrypted_name) res.set('X-Vault-Encrypted-Name', encodeURIComponent(item.encrypted_name));
+    if (item?.iv_hex) res.set('X-Vault-Iv-Hex', item.iv_hex);
+
+    if (req.get('if-none-match') === etag) {
+      res.status(304).end();
+      return;
+    }
+
+    const parsed = parseRangeHeader(req.get('range'), size);
+    if (parsed?.unsatisfiable) {
+      res.set('Content-Range', unsatisfiedRange(size));
+      res.status(416).end();
+      return;
+    }
+
+    const start = parsed ? parsed.start : 0;
+    const end = parsed ? parsed.end : size - 1;
+    const length = end - start + 1;
+
+    res.set('Content-Length', String(length));
+    if (parsed) res.set('Content-Range', contentRange(start, end, size));
+    res.status(parsed ? 206 : 200);
+
+    if (headOnly) {
+      res.end();
+      return;
+    }
+
+    const abort = new AbortController();
+    const onClose = () => {
+      if (!res.writableEnded) abort.abort();
+    };
+    res.on('close', onClose);
+    req.on('aborted', onClose);
+
+    let bytesSent = 0;
+    try {
+      await gate.run(async () => {
+        if (abort.signal.aborted) return;
+        // `await` is required: in production `gateway` is the lazy proxy, whose methods
+        // all return a Promise, and `for await` over a Promise throws "iterator is
+        // not async iterable" (every stream, thumbnail and download was a 500).
+        // Awaiting a real async generator just returns the same generator, so this
+        // is also correct for a plain gateway.
+        const iterator = await gateway.iterRange(
+          { location, size, messageId },
+          start,
+          end + 1,
+          { signal: abort.signal },
+        );
+        try {
+          for await (const chunk of iterator) {
+            if (abort.signal.aborted || res.destroyed) break;
+            bytesSent += chunk.length;
+            if (!res.write(chunk)) {
+              await new Promise((resolve) => {
+                const done = () => {
+                  res.off('drain', done);
+                  res.off('close', done);
+                  resolve();
+                };
+                res.once('drain', done);
+                res.once('close', done);
+              });
+            }
+          }
+        } finally {
+          // Closing the generator runs TelegramGateway.iterRange's own
+          // `finally`, which calls `iterator.return()` on the teleproto
+          // download. Without this an ExoPlayer seek would leave the previous
+          // MTProto download alive, and a seek-heavy session would exhaust
+          // Render's 512 MB with orphaned 1 MiB chunks.
+          if (typeof iterator.return === 'function') {
+            await Promise.resolve(iterator.return()).catch(() => {});
+          }
+        }
+      });
+      res.end();
+      log.debug('stream complete', { messageId, start, end, bytesSent });
+    } catch (error) {
+      if (abort.signal.aborted || res.destroyed) {
+        log.debug('stream aborted by client', { messageId, bytesSent });
+        return;
+      }
+      if (error?.code === 'GATE_TIMEOUT') {
+        throw new HttpError(429, 'Too many concurrent streams, retry shortly', {
+          retryAfter: Math.ceil(config.limits.streamQueueTimeoutMs / 1000),
+        });
+      }
+      throw error;
+    } finally {
+      res.off('close', onClose);
+      req.off('aborted', onClose);
+    }
+  }
+
+  router.get('/:messageId', (req, res, next) => {
+    handle(req, res).catch(next);
+  });
+
+  router.head('/:messageId', (req, res, next) => {
+    handle(req, res).catch(next);
+  });
+
+  // Handy for debugging: report how a Range would be resolved without
+  // touching Telegram's download path.
+  router.get('/:messageId/describe', async (req, res, next) => {
+    try {
+      const messageId = normaliseMessageId(req.params.messageId);
+      const { document } = await gateway.getDocumentLocation(messageId);
+      const size = Number(document.size);
+      const parsed = parseRangeHeader(req.get('range'), size);
+      res.json({
+        messageId,
+        size,
+        requestedRange: req.get('range') ?? null,
+        resolved: parsed
+          ? parsed.unsatisfiable
+            ? { status: 416, contentRange: unsatisfiedRange(size) }
+            : {
+                status: 206,
+                start: parsed.start,
+                end: parsed.end,
+                length: parsed.end - parsed.start + 1,
+                contentRange: contentRange(parsed.start, parsed.end, size),
+              }
+          : { status: 200, length: size },
+      });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  return router;
+}

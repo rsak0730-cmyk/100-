@@ -1,0 +1,232 @@
+package com.aegisvault.app.data.prefs
+
+import android.content.Context
+import android.content.SharedPreferences
+import androidx.security.crypto.EncryptedSharedPreferences
+import androidx.security.crypto.MasterKey
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+
+/**
+ * Connection settings and toggles, stored in EncryptedSharedPreferences
+ * because the vault API secret is a bearer credential.
+ */
+class SecureSettings(context: Context) {
+
+    data class State(
+        val baseUrl: String = DEFAULT_BASE_URL,
+        val apiSecret: String = "",
+        val autoLockEnabled: Boolean = true,
+        val biometricUnlock: Boolean = true,
+        val deleteOriginalsAfterUpload: Boolean = false,
+        /** Strip EXIF/GPS from photos before encryption. On by default. */
+        val stripExif: Boolean = true,
+        val verboseLogging: Boolean = false,
+        val lastSyncEpochMs: Long = 0,
+        /** Calculator camouflage launcher is the visible entry point. */
+        val stealthMode: Boolean = false,
+        /** A decoy PIN is configured, so a second vault can be opened. */
+        val duressConfigured: Boolean = false,
+        /** Silent front-camera capture after repeated wrong PINs. */
+        val intruderAlerts: Boolean = false,
+        /** Expose the vault as a system DocumentsProvider. */
+        val virtualDrive: Boolean = true,
+        /** LRU offline audio cache ceiling, in bytes. */
+        val cacheLimitBytes: Long = 500L * 1024 * 1024,
+    ) {
+        val isConfigured: Boolean
+            // The factory placeholder is not a server: counting it as configured sent
+            // the first probe to a host that cannot exist and reported that as a fault.
+            get() = apiSecret.isNotBlank() &&
+                baseUrl.startsWith("http") &&
+                !baseUrl.contains("your-service.onrender.com", ignoreCase = true)
+    }
+
+    private val prefs: SharedPreferences = runCatching {
+        val masterKey = MasterKey.Builder(context)
+            .setKeyScheme(MasterKey.KeyScheme.AES256_GCM)
+            .build()
+        EncryptedSharedPreferences.create(
+            context,
+            PREFS_NAME,
+            masterKey,
+            EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
+            EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM,
+        )
+    }.getOrElse {
+        // Fall back to plain prefs only for the *non-secret* toggles; the
+        // secret is then unavailable rather than stored in clear.
+        context.getSharedPreferences("${PREFS_NAME}_fallback", Context.MODE_PRIVATE)
+    }
+
+    private val _state = MutableStateFlow(read())
+    val state: StateFlow<State> = _state.asStateFlow()
+
+    private fun read(): State = State(
+        baseUrl = prefs.getString(KEY_BASE_URL, DEFAULT_BASE_URL) ?: DEFAULT_BASE_URL,
+        apiSecret = prefs.getString(KEY_API_SECRET, "") ?: "",
+        autoLockEnabled = prefs.getBoolean(KEY_AUTO_LOCK, true),
+        biometricUnlock = prefs.getBoolean(KEY_BIOMETRIC, true),
+        deleteOriginalsAfterUpload = prefs.getBoolean(KEY_DELETE_ORIGINALS, false),
+        stripExif = prefs.getBoolean(KEY_STRIP_EXIF, true),
+        verboseLogging = prefs.getBoolean(KEY_VERBOSE, false),
+        lastSyncEpochMs = prefs.getLong(KEY_LAST_SYNC, 0),
+        stealthMode = prefs.getBoolean(KEY_STEALTH, false),
+        duressConfigured = prefs.getBoolean(KEY_DURESS_CONFIGURED, false),
+        intruderAlerts = prefs.getBoolean(KEY_INTRUDER, false),
+        virtualDrive = prefs.getBoolean(KEY_VIRTUAL_DRIVE, true),
+        cacheLimitBytes = prefs.getLong(KEY_CACHE_LIMIT, 500L * 1024 * 1024),
+    )
+
+    val baseUrl: String get() = _state.value.baseUrl
+    val apiSecret: String get() = _state.value.apiSecret
+    val autoLockEnabled: Boolean get() = _state.value.autoLockEnabled
+    val biometricUnlock: Boolean get() = _state.value.biometricUnlock
+    val verboseLogging: Boolean get() = _state.value.verboseLogging
+    val deleteOriginalsAfterUpload: Boolean get() = _state.value.deleteOriginalsAfterUpload
+    val stripExif: Boolean get() = _state.value.stripExif
+    val stealthMode: Boolean get() = _state.value.stealthMode
+    val duressConfigured: Boolean get() = _state.value.duressConfigured
+    val intruderAlerts: Boolean get() = _state.value.intruderAlerts
+    val virtualDrive: Boolean get() = _state.value.virtualDrive
+    val cacheLimitBytes: Long get() = _state.value.cacheLimitBytes
+
+    /** Base URL with a guaranteed trailing slash (Retrofit requirement). */
+    fun normalizedBaseUrl(): String {
+        val raw = _state.value.baseUrl.trim()
+        val trimmed = raw.trimEnd('/')
+        return if (trimmed.isEmpty()) "$DEFAULT_BASE_URL/" else "$trimmed/"
+    }
+
+    fun updateBaseUrl(value: String) {
+        prefs.edit().putString(KEY_BASE_URL, value.trim().trimEnd('/')).apply()
+        _state.value = _state.value.copy(baseUrl = value.trim().trimEnd('/'))
+    }
+
+    fun updateApiSecret(value: String) {
+        prefs.edit().putString(KEY_API_SECRET, value.trim()).apply()
+        _state.value = _state.value.copy(apiSecret = value.trim())
+    }
+
+    fun setAutoLock(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_AUTO_LOCK, enabled).apply()
+        _state.value = _state.value.copy(autoLockEnabled = enabled)
+    }
+
+    fun setBiometricUnlock(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_BIOMETRIC, enabled).apply()
+        _state.value = _state.value.copy(biometricUnlock = enabled)
+    }
+
+    fun setDeleteOriginals(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_DELETE_ORIGINALS, enabled).apply()
+        _state.value = _state.value.copy(deleteOriginalsAfterUpload = enabled)
+    }
+
+    fun setStripExif(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_STRIP_EXIF, enabled).apply()
+        _state.value = _state.value.copy(stripExif = enabled)
+    }
+
+    fun setStealthMode(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_STEALTH, enabled).apply()
+        _state.value = _state.value.copy(stealthMode = enabled)
+    }
+
+    fun setDuressConfigured(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_DURESS_CONFIGURED, enabled).apply()
+        _state.value = _state.value.copy(duressConfigured = enabled)
+    }
+
+    fun setIntruderAlerts(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_INTRUDER, enabled).apply()
+        _state.value = _state.value.copy(intruderAlerts = enabled)
+    }
+
+    fun setVirtualDrive(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_VIRTUAL_DRIVE, enabled).apply()
+        _state.value = _state.value.copy(virtualDrive = enabled)
+    }
+
+    fun setCacheLimitBytes(bytes: Long) {
+        val clamped = bytes.coerceIn(100L * 1024 * 1024, 2L * 1024 * 1024 * 1024)
+        prefs.edit().putLong(KEY_CACHE_LIMIT, clamped).apply()
+        _state.value = _state.value.copy(cacheLimitBytes = clamped)
+    }
+
+    fun setVerboseLogging(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_VERBOSE, enabled).apply()
+        _state.value = _state.value.copy(verboseLogging = enabled)
+    }
+
+    fun markSynced(atEpochMs: Long) {
+        prefs.edit().putLong(KEY_LAST_SYNC, atEpochMs).apply()
+        _state.value = _state.value.copy(lastSyncEpochMs = atEpochMs)
+    }
+
+    fun clear() {
+        prefs.edit().clear().apply()
+        _state.value = State()
+    }
+
+    companion object {
+        /**
+         * The deployed bridge.
+         *
+         * This used to be the `your-service.onrender.com` placeholder, which is a
+         * valid-looking host: the app would dial it, fail at DNS, and report
+         * "unreachable" as though the token were wrong. Shipping the real address
+         * means a fresh install is pointed at the right server before the user
+         * touches anything.
+         */
+        const val DEFAULT_BASE_URL = "https://one00-hrzf.onrender.com"
+        private const val PREFS_NAME = "aegisvault_settings"
+        private const val KEY_BASE_URL = "base_url"
+        private const val KEY_API_SECRET = "api_secret"
+        private const val KEY_AUTO_LOCK = "auto_lock"
+        private const val KEY_BIOMETRIC = "biometric_unlock"
+        private const val KEY_DELETE_ORIGINALS = "delete_originals"
+        private const val KEY_STRIP_EXIF = "strip_exif"
+        private const val KEY_VERBOSE = "verbose"
+        private const val KEY_LAST_SYNC = "last_sync"
+        private const val KEY_STEALTH = "stealth_mode"
+        private const val KEY_DURESS_CONFIGURED = "duress_configured"
+        private const val KEY_INTRUDER = "intruder_alerts"
+        private const val KEY_VIRTUAL_DRIVE = "virtual_drive"
+        private const val KEY_CACHE_LIMIT = "cache_limit_bytes"
+
+        /**
+         * Turns whatever the user typed into a clean base URL, or null.
+         *
+         * Phones add stray spaces, people omit the scheme, and some paste the
+         * `/health` link they were sent. All of those mean "this server".
+         */
+        fun normalizeBaseUrlInput(raw: String): String? {
+            var value = raw.filterNot { it.isWhitespace() }
+            if (value.isEmpty()) return null
+            if (!value.contains("://")) value = "https://$value"
+            value = value.trimEnd('/')
+            for (suffix in listOf("/health", "/ping")) {
+                if (value.endsWith(suffix, ignoreCase = true)) {
+                    value = value.dropLast(suffix.length).trimEnd('/')
+                }
+            }
+            return if (isValidBaseUrl(value)) value else null
+        }
+
+        /** True for the factory placeholder, which is never a real server. */
+        fun isPlaceholderUrl(value: String): Boolean =
+            value.contains("your-service.onrender.com", ignoreCase = true)
+
+        /** Accepts only http(s) URLs; used by the Settings screen. */
+        fun isValidBaseUrl(value: String): Boolean {
+            val trimmed = value.trim()
+            if (!trimmed.startsWith("http://") && !trimmed.startsWith("https://")) return false
+            return runCatching {
+                val uri = java.net.URI(trimmed)
+                !uri.host.isNullOrBlank()
+            }.getOrDefault(false)
+        }
+    }
+}

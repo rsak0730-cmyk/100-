@@ -1,0 +1,1071 @@
+package com.aegisvault.app.ui.screens.vault
+
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.activity.compose.BackHandler
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.Deselect
+import androidx.compose.material.icons.outlined.Download
+import androidx.compose.material.icons.outlined.DownloadDone
+import androidx.compose.material.icons.outlined.Folder
+import androidx.compose.material.icons.outlined.GridView
+import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.Sort
+import androidx.compose.material.icons.outlined.SelectAll
+import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.outlined.ViewList
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.aegisvault.app.core.download.VaultDownloader
+import com.aegisvault.app.di.AppContainer
+import com.aegisvault.app.di.ConnectionStatus
+import com.aegisvault.app.ui.components.ConnectionBanner
+import com.aegisvault.app.ui.components.SkeletonGrid
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
+import com.aegisvault.app.domain.model.VaultCategory
+import com.aegisvault.app.domain.model.VaultItem
+import com.aegisvault.app.ui.components.ItemRow
+import com.aegisvault.app.ui.components.ItemTile
+import com.aegisvault.app.ui.components.NeumButton
+import com.aegisvault.app.ui.components.NeumChip
+import com.aegisvault.app.ui.components.NeumCircleButton
+import com.aegisvault.app.ui.components.NeumInset
+import com.aegisvault.app.ui.components.NeumPill
+import com.aegisvault.app.ui.components.ShimmerText
+import com.aegisvault.app.ui.screens.downloads.DownloadViewModel
+import com.aegisvault.app.ui.theme.NeumTheme
+
+/**
+ * The vault hub: search, category filters, folders and the file grid.
+ *
+ * Layout is header → search → filters → grid, all inside one screen with a
+ * fixed header, because the filters must stay reachable while scrolling a long
+ * grid. The grid itself scrolls; everything above it does not.
+ *
+ * Selection is a mode, not a persistent property: a long-press on any tile or
+ * row enters it, and while it is on the header is replaced by a contextual bar
+ * and a tap toggles membership instead of opening the item. Back leaves the
+ * mode before it leaves the screen.
+ *
+ * @param container supplies the thumbnail cache to the tiles and rows.
+ * @param onAddToPlaylists opens the playlist picker for one item; the sheet
+ *        itself is hosted by the music side, which owns playlists.
+ */
+@Composable
+fun VaultScreen(
+    viewModel: VaultViewModel,
+    downloads: DownloadViewModel,
+    onOpenItem: (String) -> Unit,
+    onPickFiles: () -> Unit,
+    onOpenSettings: () -> Unit,
+    onLock: () -> Unit,
+    onManageFolders: () -> Unit,
+    modifier: Modifier = Modifier,
+    onOpenTrash: () -> Unit = {},
+    container: AppContainer? = null,
+    onAddToPlaylists: (VaultItem) -> Unit = {},
+) {
+    LaunchedEffect(Unit) {
+        // The channel is the ViewModel's only out-of-band channel; nothing else
+        // collects it, so leaving it unread would fill the buffer and stall the
+        // downloader on a long batch.
+        downloads.messages.collect { /* surfaced by the banners below */ }
+    }
+    val downloadBatch by downloads.batch.collectAsStateWithLifecycle()
+    val downloadStatuses by downloads.statuses.collectAsStateWithLifecycle()
+    val palette = NeumTheme.colors
+    val items by viewModel.items.collectAsStateWithLifecycle()
+    val filters by viewModel.filters.collectAsStateWithLifecycle()
+    val folders by viewModel.folders.collectAsStateWithLifecycle()
+    val upload by viewModel.upload.collectAsStateWithLifecycle()
+    val backup by viewModel.backup.collectAsStateWithLifecycle()
+
+    // Connection health lives on the container so it survives navigation; a
+    // placeholder flow stands in when no container was passed (previews/tests).
+    val connectionFlow = remember(container) {
+        container?.connectionStatus ?: MutableStateFlow<ConnectionStatus>(ConnectionStatus.Unknown)
+    }
+    val connection by connectionFlow.collectAsStateWithLifecycle()
+    val scope = rememberCoroutineScope()
+    val serverConfigured = container?.settings?.state?.value?.isConfigured ?: true
+
+    var gridMode by remember { mutableStateOf(true) }
+    var actionTarget by remember { mutableStateOf<VaultItem?>(null) }
+    var showFolders by remember { mutableStateOf(false) }
+    var confirmDelete by remember { mutableStateOf<VaultItem?>(null) }
+    var showDownloads by remember { mutableStateOf(false) }
+    var tagTarget by remember { mutableStateOf<VaultItem?>(null) }
+    var selectedIds by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var showBulkDelete by remember { mutableStateOf(false) }
+    val completedDownloads = remember(downloadStatuses) {
+        downloadStatuses.values.filterIsInstance<DownloadViewModel.Status.Done>()
+    }
+    val selecting = selectedIds.isNotEmpty()
+
+    LaunchedEffect(Unit) {
+        viewModel.wakeServer()
+        viewModel.sync()
+    }
+
+    // Check the connection once on entry unless it is already known good, so a
+    // wrong secret or a bad channel shows up here instead of at the first upload.
+    LaunchedEffect(container) {
+        val c = container ?: return@LaunchedEffect
+        val current = c.connectionStatus.value
+        if (c.settings.state.value.isConfigured &&
+            current !is ConnectionStatus.Online &&
+            current !is ConnectionStatus.Checking
+        ) {
+            c.connectionStatus.value = ConnectionStatus.Checking
+            c.connectionStatus.value = c.probeConnection()
+        }
+    }
+
+    // A selection that outlives its items (a sync dropped them, a filter changed
+    // under it) would show a count with nothing to act on.
+    LaunchedEffect(items) {
+        if (selectedIds.isNotEmpty()) {
+            val live = items.mapTo(mutableSetOf()) { it.id }
+            val pruned = selectedIds.intersect(live)
+            if (pruned.size != selectedIds.size) selectedIds = pruned
+        }
+    }
+
+    // Back leaves selection mode before it leaves the screen.
+    BackHandler(enabled = selecting) { selectedIds = emptySet() }
+
+    fun toggleSelection(id: String) {
+        selectedIds = if (id in selectedIds) selectedIds - id else selectedIds + id
+    }
+
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .statusBarsPadding(),
+    ) {
+        // --- header -------------------------------------------------------
+        if (selecting) {
+            SelectionHeader(
+                count = selectedIds.size,
+                allSelected = selectedIds.size == items.size && items.isNotEmpty(),
+                onClose = { selectedIds = emptySet() },
+                onToggleAll = {
+                    selectedIds = if (selectedIds.size == items.size) {
+                        emptySet()
+                    } else {
+                        items.mapTo(mutableSetOf()) { it.id }
+                    }
+                },
+                onDownload = {
+                    val chosen = items.filter { it.id in selectedIds }
+                    downloads.downloadAll(chosen)
+                    selectedIds = emptySet()
+                },
+                onDelete = { showBulkDelete = true },
+            )
+        } else {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 18.dp, end = 14.dp, top = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        text = "VAULT",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = palette.textTertiary,
+                    )
+                    ShimmerText(
+                        text = "${items.size} items",
+                        style = MaterialTheme.typography.headlineLarge,
+                    )
+                }
+
+                NeumCircleButton(diameter = 42.dp, onClick = onOpenTrash) {
+                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.Outlined.DeleteOutline,
+                            contentDescription = "Trash",
+                            tint = palette.textSecondary,
+                            modifier = Modifier.size(19.dp),
+                        )
+                    }
+                }
+                Spacer(Modifier.width(9.dp))
+                NeumCircleButton(diameter = 42.dp, onClick = onOpenSettings) {
+                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.Outlined.Settings,
+                            contentDescription = "Settings",
+                            tint = palette.textSecondary,
+                            modifier = Modifier.size(19.dp),
+                        )
+                    }
+                }
+                Spacer(Modifier.width(9.dp))
+                NeumCircleButton(diameter = 42.dp, onClick = onLock) {
+                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.Outlined.Lock,
+                            contentDescription = "Lock vault",
+                            tint = palette.danger,
+                            modifier = Modifier.size(19.dp),
+                        )
+                    }
+                }
+            }
+        }
+
+        Spacer(Modifier.height(12.dp))
+
+        // --- search -------------------------------------------------------
+        NeumInset(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 18.dp),
+            shape = RoundedCornerShape(18.dp),
+            elevation = 7.dp,
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 15.dp, vertical = 14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.Search,
+                    contentDescription = null,
+                    tint = palette.textTertiary,
+                    modifier = Modifier.size(18.dp),
+                )
+                Spacer(Modifier.width(10.dp))
+                androidx.compose.foundation.text.BasicTextField(
+                    value = filters.query,
+                    onValueChange = viewModel::setQuery,
+                    singleLine = true,
+                    textStyle = MaterialTheme.typography.bodyLarge.copy(color = palette.textPrimary),
+                    cursorBrush = androidx.compose.ui.graphics.SolidColor(palette.accent),
+                    keyboardOptions = KeyboardOptions(
+                        keyboardType = KeyboardType.Text,
+                        imeAction = ImeAction.Search,
+                    ),
+                    modifier = Modifier.weight(1f),
+                    decorationBox = { inner ->
+                        Box {
+                            if (filters.query.isEmpty()) {
+                                Text(
+                                    text = "Search names, artists, tags…",
+                                    style = MaterialTheme.typography.bodyLarge,
+                                    color = palette.textTertiary,
+                                )
+                            }
+                            inner()
+                        }
+                    },
+                )
+                if (filters.query.isNotEmpty()) {
+                    NeumCircleButton(diameter = 26.dp, onClick = { viewModel.setQuery("") }) {
+                        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Outlined.Close,
+                                contentDescription = "Clear search",
+                                tint = palette.textTertiary,
+                                modifier = Modifier.size(13.dp),
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        Spacer(Modifier.height(10.dp))
+
+        // --- category filters ---------------------------------------------
+        LazyRow(
+            contentPadding = PaddingValues(horizontal = 18.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            item {
+                NeumChip(
+                    label = "All",
+                    selected = filters.category == null,
+                    onClick = { viewModel.setCategory(null) },
+                )
+            }
+            items(VaultCategory.tabOrder) { category ->
+                NeumChip(
+                    label = category.label,
+                    selected = filters.category == category,
+                    onClick = {
+                        viewModel.setCategory(if (filters.category == category) null else category)
+                    },
+                )
+            }
+        }
+
+        // --- folder + layout row ------------------------------------------
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 18.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            val activeFolder = folders.firstOrNull { it.id == filters.folderId }
+            if (activeFolder != null) {
+                NeumChip(
+                    label = activeFolder.name,
+                    selected = true,
+                    onClick = { viewModel.setFolder(null) },
+                )
+            } else {
+                NeumChip(
+                    label = "${folders.size} folders",
+                    selected = false,
+                    onClick = onManageFolders,
+                )
+            }
+
+            Spacer(Modifier.weight(1f))
+
+            if (backup.syncing) {
+                NeumPill(text = "Syncing", color = palette.accent)
+                Spacer(Modifier.width(8.dp))
+            }
+
+            if (completedDownloads.isNotEmpty()) {
+                NeumCircleButton(diameter = 34.dp, onClick = { showDownloads = true }) {
+                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.Outlined.DownloadDone,
+                            contentDescription = "Completed downloads",
+                            tint = palette.accent,
+                            modifier = Modifier.size(16.dp),
+                        )
+                    }
+                }
+                Spacer(Modifier.width(8.dp))
+            }
+
+            // Sort cycles in place rather than opening a menu: the row already
+            // holds folder, sync and download buttons, and four states fit a
+            // single tap. `Filters.Sort` and `setSort()` existed but had no UI,
+            // so every library was permanently newest-first.
+            val isDefaultSort = filters.sort == VaultViewModel.Filters.Sort.NEWEST
+            NeumCircleButton(
+                diameter = 34.dp,
+                onClick = {
+                    val order = VaultViewModel.Filters.Sort.entries
+                    val next = order[(filters.sort.ordinal + 1) % order.size]
+                    viewModel.setSort(next)
+                },
+            ) {
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = Icons.Outlined.Sort,
+                        contentDescription = "Sort: ${filters.sort.label()}",
+                        tint = if (isDefaultSort) palette.textSecondary else palette.accent,
+                        modifier = Modifier.size(16.dp),
+                    )
+                }
+            }
+            Spacer(Modifier.width(8.dp))
+
+            NeumCircleButton(diameter = 34.dp, onClick = { gridMode = !gridMode }) {
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = if (gridMode) Icons.Outlined.ViewList else Icons.Outlined.GridView,
+                        contentDescription = "Toggle layout",
+                        tint = palette.textSecondary,
+                        modifier = Modifier.size(16.dp),
+                    )
+                }
+            }
+        }
+
+        // --- connection problems -----------------------------------------
+        val problem: Pair<String, String>? = when {
+            !serverConfigured ->
+                "Server not set up" to "Add your server address and secret in Settings to start uploading."
+            connection is ConnectionStatus.Unauthorized ->
+                "Secret rejected" to "The server is reachable but didn't accept your secret. Re-enter it in Settings."
+            connection is ConnectionStatus.Broken ->
+                "Can't reach your vault" to (connection as ConnectionStatus.Broken).reason
+            backup.error != null ->
+                "Sync failed" to backup.error.orEmpty()
+            else -> null
+        }
+        if (problem != null) {
+            ConnectionBanner(
+                title = problem.first,
+                detail = problem.second,
+                retrying = connection is ConnectionStatus.Checking,
+                onRetry = {
+                    val c = container
+                    scope.launch {
+                        if (c != null) {
+                            c.connectionStatus.value = ConnectionStatus.Checking
+                            c.connectionStatus.value = c.probeConnection()
+                        }
+                        viewModel.sync()
+                    }
+                },
+                onOpenSettings = onOpenSettings,
+                modifier = Modifier.padding(horizontal = 18.dp, vertical = 4.dp),
+            )
+        }
+
+        // --- downloads ----------------------------------------------------
+        // A download can be started from this screen, the viewer or the player,
+        // so its progress is driven by the activity-scoped ViewModel and shown
+        // here whenever anything is in flight.
+        if (downloadBatch.active) {
+            DownloadBanner(
+                batch = downloadBatch,
+                onCancelAll = downloads::cancelAll,
+                modifier = Modifier.padding(horizontal = 18.dp, vertical = 2.dp),
+            )
+        }
+
+        val singleDownload = downloadStatuses.entries
+            .firstOrNull { it.value is DownloadViewModel.Status.Running }
+            ?.value as? DownloadViewModel.Status.Running
+        if (singleDownload != null && !downloadBatch.active) {
+            DownloadBanner(
+                progress = singleDownload.progress,
+                onCancelAll = downloads::cancelAll,
+                modifier = Modifier.padding(horizontal = 18.dp, vertical = 2.dp),
+            )
+        }
+
+        // --- upload banner ------------------------------------------------
+        if (upload.active) {
+            UploadBanner(
+                fileName = upload.fileName,
+                fraction = upload.fraction,
+                completed = upload.completed,
+                total = upload.total,
+                modifier = Modifier.padding(horizontal = 18.dp, vertical = 2.dp),
+            )
+        }
+
+        // Shown even when the list is empty: an upload that fails before the first
+        // item lands otherwise reports nothing at all, which is exactly how a
+        // silent failure looked.
+        if (upload.error != null) {
+            Text(
+                text = upload.error.orEmpty(),
+                style = MaterialTheme.typography.labelSmall,
+                color = palette.danger,
+                modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp),
+            )
+        }
+
+        // --- content ------------------------------------------------------
+        Box(Modifier.weight(1f)) {
+            when {
+                items.isEmpty() && filters.query.isNotBlank() -> NoResults(filters.query)
+                items.isEmpty() && backup.syncing ->
+                    SkeletonGrid(Modifier.padding(horizontal = 18.dp, vertical = 10.dp))
+                items.isEmpty() -> EmptyVault(onPickFiles = onPickFiles)
+                gridMode -> LazyVerticalGrid(
+                    columns = GridCells.Adaptive(minSize = 148.dp),
+                    contentPadding = PaddingValues(
+                        start = 18.dp,
+                        end = 18.dp,
+                        top = 6.dp,
+                        bottom = 210.dp,
+                    ),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    items(items, key = { it.id }) { item ->
+                        ItemTile(
+                            item = item,
+                            onClick = {
+                                if (selecting) toggleSelection(item.id) else onOpenItem(item.id)
+                            },
+                            onLongClick = {
+                                if (selecting) toggleSelection(item.id) else selectedIds = setOf(item.id)
+                            },
+                            container = container,
+                            selected = item.id in selectedIds,
+                        )
+                    }
+                }
+
+                else -> LazyColumn(
+                    contentPadding = PaddingValues(
+                        start = 18.dp,
+                        end = 18.dp,
+                        top = 6.dp,
+                        bottom = 210.dp,
+                    ),
+                    verticalArrangement = Arrangement.spacedBy(9.dp),
+                ) {
+                    items(items, key = { it.id }) { item ->
+                        ItemRow(
+                            item = item,
+                            onClick = {
+                                if (selecting) toggleSelection(item.id) else onOpenItem(item.id)
+                            },
+                            onLongClick = {
+                                if (selecting) toggleSelection(item.id) else selectedIds = setOf(item.id)
+                            },
+                            container = container,
+                            selected = item.id in selectedIds,
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    // The floating Upload button now lives in the navigation host so every tab has
+    // the same one; this screen used to draw its own "+" which the mini player
+    // could cover and which the other tabs did not have at all.
+
+    // --- dialogs ------------------------------------------------------------
+    actionTarget?.let { item ->
+        ItemActionsSheet(
+            item = item,
+            folders = folders,
+            onMove = { folderId ->
+                viewModel.moveToFolder(item, folderId)
+                actionTarget = null
+            },
+            onEditTags = {
+                tagTarget = item
+                actionTarget = null
+            },
+            onAddToPlaylist = if (item.isAudio) {
+                {
+                    onAddToPlaylists(item)
+                    actionTarget = null
+                }
+            } else {
+                null
+            },
+            onRename = { name ->
+                viewModel.renameItem(item, name)
+                actionTarget = null
+            },
+            onDownload = {
+                downloads.download(item)
+                actionTarget = null
+            },
+            onDelete = {
+                confirmDelete = item
+                actionTarget = null
+            },
+            onDismiss = { actionTarget = null },
+        )
+    }
+
+    tagTarget?.let { item ->
+        TagEditDialog(
+            initial = item.tags,
+            onConfirm = { tags ->
+                viewModel.updateTags(item, tags)
+                tagTarget = null
+            },
+            onDismiss = { tagTarget = null },
+        )
+    }
+
+    confirmDelete?.let { item ->
+        DeleteConfirmDialog(
+            item = item,
+            onConfirm = {
+                viewModel.deleteItem(item)
+                confirmDelete = null
+            },
+            onDismiss = { confirmDelete = null },
+        )
+    }
+
+    if (showBulkDelete) {
+        BulkDeleteDialog(
+            count = selectedIds.size,
+            onConfirm = {
+                // Resolve the ids against the live list so a stale selection
+                // cannot ask the ViewModel to delete something that is gone.
+                items.filter { it.id in selectedIds }.forEach(viewModel::deleteItem)
+                selectedIds = emptySet()
+                showBulkDelete = false
+            },
+            onDismiss = { showBulkDelete = false },
+        )
+    }
+
+    if (showDownloads) {
+        DownloadsSheet(
+            completed = completedDownloads,
+            onDismiss = { showDownloads = false },
+            onClear = {
+                downloads.clearFinished()
+                showDownloads = false
+            },
+        )
+    }
+
+    if (showFolders) {
+        FolderSheet(
+            folders = folders,
+            selectedId = filters.folderId,
+            onSelect = { id ->
+                viewModel.setFolder(id)
+                showFolders = false
+            },
+            onCreate = viewModel::createFolder,
+            onDelete = viewModel::deleteFolder,
+            onDismiss = { showFolders = false },
+        )
+    }
+}
+
+// ---------------------------------------------------------------------
+// Selection
+// ---------------------------------------------------------------------
+
+/**
+ * The contextual top bar shown while a selection exists.
+ *
+ * It replaces the normal header rather than stacking under it: the count is the
+ * title while the mode is on, and leaving both meant two header heights of dead
+ * space on a phone.
+ */
+@Composable
+private fun SelectionHeader(
+    count: Int,
+    allSelected: Boolean,
+    onClose: () -> Unit,
+    onToggleAll: () -> Unit,
+    onDownload: () -> Unit,
+    onDelete: () -> Unit,
+) {
+    val palette = NeumTheme.colors
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(start = 18.dp, end = 14.dp, top = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        NeumCircleButton(diameter = 38.dp, onClick = onClose) {
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                Icon(
+                    imageVector = Icons.Outlined.Close,
+                    contentDescription = "Leave selection",
+                    tint = palette.textSecondary,
+                    modifier = Modifier.size(17.dp),
+                )
+            }
+        }
+
+        Spacer(Modifier.width(12.dp))
+
+        Column(Modifier.weight(1f)) {
+            Text(
+                text = "SELECTED",
+                style = MaterialTheme.typography.labelMedium,
+                color = palette.accent,
+            )
+            Text(
+                text = if (count == 1) "1 item" else "$count items",
+                style = MaterialTheme.typography.headlineMedium,
+                color = palette.textPrimary,
+            )
+        }
+
+        NeumCircleButton(diameter = 38.dp, onClick = onToggleAll) {
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                Icon(
+                    imageVector = if (allSelected) Icons.Outlined.Deselect else Icons.Outlined.SelectAll,
+                    contentDescription = if (allSelected) "Select none" else "Select all",
+                    tint = palette.textSecondary,
+                    modifier = Modifier.size(17.dp),
+                )
+            }
+        }
+        Spacer(Modifier.width(8.dp))
+        NeumCircleButton(diameter = 38.dp, onClick = onDelete) {
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                Icon(
+                    imageVector = Icons.Outlined.Delete,
+                    contentDescription = "Delete selected",
+                    tint = palette.danger,
+                    modifier = Modifier.size(17.dp),
+                )
+            }
+        }
+        Spacer(Modifier.width(8.dp))
+        NeumCircleButton(diameter = 38.dp, onClick = onDownload) {
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                Icon(
+                    imageVector = Icons.Outlined.Download,
+                    contentDescription = "Download selected",
+                    tint = palette.accent,
+                    modifier = Modifier.size(17.dp),
+                )
+            }
+        }
+    }
+    Spacer(Modifier.height(8.dp))
+}
+
+@Composable
+private fun BulkDeleteDialog(
+    count: Int,
+    onConfirm: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val palette = NeumTheme.colors
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = palette.surface,
+        titleContentColor = palette.textPrimary,
+        textContentColor = palette.textSecondary,
+        icon = {
+            Icon(
+                imageVector = Icons.Outlined.Delete,
+                contentDescription = null,
+                tint = palette.danger,
+            )
+        },
+        title = {
+            Text(
+                text = if (count == 1) "Delete 1 file?" else "Delete $count files?",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold,
+            )
+        },
+        text = {
+            Text(
+                text = "Each encrypted blob is removed from the Telegram channel and its index " +
+                    "row is deleted. This cannot be undone.",
+                style = MaterialTheme.typography.bodySmall,
+            )
+        },
+        confirmButton = {
+            androidx.compose.material3.TextButton(onClick = onConfirm) {
+                Text("Delete all", color = palette.danger)
+            }
+        },
+        dismissButton = {
+            androidx.compose.material3.TextButton(onClick = onDismiss) {
+                Text("Cancel", color = palette.textTertiary)
+            }
+        },
+    )
+}
+
+// ---------------------------------------------------------------------
+// States
+// ---------------------------------------------------------------------
+
+/**
+ * Progress for an in-flight download, shown under the header.
+ *
+ * Two shapes because a batch reports completed/total while a single file reports
+ * its own fraction; both need the same slot, the same cancel affordance and the
+ * same throughput readout, so they share one composable rather than two that
+ * drift apart.
+ */
+@Composable
+private fun DownloadBanner(
+    batch: DownloadViewModel.BatchState,
+    onCancelAll: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val label = when {
+        batch.total > 0 -> "Downloading ${batch.completed + 1} of ${batch.total}"
+        else -> "Downloading"
+    }
+    DownloadBanner(
+        title = label,
+        subtitle = batch.currentName,
+        fraction = batch.fraction,
+        megabytesPerSecond = batch.megabytesPerSecond,
+        onCancel = onCancelAll,
+        modifier = modifier,
+    )
+}
+
+@Composable
+private fun DownloadBanner(
+    progress: VaultDownloader.Progress,
+    onCancelAll: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    DownloadBanner(
+        title = "Downloading",
+        subtitle = progress.fileName,
+        fraction = progress.fraction,
+        megabytesPerSecond = progress.bytesPerSecond / (1024.0 * 1024.0),
+        onCancel = onCancelAll,
+        modifier = modifier,
+    )
+}
+
+@Composable
+private fun DownloadBanner(
+    title: String,
+    subtitle: String,
+    fraction: Float,
+    megabytesPerSecond: Double,
+    onCancel: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val palette = NeumTheme.colors
+    NeumInset(
+        modifier = modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(16.dp),
+        elevation = 4.dp,
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 9.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(
+                imageVector = Icons.Outlined.Download,
+                contentDescription = null,
+                tint = palette.accent,
+                modifier = Modifier.size(16.dp),
+            )
+            Spacer(Modifier.width(10.dp))
+            Column(Modifier.weight(1f)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        text = title,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = palette.textPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false),
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = "${(fraction * 100).toInt()}%",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = palette.accent,
+                    )
+                }
+                Text(
+                    text = if (megabytesPerSecond > 0.05) {
+                        "$subtitle · ${"%.1f".format(megabytesPerSecond)} MB/s"
+                    } else {
+                        subtitle
+                    },
+                    style = MaterialTheme.typography.labelSmall,
+                    color = palette.textTertiary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Spacer(Modifier.height(5.dp))
+                // The bar is a Canvas rather than LinearProgressIndicator so it
+                // glows with the accent and keeps the inset groove look.
+                Canvas(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(4.dp),
+                ) {
+                    val trackHeight = size.height
+                    drawRoundRect(
+                        color = palette.shadow,
+                        cornerRadius = CornerRadius(trackHeight / 2f),
+                    )
+                    drawRoundRect(
+                        color = palette.accent,
+                        size = Size(size.width * fraction.coerceIn(0f, 1f), trackHeight),
+                        cornerRadius = CornerRadius(trackHeight / 2f),
+                    )
+                }
+            }
+            Spacer(Modifier.width(6.dp))
+            NeumCircleButton(
+                diameter = 30.dp,
+                onClick = onCancel,
+            ) {
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = Icons.Outlined.Close,
+                        contentDescription = "Cancel download",
+                        tint = palette.danger,
+                        modifier = Modifier.size(14.dp),
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun UploadBanner(
+    fileName: String,
+    fraction: Float,
+    completed: Int,
+    total: Int,
+    modifier: Modifier = Modifier,
+) {
+    val palette = NeumTheme.colors
+    NeumInset(
+        modifier = modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(14.dp),
+        elevation = 5.dp,
+    ) {
+        Column(Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = "Encrypting · $fileName",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = palette.accent,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                Text(
+                    text = "${completed + 1}/$total",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = palette.textTertiary,
+                )
+            }
+            Spacer(Modifier.height(6.dp))
+            androidx.compose.foundation.Canvas(
+                Modifier
+                    .fillMaxWidth()
+                    .height(4.dp),
+            ) {
+                drawRoundRect(
+                    color = palette.shadow,
+                    cornerRadius = androidx.compose.ui.geometry.CornerRadius(2.dp.toPx()),
+                )
+                drawRoundRect(
+                    color = palette.accent,
+                    size = androidx.compose.ui.geometry.Size(size.width * fraction.coerceIn(0f, 1f), size.height),
+                    cornerRadius = androidx.compose.ui.geometry.CornerRadius(2.dp.toPx()),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun EmptyVault(onPickFiles: () -> Unit) {
+    val palette = NeumTheme.colors
+    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            modifier = Modifier.padding(horizontal = 40.dp),
+        ) {
+            NeumInset(
+                modifier = Modifier.size(88.dp),
+                shape = RoundedCornerShape(44.dp),
+                elevation = 8.dp,
+            ) {
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = Icons.Outlined.Folder,
+                        contentDescription = null,
+                        tint = palette.textTertiary,
+                        modifier = Modifier.size(30.dp),
+                    )
+                }
+            }
+            Spacer(Modifier.height(16.dp))
+            Text(
+                text = "Nothing here yet",
+                style = MaterialTheme.typography.titleLarge,
+                color = palette.textSecondary,
+            )
+            Spacer(Modifier.height(6.dp))
+            Text(
+                text = "Files you add are encrypted on this device before they are uploaded.",
+                style = MaterialTheme.typography.bodySmall,
+                color = palette.textTertiary,
+                textAlign = TextAlign.Center,
+            )
+            Spacer(Modifier.height(16.dp))
+            NeumButton(
+                text = "Add your first file",
+                icon = Icons.Outlined.Add,
+                onClick = onPickFiles,
+            )
+        }
+    }
+}
+
+@Composable
+private fun NoResults(query: String) {
+    val palette = NeumTheme.colors
+    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Icon(
+                imageVector = Icons.Outlined.Search,
+                contentDescription = null,
+                tint = palette.textTertiary,
+                modifier = Modifier.size(30.dp),
+            )
+            Spacer(Modifier.height(10.dp))
+            Text(
+                text = "No matches for \"$query\"",
+                style = MaterialTheme.typography.bodyMedium,
+                color = palette.textSecondary,
+            )
+        }
+    }
+}
+
+/** Human-readable name for the sort order, used as the button's description. */
+private fun VaultViewModel.Filters.Sort.label(): String = when (this) {
+    VaultViewModel.Filters.Sort.NEWEST -> "Newest first"
+    VaultViewModel.Filters.Sort.OLDEST -> "Oldest first"
+    VaultViewModel.Filters.Sort.NAME -> "Name A–Z"
+    VaultViewModel.Filters.Sort.SIZE -> "Largest first"
+}

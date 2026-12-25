@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!--
+      These are the only colours that must exist outside Compose: the window
+      background is painted by the framework before the first frame, so it cannot
+      come from `NeumPalette`. Both values match the neomorphic palettes exactly
+      (NeonSkyPalette.base / PorcelainPalette.base) so the pre-composition frame is
+      a seamless match rather than a black flash.
+    -->
+    <color name="neum_base_night">#FF141923</color>
+    <color name="neum_base_porcelain">#FFE6ECF5</color>
+
+    <!-- Legacy: kept for the launcher icon background. -->
+    <color name="black">#FF000000</color>
+    <color name="white">#FFFFFFFF</color>
+</resources>

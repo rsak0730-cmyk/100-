@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- Neon Sky base with a faint top-left highlight, mirroring the in-app
+         neomorphic extrusion so the launcher tile and the app agree. -->
+    <item>
+        <shape android:shape="rectangle">
+            <gradient
+                android:angle="315"
+                android:startColor="#FF1A2231"
+                android:centerColor="#FF141923"
+                android:endColor="#FF0B0E14" />
+        </shape>
+    </item>
+</layer-list>

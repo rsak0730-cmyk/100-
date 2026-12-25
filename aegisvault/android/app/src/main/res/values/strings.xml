@@ -1,0 +1,80 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">AegisVault</string>
+    <string name="picker_title">AegisVault</string>
+    <string name="calculator_title">Calculator</string>
+    <string name="app_tagline">Zero-knowledge encrypted vault</string>
+
+    <!-- Unlock / setup -->
+    <string name="unlock_title">AegisVault</string>
+    <string name="unlock_prompt">Authenticate to decrypt your vault</string>
+    <string name="unlock_biometric">Use biometrics</string>
+    <string name="unlock_pin">Use master PIN</string>
+    <string name="unlock_wake">Waking secure channel…</string>
+    <string name="setup_title">Create your master key</string>
+    <string name="setup_subtitle">This key never leaves this device. If you lose it, your files cannot be recovered.</string>
+    <string name="setup_pin_label">Master PIN (min. 6 digits)</string>
+    <string name="setup_pin_confirm">Confirm PIN</string>
+    <string name="setup_continue">Create vault</string>
+    <string name="setup_mismatch">PINs do not match</string>
+    <string name="setup_too_short">Use at least 6 digits</string>
+
+    <!-- Vault -->
+    <string name="vault_search_hint">Search names, tags, extensions…</string>
+    <string name="vault_empty">Nothing here yet</string>
+    <string name="vault_empty_hint">Pick files or share them to AegisVault to encrypt and upload.</string>
+    <string name="vault_add">Add files</string>
+    <string name="vault_filter_all">All</string>
+    <string name="vault_sort_newest">Newest</string>
+    <string name="vault_sort_name">Name</string>
+    <string name="vault_sort_size">Size</string>
+    <string name="vault_sync">Sync</string>
+    <string name="vault_delete">Delete</string>
+    <string name="vault_delete_confirm">Delete this item permanently? The blob is removed from Telegram too.</string>
+    <string name="vault_move">Move to folder</string>
+    <string name="vault_tag">Edit tags</string>
+    <string name="vault_download">Export decrypted copy</string>
+
+    <!-- Folders -->
+    <string name="folders_title">Folders</string>
+    <string name="folders_new">New folder</string>
+    <string name="folders_unsorted">Unsorted</string>
+    <string name="folders_all">All files</string>
+    <string name="folders_name_hint">Folder name</string>
+
+    <!-- Upload -->
+    <string name="upload_preparing">Encrypting locally…</string>
+    <string name="upload_in_progress">Uploading</string>
+    <string name="upload_done">Uploaded</string>
+    <string name="upload_failed">Upload failed</string>
+    <string name="upload_delete_originals">Delete originals after upload</string>
+    <string name="upload_cancel">Cancel</string>
+
+    <!-- Viewer -->
+    <string name="viewer_loading">Decrypting…</string>
+    <string name="viewer_error">Could not open this file</string>
+    <string name="viewer_close">Close</string>
+    <string name="viewer_unsupported">Preview not supported for this file type</string>
+
+    <!-- Settings -->
+    <string name="settings_title">Settings</string>
+    <string name="settings_connection">Connection</string>
+    <string name="settings_backend_url">Backend base URL</string>
+    <string name="settings_api_secret">Vault API secret</string>
+    <string name="settings_master_key">Master key</string>
+    <string name="settings_master_key_hint">Shown masked. Rotating it makes existing files unreadable.</string>
+    <string name="settings_wake">Wake server</string>
+    <string name="settings_status_idle">Not checked</string>
+    <string name="settings_status_waking">Waking…</string>
+    <string name="settings_status_online">Online</string>
+    <string name="settings_status_offline">Unreachable</string>
+    <string name="settings_security">Security</string>
+    <string name="settings_lock_background">Auto-lock when backgrounded</string>
+    <string name="settings_biometric">Require biometrics on unlock</string>
+    <string name="settings_lock_now">Lock now</string>
+    <string name="settings_about">About</string>
+    <string name="settings_version">Version</string>
+    <string name="settings_server_default">https://your-service.onrender.com</string>
+    <string name="settings_saved">Saved</string>
+    <string name="settings_invalid_url">Enter a valid https:// URL</string>
+</resources>

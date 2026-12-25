@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Paths the FileProvider may hand out content:// URIs for.
+
+  artwork/  decrypted cover art, referenced by the media notification and the
+            lock screen. Cleared on lock.
+  exports/  files the user explicitly asked to share out of the vault.
+  downloads/ plaintext assembled for an "Open with" intent (never persisted).
+
+  Every entry here is plaintext. A path that is not listed makes
+  FileProvider.getUriForFile throw, which is why incoming_drive had to be added
+  alongside the watcher that consumes it.
+-->
+<paths>
+    <cache-path name="artwork" path="artwork/" />
+    <cache-path name="vault_exports" path="exports/" />
+    <cache-path name="downloads" path="downloads/" />
+    <!-- Decrypted copies handed to another app by VaultPickerActivity. Deleted
+         five minutes after the result is returned. -->
+    <cache-path name="vault_picker_share" path="vault_picker_share/" />
+    <!-- Files another app wrote through the virtual drive, waiting for the
+         IncomingFileWatcher to encrypt them. Plaintext, app-private, and deleted
+         as soon as the upload succeeds or after 24 h. -->
+    <cache-path name="incoming_drive" path="incoming_drive/" />
+    <files-path name="vault_cache" path="." />
+</paths>

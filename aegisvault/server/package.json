@@ -1,0 +1,40 @@
+{
+  "name": "aegisvault-bridge",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Encrypted storage and byte-range streaming bridge between AegisVault (Android) and a private Telegram channel, indexed by Supabase.",
+  "type": "module",
+  "main": "index.js",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "start": "node index.js",
+    "dev": "node --watch index.js",
+    "test": "node --test tests/*.test.js",
+    "test:watch": "node --test --watch tests/*.test.js",
+    "check": "node scripts/syntax-check.mjs",
+    "generate-session": "node scripts/generate-session.js",
+    "resolve-channel": "node scripts/resolve-channel.js",
+    "smoke": "node scripts/smoke-test.mjs"
+  },
+  "keywords": [
+    "telegram",
+    "mtproto",
+    "supabase",
+    "render",
+    "vault",
+    "range-requests"
+  ],
+  "author": "",
+  "license": "MIT",
+  "dependencies": {
+    "@supabase/supabase-js": "^2.120.0",
+    "cors": "^2.8.6",
+    "dotenv": "^18.0.10",
+    "express": "^5.3.0",
+    "multer": "^2.5.0",
+    "pg": "^8.13.1",
+    "teleproto": "^1.236.0"
+  }
+}

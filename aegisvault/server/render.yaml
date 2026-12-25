@@ -1,0 +1,82 @@
+# Render blueprint for the AegisVault bridge.
+#
+# Connect this repository to Render and it reads this file automatically, so the
+# service, its region, its build settings and the full list of environment
+# variables are configured without touching a form.
+#
+# The five secrets are declared with `sync: false`, which means "prompt for this
+# in the dashboard and never store it in git". Render will ask for exactly these
+# on first deploy and keep them encrypted afterwards.
+#
+# After the first deploy:
+#   1. paste the values (see aegisvault/server/README.md for how to get each one)
+#   2. open /ping  -> {"ok":true,...}     (wakes the instance, no auth)
+#   3. open /health with the bearer token (proves Telegram + Postgres)
+#
+# No SQL step: the service creates its own `vault_items` table and indexes on
+# boot, so pointing DATABASE_URL at an empty Supabase project is enough.
+services:
+  - type: web
+    name: aegisvault-bridge
+    runtime: node
+    plan: free
+    region: oregon
+    # Must be the branch that actually contains aegisvault/server/. `main` was an
+    # empty branch, so a blueprint pointed at it found nothing and failed.
+    branch: arena/a06d99f3-100
+    # The Node service lives beside the Android client in this monorepo.
+    rootDir: aegisvault/server
+    buildCommand: npm install
+    startCommand: node index.js
+    healthCheckPath: /ping
+    autoDeploy: true
+    envVars:
+      # ---- required secrets (prompted once in the dashboard) -------------
+      - key: TG_API_ID
+        sync: false
+      - key: TG_API_HASH
+        sync: false
+      - key: TG_SESSION_STRING
+        sync: false
+      - key: TG_CHANNEL_ID
+        sync: false
+      # Supabase connection string (URI). The schema is created on boot.
+      - key: DATABASE_URL
+        sync: false
+      # Legacy PostgREST fallback; ignored while DATABASE_URL is set.
+      - key: SUPABASE_URL
+        sync: false
+      - key: SUPABASE_SERVICE_ROLE_KEY
+        sync: false
+      # Bearer token the Android app sends. 16+ chars; any random hex is fine.
+      - key: VAULT_API_SECRET
+        sync: false
+
+      # ---- tuning (safe to bake in) --------------------------------------
+      - key: NODE_VERSION
+        value: "22"
+      - key: NODE_ENV
+        value: production
+      # Ciphertext is opaque and AES-CTR keeps size equal to the plaintext, so
+      # this is really "largest file the app may upload", not a safety limit.
+      - key: MAX_UPLOAD_MB
+        value: "1900"
+      # Render allows one instance to hold a handful of Supabase connections.
+      - key: DATABASE_POOL_MAX
+        value: "4"
+      # ExoPlayer typically opens 2-3 sockets while seeking.
+      - key: MAX_CONCURRENT_STREAMS
+        value: "4"
+      # Parallel chunk uploads per file / concurrent iterDownload streams.
+      - key: TG_UPLOAD_WORKERS
+        value: "4"
+      - key: TG_MAX_CONCURRENT_DOWNLOADS
+        value: "4"
+      # teleproto sleeps through short FLOOD_WAITs; longer ones reach the
+      # write queue, which paces writes and retries once.
+      - key: TG_FLOOD_SLEEP_THRESHOLD
+        value: "60"
+      - key: TG_WRITE_GAP_MS
+        value: "1200"
+      - key: LOG_LEVEL
+        value: info

@@ -1,0 +1,121 @@
+package com.aegisvault.app.data.local
+
+import androidx.room.ColumnInfo
+import androidx.room.Entity
+import androidx.room.ForeignKey
+import androidx.room.Index
+import androidx.room.PrimaryKey
+
+/**
+ * Local cache of remote metadata. The server only ever sees ciphertext, so this
+ * table stores the ciphertext *plus* the locally decrypted name/tags to keep
+ * search instant and offline.
+ *
+ * `encrypted_name`/`tags` are kept so a future re-sync can detect changes made
+ * from another device; `display_name`, `artist` and `album` are the decrypted
+ * projection and are wiped by [VaultDao.purgeDecryptedTitles] on lock.
+ */
+@Entity(
+    tableName = "vault_items",
+    indices = [
+        Index("category"),
+        Index("folder_id"),
+        Index("created_at"),
+        Index("playlist_id"),
+        Index("tg_message_id", unique = true),
+        Index("content_sha256"),
+        Index("is_trashed"),
+    ],
+)
+data class VaultItemEntity(
+    @PrimaryKey val id: String,
+    @ColumnInfo(name = "encrypted_name") val encryptedName: String,
+    @ColumnInfo(name = "display_name") val displayName: String,
+    @ColumnInfo(name = "category") val category: String,
+    @ColumnInfo(name = "mime_type") val mimeType: String,
+    @ColumnInfo(name = "size_bytes") val sizeBytes: Long,
+    @ColumnInfo(name = "iv_hex") val ivHex: String,
+    @ColumnInfo(name = "thumb_iv_hex") val thumbIvHex: String?,
+    @ColumnInfo(name = "tg_message_id") val tgMessageId: Long,
+    @ColumnInfo(name = "thumb_message_id") val thumbMessageId: Long?,
+    @ColumnInfo(name = "folder_id") val folderId: String?,
+    @ColumnInfo(name = "tags") val tags: String,
+    @ColumnInfo(name = "created_at") val createdAt: Long,
+    @ColumnInfo(name = "updated_at") val updatedAt: Long,
+    @ColumnInfo(name = "sync_state") val syncState: String = SyncState.SYNCED,
+    @ColumnInfo(name = "local_thumb_path") val localThumbPath: String? = null,
+    @ColumnInfo(name = "artist") val artist: String? = null,
+    @ColumnInfo(name = "album") val album: String? = null,
+    @ColumnInfo(name = "duration_ms") val durationMs: Long = 0L,
+    @ColumnInfo(name = "playlist_id") val playlistId: String? = null,
+    /**
+     * SHA-256 of the *plaintext* before encryption, hex.
+     *
+     * Computed on-device and sent to the server alongside the metadata so a
+     * duplicate can be detected before a second copy is uploaded. It leaks a
+     * fingerprint of the file to anyone who can read the metadata row — which is
+     * the accepted trade for not paying for the same 2 GB twice. Nullable because
+     * rows created before this column existed have no digest.
+     */
+    @ColumnInfo(name = "content_sha256") val contentSha256: String? = null,
+    /** Soft-delete flag backing the 30-day trash. */
+    @ColumnInfo(name = "is_trashed") val isTrashed: Boolean = false,
+)
+
+object SyncState {
+    const val SYNCED = "SYNCED"
+    const val PENDING_UPLOAD = "PENDING_UPLOAD"
+    const val PENDING_DELETE = "PENDING_DELETE"
+}
+
+/** Virtual folders live only on the device. */
+@Entity(tableName = "vault_folders")
+data class FolderEntity(
+    @PrimaryKey val id: String,
+    @ColumnInfo(name = "name") val name: String,
+    @ColumnInfo(name = "accent") val accent: Long?,
+    @ColumnInfo(name = "created_at") val createdAt: Long,
+)
+
+/**
+ * Music playlists. Device-local like folders: a playlist is a private ordering
+ * of songs, and syncing its name would leak taste to the server for no gain.
+ */
+@Entity(tableName = "vault_playlists")
+data class PlaylistEntity(
+    @PrimaryKey val id: String,
+    @ColumnInfo(name = "name") val name: String,
+    @ColumnInfo(name = "created_at") val createdAt: Long,
+)
+
+/**
+ * Tracks which vault items have already been pulled into the local video cache
+ * so ExoPlayer can reuse a decrypted-offset ciphertext file across sessions.
+ */
+@Entity(
+    tableName = "cached_blobs",
+    foreignKeys = [
+        ForeignKey(
+            entity = VaultItemEntity::class,
+            parentColumns = ["id"],
+            childColumns = ["item_id"],
+            onDelete = ForeignKey.CASCADE,
+        ),
+    ],
+    indices = [Index("item_id"), Index("last_used_at")],
+)
+data class CachedBlobEntity(
+    @PrimaryKey @ColumnInfo(name = "item_id") val itemId: String,
+    @ColumnInfo(name = "path") val path: String,
+    @ColumnInfo(name = "bytes") val bytes: Long,
+    @ColumnInfo(name = "last_used_at") val lastUsedAt: Long,
+)
+
+/** Row exposing a playlist with its aggregate track count and duration. */
+data class PlaylistSummary(
+    @ColumnInfo(name = "id") val id: String,
+    @ColumnInfo(name = "name") val name: String,
+    @ColumnInfo(name = "created_at") val createdAt: Long,
+    @ColumnInfo(name = "track_count") val trackCount: Int,
+    @ColumnInfo(name = "total_duration_ms") val totalDurationMs: Long,
+)

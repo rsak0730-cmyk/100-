@@ -1,0 +1,182 @@
+aegisvault/
+├── .github/
+│   └── workflows/
+│       ├── build-apk.yml
+│       └── verify-backend.yml
+├── android/
+│   ├── app/
+│   │   ├── src/
+│   │   │   ├── main/
+│   │   │   │   ├── java/
+│   │   │   │   │   └── com/
+│   │   │   │   │       └── aegisvault/
+│   │   │   │   │           └── app/
+│   │   │   │   │               ├── core/
+│   │   │   │   │               │   ├── crypto/
+│   │   │   │   │               │   │   ├── AesCtrEngine.kt
+│   │   │   │   │               │   │   ├── ByteSource.kt
+│   │   │   │   │               │   │   ├── MetadataCodec.kt
+│   │   │   │   │               │   │   ├── ThumbnailFactory.kt
+│   │   │   │   │               │   │   └── VaultCryptoEngine.kt
+│   │   │   │   │               │   ├── network/
+│   │   │   │   │               │   │   ├── ApiResult.kt
+│   │   │   │   │               │   │   ├── ByteArrayRequestBody.kt
+│   │   │   │   │               │   │   └── EncryptingRequestBody.kt
+│   │   │   │   │               │   ├── player/
+│   │   │   │   │               │   │   ├── EncryptedStreamDataSource.kt
+│   │   │   │   │               │   │   └── RemoteImageLoader.kt
+│   │   │   │   │               │   └── security/
+│   │   │   │   │               │       ├── AutoLockController.kt
+│   │   │   │   │               │       ├── BiometricGate.kt
+│   │   │   │   │               │       ├── ScreenGuard.kt
+│   │   │   │   │               │       ├── VaultKeyStore.kt
+│   │   │   │   │               │       └── VaultSession.kt
+│   │   │   │   │               ├── data/
+│   │   │   │   │               │   ├── local/
+│   │   │   │   │               │   │   ├── AegisDatabase.kt
+│   │   │   │   │               │   │   ├── Entities.kt
+│   │   │   │   │               │   │   └── VaultDao.kt
+│   │   │   │   │               │   ├── prefs/
+│   │   │   │   │               │   │   ├── RemoteConfig.kt
+│   │   │   │   │               │   │   └── SecureSettings.kt
+│   │   │   │   │               │   ├── remote/
+│   │   │   │   │               │   │   ├── dto/
+│   │   │   │   │               │   │   │   └── VaultDtos.kt
+│   │   │   │   │               │   │   ├── NetworkModule.kt
+│   │   │   │   │               │   │   └── VaultApi.kt
+│   │   │   │   │               │   └── repository/
+│   │   │   │   │               │       └── VaultRepository.kt
+│   │   │   │   │               ├── di/
+│   │   │   │   │               │   └── AppContainer.kt
+│   │   │   │   │               ├── domain/
+│   │   │   │   │               │   ├── model/
+│   │   │   │   │               │   │   └── VaultItem.kt
+│   │   │   │   │               │   └── usecase/
+│   │   │   │   │               │       ├── DeleteOriginalUseCase.kt
+│   │   │   │   │               │       └── UploadFileUseCase.kt
+│   │   │   │   │               ├── ui/
+│   │   │   │   │               │   ├── components/
+│   │   │   │   │               │   │   ├── BiometricRing.kt
+│   │   │   │   │               │   │   ├── Glass.kt
+│   │   │   │   │               │   │   ├── ItemCard.kt
+│   │   │   │   │               │   │   └── NeonButton.kt
+│   │   │   │   │               │   ├── navigation/
+│   │   │   │   │               │   │   └── AegisNavHost.kt
+│   │   │   │   │               │   ├── screens/
+│   │   │   │   │               │   │   ├── folders/
+│   │   │   │   │               │   │   │   └── FoldersScreen.kt
+│   │   │   │   │               │   │   ├── settings/
+│   │   │   │   │               │   │   │   ├── SettingsScreen.kt
+│   │   │   │   │               │   │   │   └── SettingsViewModel.kt
+│   │   │   │   │               │   │   ├── unlock/
+│   │   │   │   │               │   │   │   ├── UnlockScreen.kt
+│   │   │   │   │               │   │   │   └── UnlockViewModel.kt
+│   │   │   │   │               │   │   ├── vault/
+│   │   │   │   │               │   │   │   ├── VaultDialogs.kt
+│   │   │   │   │               │   │   │   ├── VaultScreen.kt
+│   │   │   │   │               │   │   │   └── VaultViewModel.kt
+│   │   │   │   │               │   │   └── viewer/
+│   │   │   │   │               │   │       ├── MediaViewerScreen.kt
+│   │   │   │   │               │   │       └── ViewerViewModel.kt
+│   │   │   │   │               │   └── theme/
+│   │   │   │   │               │       ├── Color.kt
+│   │   │   │   │               │       ├── Theme.kt
+│   │   │   │   │               │       └── Type.kt
+│   │   │   │   │               ├── AegisVaultApplication.kt
+│   │   │   │   │               └── MainActivity.kt
+│   │   │   │   ├── res/
+│   │   │   │   │   ├── drawable/
+│   │   │   │   │   │   ├── ic_launcher_background.xml
+│   │   │   │   │   │   └── ic_launcher_foreground.xml
+│   │   │   │   │   ├── mipmap-anydpi-v26/
+│   │   │   │   │   │   ├── ic_launcher.xml
+│   │   │   │   │   │   └── ic_launcher_round.xml
+│   │   │   │   │   ├── values/
+│   │   │   │   │   │   ├── colors.xml
+│   │   │   │   │   │   ├── strings.xml
+│   │   │   │   │   │   └── themes.xml
+│   │   │   │   │   └── xml/
+│   │   │   │   │       ├── backup_rules.xml
+│   │   │   │   │       ├── data_extraction_rules.xml
+│   │   │   │   │       └── file_paths.xml
+│   │   │   │   └── AndroidManifest.xml
+│   │   │   └── test/
+│   │   │       └── java/
+│   │   │           └── com/
+│   │   │               └── aegisvault/
+│   │   │                   └── app/
+│   │   │                       ├── core/
+│   │   │                       │   └── crypto/
+│   │   │                       │       ├── AesCtrEngineTest.kt
+│   │   │                       │       └── VaultCryptoEngineTest.kt
+│   │   │                       └── ui/
+│   │   │                           └── screens/
+│   │   │                               └── vault/
+│   │   │                                   └── FilteringTest.kt
+│   │   ├── build.gradle.kts
+│   │   └── proguard-rules.pro
+│   ├── gradle/
+│   │   ├── wrapper/
+│   │   │   ├── gradle-wrapper.jar
+│   │   │   └── gradle-wrapper.properties
+│   │   └── libs.versions.toml
+│   ├── README.md
+│   ├── build.gradle.kts
+│   ├── gradle.properties
+│   ├── gradlew
+│   ├── gradlew.bat
+│   └── settings.gradle.kts
+├── server/
+│   ├── scripts/
+│   │   ├── generate-session.js
+│   │   ├── resolve-channel.js
+│   │   └── syntax-check.mjs
+│   ├── src/
+│   │   ├── lib/
+│   │   │   ├── async.js
+│   │   │   ├── crypto-utils.js
+│   │   │   ├── errors.js
+│   │   │   ├── logger.js
+│   │   │   ├── range.js
+│   │   │   └── validation.js
+│   │   ├── middleware/
+│   │   │   ├── auth.js
+│   │   │   ├── errors.js
+│   │   │   ├── rateLimit.js
+│   │   │   └── requestLog.js
+│   │   ├── routes/
+│   │   │   ├── health.js
+│   │   │   ├── items.js
+│   │   │   ├── stream.js
+│   │   │   └── upload.js
+│   │   ├── services/
+│   │   │   ├── tempStorage.js
+│   │   │   └── uploadService.js
+│   │   ├── store/
+│   │   │   ├── FileVaultStore.js
+│   │   │   ├── SupabaseVaultStore.js
+│   │   │   └── index.js
+│   │   ├── telegram/
+│   │   │   ├── TelegramGateway.js
+│   │   │   ├── channelRef.js
+│   │   │   └── client.js
+│   │   ├── app.js
+│   │   ├── config.js
+│   │   └── index.js
+│   ├── tests/
+│   │   ├── helpers/
+│   │   │   ├── buildApp.js
+│   │   │   └── fakeTelegram.js
+│   │   ├── config.test.js
+│   │   ├── http.test.js
+│   │   ├── range.test.js
+│   │   └── validation.test.js
+│   ├── .env.example
+│   ├── .gitignore
+│   ├── .node-version
+│   ├── README.md
+│   ├── package-lock.json
+│   ├── package.json
+│   ├── render.yaml
+│   └── schema.sql
+└── README.md

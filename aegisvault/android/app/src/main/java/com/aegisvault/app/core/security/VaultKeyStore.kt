@@ -1,0 +1,107 @@
+package com.aegisvault.app.core.security
+
+import android.content.Context
+import android.content.SharedPreferences
+import android.util.Base64
+import android.util.Log
+import androidx.security.crypto.EncryptedSharedPreferences
+import androidx.security.crypto.MasterKey
+import com.aegisvault.app.core.crypto.VaultCryptoEngine
+
+/**
+ * Persists the *wrapped* vault key (never the key itself) in
+ * EncryptedSharedPreferences, whose master key lives in the Android Keystore.
+ *
+ * Stored fields:
+ *  - `salt_b64`         PBKDF2 salt for the PIN
+ *  - `wrapped_key_b64`  AES-GCM vault key, encrypted with the PIN-derived key
+ *  - `iterations`       PBKDF2 iteration count (allows future upgrades)
+ */
+class VaultKeyStore(context: Context) {
+
+    private val prefs: SharedPreferences = runCatching {
+        val masterKey = MasterKey.Builder(context)
+            .setKeyScheme(MasterKey.KeyScheme.AES256_GCM)
+            .setUserAuthenticationRequired(false)
+            .build()
+
+        EncryptedSharedPreferences.create(
+            context,
+            PREFS_NAME,
+            masterKey,
+            EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
+            EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM,
+        )
+    }.getOrElse { error ->
+        Log.e(TAG, "EncryptedSharedPreferences unavailable; refusing to fall back", error)
+        throw IllegalStateException("Cannot initialise secure storage", error)
+    }
+
+    val isInitialised: Boolean
+        get() = prefs.contains(KEY_WRAPPED) && prefs.contains(KEY_SALT)
+
+    fun saveVault(pin: CharArray, vaultKey: ByteArray) {
+        val salt = VaultCryptoEngine.newSalt()
+        val wrapped = VaultCryptoEngine.wrapVaultKey(pin, salt, vaultKey)
+        prefs.edit()
+            .putString(KEY_SALT, encode(salt))
+            .putString(KEY_WRAPPED, encode(wrapped))
+            .putInt(KEY_ITERATIONS, VaultCryptoEngine.PBKDF2_ITERATIONS)
+            .apply()
+    }
+
+    /** Re-wraps the existing vault key under a new PIN. */
+    fun changePin(oldPin: CharArray, newPin: CharArray): Boolean {
+        val vaultKey = unlock(oldPin) ?: return false
+        return try {
+            saveVault(newPin, vaultKey)
+            true
+        } finally {
+            vaultKey.fill(0)
+        }
+    }
+
+    /** Returns the raw vault key, or null when the PIN is wrong. */
+    fun unlock(pin: CharArray): ByteArray? {
+        val salt = prefs.getString(KEY_SALT, null)?.let(::decode) ?: return null
+        val wrapped = prefs.getString(KEY_WRAPPED, null)?.let(::decode) ?: return null
+        return runCatching { VaultCryptoEngine.unwrapVaultKey(pin, salt, wrapped) }
+            .onFailure { Log.w(TAG, "PIN rejected") }
+            .getOrNull()
+    }
+
+    /**
+     * Biometric unlock path: after a successful master-PIN unlock the vault key
+     * is cached here so BiometricPrompt can gate a keyless session. The cached
+     * copy is wiped by [clearBiometricKey] and on auto-lock.
+     */
+    fun cacheForBiometrics(vaultKey: ByteArray) {
+        prefs.edit().putString(KEY_BIOMETRIC_CACHE, encode(vaultKey)).apply()
+    }
+
+    fun biometricCachedKey(): ByteArray? =
+        prefs.getString(KEY_BIOMETRIC_CACHE, null)?.let(::decode)
+
+    fun clearBiometricKey() {
+        prefs.edit().remove(KEY_BIOMETRIC_CACHE).apply()
+    }
+
+    fun hasBiometricCache(): Boolean = prefs.contains(KEY_BIOMETRIC_CACHE)
+
+    /** Destroys the vault (wipes wrapped key + salt). Files become unreadable. */
+    fun wipe() {
+        prefs.edit().clear().apply()
+    }
+
+    private fun encode(bytes: ByteArray): String = Base64.encodeToString(bytes, Base64.NO_WRAP)
+    private fun decode(value: String): ByteArray = Base64.decode(value, Base64.NO_WRAP)
+
+    private companion object {
+        const val TAG = "VaultKeyStore"
+        const val PREFS_NAME = "aegisvault_secure_prefs"
+        const val KEY_SALT = "salt_b64"
+        const val KEY_WRAPPED = "wrapped_key_b64"
+        const val KEY_ITERATIONS = "iterations"
+        const val KEY_BIOMETRIC_CACHE = "biometric_key_b64"
+    }
+}

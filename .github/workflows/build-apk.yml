@@ -1,0 +1,220 @@
+name: Build AegisVault APK
+
+on:
+  push:
+    branches: ["**"]
+    paths:
+      - "aegisvault/android/**"
+      - ".github/workflows/build-apk.yml"
+  pull_request:
+    paths:
+      - "aegisvault/android/**"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: android-build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Assemble debug APK
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: aegisvault/android
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Validate Gradle wrapper
+        id: wrapper
+        uses: gradle/actions/wrapper-validation@v4
+
+      - name: Set up Gradle
+        id: setupgradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          # Only write the Gradle cache from the default branch. `main` no longer
+          # exists, so the old comparison left every run read-only and the cache
+          # never refreshed.
+          cache-read-only: ${{ github.ref != format('refs/heads/{0}', github.event.repository.default_branch) }}
+
+      - name: Make gradlew executable
+        run: chmod +x ./gradlew
+
+      - name: Run unit tests
+        id: tests
+        run: |
+          set -o pipefail
+          ./gradlew --no-daemon testDebugUnitTest 2>&1 | tee "$HOME/gradle-test.log"
+
+      # Surfaces compiler errors as check-run annotations, which are readable
+      # through the REST API even when the raw job log is not.
+      - name: Publish build diagnostics
+        if: failure()
+        continue-on-error: true
+        run: |
+          for f in "$HOME"/gradle-*.log; do
+            [ -f "$f" ] || continue
+            grep -E "^(e:|w: .*error)|error:|FAILURE: Build failed|What went wrong|Test.*FAILED|expected:|java\.lang\.Assertion" "$f" \
+              | head -20 \
+              | while IFS= read -r line; do
+                  escaped=${line//'%'/'%25'}
+                  escaped=${escaped//$'\n'/'%0A'}
+                  escaped=${escaped//$'\r'/'%0D'}
+                  echo "::error title=Gradle::${escaped}"
+                done
+          done
+
+      # The raw log is the ground truth and the API cannot serve it to every
+      # client, so commit it where it can be fetched with plain git.
+      # Failure logs are published two other ways: compiler errors as check-run
+      # annotations above, and the full Gradle log as a step artifact. Pushing
+      # them back to the branch (the old approach) raced the developer's own
+      # push and left stale logs that read like current failures.
+      - name: Upload build logs on failure
+        if: failure()
+        continue-on-error: true
+        uses: actions/upload-artifact@v4
+        with:
+          name: aegisvault-build-logs
+          path: |
+            ~/gradle-*.log
+            app/build/test-results/**/*.xml
+          retention-days: 3
+
+      # Surface failing test messages as annotations.
+      #
+      # The JUnit XML holds the real assertion text — the measured luminance range,
+      # the actual ratio — but it is only reachable as an artifact download, which is
+      # blocked in the environment this project is developed in. Check-run
+      # annotations are not, so this lifts each <failure> message up where it can be
+      # read. Without it a UI assertion failure says only "AssertionError at line 57".
+      - name: Publish test failures as annotations
+        if: failure()
+        continue-on-error: true
+        run: |
+          set -eu
+          shopt -s nullglob
+          # Gradle's exact directory is not stable across AGP versions (`testDebugUnitTest`
+          # vs `testDebugUnitTest<TaskName>`), so glob the whole tree rather than guess.
+          found=0
+          # The job's working-directory is already aegisvault/android.
+          for f in app/build/test-results/*/*.xml; do
+            found=$((found + 1))
+            python3 - "$f" <<'PYEOF'
+          import sys, xml.etree.ElementTree as ET, textwrap
+          path = sys.argv[1]
+          try:
+              root = ET.parse(path).getroot()
+          except Exception:
+              sys.exit(0)
+          for case in root.iter('testcase'):
+              for failure in case.iter('failure'):
+                  msg = (failure.get('message') or '').strip()
+                  detail = (failure.text or '').strip()
+                  # The first two lines carry the assertion text; the rest is stack.
+                  body = msg if msg else detail.split('\n')[0]
+                  body = body.replace('\n', ' ')
+                  title = f"{case.get('classname','?').split('.')[-1]} > {case.get('name','?')}"
+                  escaped = body.replace('%', '%25').replace('\r', '%0D').replace('\n', '%0A')
+                  print(f"::error title={title}::{escaped[:900]}")
+          PYEOF
+          done
+          echo "parsed $found result file(s)"
+          if [ "$found" -eq 0 ]; then
+            echo "::warning::no JUnit XML found — test failures cannot be annotated"
+          fi
+
+      - name: Assemble debug APK
+        id: assemble
+        run: |
+          set -o pipefail
+          ./gradlew --no-daemon assembleDebug 2>&1 | tee "$HOME/gradle-assemble.log"
+
+      # The APK as a release asset. Actions artifacts count against a storage quota
+      # (27 MB per build, kept 30 days) and the upload started failing once it was
+      # used up, so a green build produced no downloadable file. Release assets are
+      # outside that quota and download as a plain .apk, not a zip. One rolling
+      # pre-release is updated in place; it is never created without the file.
+      - name: Publish APK to the apk-latest release
+        id: release
+        if: github.event_name != 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        working-directory: ${{ github.workspace }}
+        run: |
+          set -eu
+          APK=aegisvault/android/app/build/outputs/apk/debug/app-debug.apk
+          test -s "$APK"
+          NOTES="Debug APK built from commit ${{ github.sha }} on ${{ github.ref_name }} (run ${{ github.run_id }})."
+          if gh release view apk-latest >/dev/null 2>&1; then
+            gh release upload apk-latest "$APK" --clobber
+            gh release edit apk-latest --notes "$NOTES"
+          else
+            gh release create apk-latest "$APK" --prerelease --title "Latest debug APK" \
+              --notes "$NOTES" --target "${{ github.sha }}"
+          fi
+
+      - name: Upload APK artifact
+        id: apk
+        continue-on-error: true
+        uses: actions/upload-artifact@v4
+        with:
+          name: aegisvault-debug-apk
+          path: aegisvault/android/app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+          retention-days: 3
+
+      - name: Upload test report on failure
+        if: failure()
+        continue-on-error: true
+        uses: actions/upload-artifact@v4
+        with:
+          name: unit-test-report
+          path: |
+            aegisvault/android/app/build/reports/tests/**
+            aegisvault/android/app/build/test-results/**
+          if-no-files-found: ignore
+          retention-days: 3
+
+      # The outcome of every build as a plain file on a throwaway branch, written last
+      # so the status is final, readable with ordinary git tooling. It names the step
+      # that failed and lists the APK folder, because "failure" with an empty Gradle
+      # log means the problem is outside Gradle.
+      - name: Save build status to ci-logs branch
+        if: always()
+        continue-on-error: true
+        working-directory: ${{ github.workspace }}
+        run: |
+          mkdir -p /tmp/ci
+          {
+            echo "status ${{ job.status }}  run ${{ github.run_id }}  commit ${{ github.sha }}  ref ${{ github.ref_name }}"
+            echo "steps: wrapper=${{ steps.wrapper.outcome }} setupgradle=${{ steps.setupgradle.outcome }} tests=${{ steps.tests.outcome }} assemble=${{ steps.assemble.outcome }} release=${{ steps.release.outcome }} apk=${{ steps.apk.outcome }}"
+            echo "--- apk folder"
+            ls -la aegisvault/android/app/build/outputs/apk/debug 2>&1 | head -10
+            for f in "$HOME"/gradle-*.log; do
+              [ -f "$f" ] || continue
+              echo "--- $f"
+              grep -E "^e: |^w: .*error|FAILURE: Build failed|What went wrong|FAILED|Execution failed|Could not |error:" "$f" | head -60
+            done
+          } > /tmp/ci/build-error.txt
+          git config user.name "ci-bot"
+          git config user.email "ci-bot@users.noreply.github.com"
+          git checkout --orphan ci-logs-tmp
+          git rm -rf . -q
+          cp /tmp/ci/build-error.txt build-error.txt
+          git add build-error.txt
+          git commit -q -m "Build errors for run ${{ github.run_id }}"
+          git push -f origin HEAD:refs/heads/ci-logs

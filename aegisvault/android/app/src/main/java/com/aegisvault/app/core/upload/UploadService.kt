@@ -1,0 +1,123 @@
+package com.aegisvault.app.core.upload
+
+import android.app.Notification
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Service
+import android.content.Intent
+import android.content.pm.ServiceInfo
+import android.os.IBinder
+import android.util.Log
+import androidx.core.app.NotificationCompat
+import androidx.core.app.ServiceCompat
+import com.aegisvault.app.AegisVaultApplication
+import com.aegisvault.app.MainActivity
+import com.aegisvault.app.R
+import com.aegisvault.app.core.work.TransferNotifications
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.launch
+import kotlin.math.roundToInt
+
+/**
+ * Keeps the process alive while files are being uploaded.
+ *
+ * Uploads need the vault keys, and those live only in memory (they are never
+ * written to disk). A background job that Android could kill and restart would
+ * come back without them, so WorkManager is the wrong tool here. A foreground
+ * service is the right one: while it runs the process is not reclaimed, the
+ * upload coroutines in the app scope keep going with the screen off or the app
+ * swiped away from recents, and the user sees an ongoing notification.
+ *
+ * The service owns no upload logic. It watches [UploadTracker], reflects its
+ * progress in the notification, and stops itself shortly after the last upload
+ * finishes. [com.aegisvault.app.di.AppContainer] starts it when the first upload
+ * is registered.
+ *
+ * The notification text stays generic ("Securing 2 files") on purpose: it is
+ * visible on the lock screen, and file names would defeat an encrypted vault.
+ */
+class UploadService : Service() {
+
+    private var watcher: Job? = null
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onCreate() {
+        super.onCreate()
+        val container = (application as AegisVaultApplication).container
+        TransferNotifications.ensureChannel(this)
+
+        // Must be promoted within seconds of startForegroundService(), so do it
+        // before anything else. dataSync is the type Android 14+ requires for this
+        // kind of work; older versions ignore the argument.
+        ServiceCompat.startForeground(
+            this,
+            NOTIFICATION_ID,
+            build(activeCount = 1, fraction = 0f),
+            ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC,
+        )
+
+        watcher = container.appScope.launch {
+            // collectLatest: a new upload arriving during the stop grace period
+            // cancels the pending stop instead of racing it.
+            container.uploadTracker.entries.collectLatest { entries ->
+                val active = entries.filter { it.isActive }
+                if (active.isEmpty()) {
+                    delay(STOP_GRACE_MS)
+                    Log.i(TAG, "uploads finished; stopping foreground service")
+                    stopForeground(STOP_FOREGROUND_REMOVE)
+                    stopSelf()
+                } else {
+                    val fraction = active.map { it.fraction }.average().toFloat()
+                    notify(build(activeCount = active.size, fraction = fraction))
+                }
+            }
+        }
+    }
+
+    // A killed process cannot resume an upload (the keys are gone), so there is
+    // nothing to restart.
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int = START_NOT_STICKY
+
+    override fun onDestroy() {
+        watcher?.cancel()
+        super.onDestroy()
+    }
+
+    private fun notify(notification: Notification) {
+        getSystemService(NotificationManager::class.java)?.notify(NOTIFICATION_ID, notification)
+    }
+
+    private fun build(activeCount: Int, fraction: Float): Notification {
+        val percent = (fraction.coerceIn(0f, 1f) * 100).roundToInt()
+        val open = PendingIntent.getActivity(
+            this,
+            0,
+            Intent(this, MainActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            },
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+        val noun = if (activeCount == 1) "file" else "files"
+        return NotificationCompat.Builder(this, TransferNotifications.CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_launcher_foreground)
+            .setContentTitle("AegisVault")
+            .setContentText("Securing $activeCount $noun… $percent%")
+            .setProgress(100, percent, false)
+            .setOngoing(true)
+            .setSilent(true)
+            .setOnlyAlertOnce(true)
+            .setContentIntent(open)
+            .setVisibility(NotificationCompat.VISIBILITY_SECRET)
+            .setCategory(NotificationCompat.CATEGORY_PROGRESS)
+            .build()
+    }
+
+    private companion object {
+        const val TAG = "UploadService"
+        const val NOTIFICATION_ID = 4102
+        const val STOP_GRACE_MS = 2_000L
+    }
+}

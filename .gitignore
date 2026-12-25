@@ -23,3 +23,10 @@ e2e/showroom-report.json
 e2e/flagship-report.json
 
 e2e/additional-cars-report.json
+
+# CI failure diagnostics, rewritten on every failing run.
+/ci-logs/
+
+# Liquid Glass validation output
+e2e/screenshots/
+e2e/liquidglass-report.json
