@@ -5,7 +5,7 @@ below; duplicates merged, unique items preserved). Statuses:
 PLANNED · IN PROGRESS · IMPLEMENTED · TESTED LOCALLY · CI VERIFIED ·
 RUNTIME VERIFIED · BLOCKED · DEFERRED.
 
-Last updated: 2026-12-25 · Branch `arena/6a310c89-100` @ `c0ae288` (TELEVAULT transformation batches `7e088a2`–`c0ae288`).
+Last updated: 2026-12-25 · Branch `arena/6a310c89-100` @ master-expansion batch (`88f5bc1`–`0923f30`) on top of TELEVAULT transformation (`7e088a2`–`c0ae288`) and the v2/multipart/cursor-sync batch (`2b538fe`–`bed1a5e`).
 
 ## Shipped & verified (automated)
 
@@ -51,7 +51,7 @@ commit's runs complete; do not treat this file as runtime evidence.
 | Thumbnail GCM decrypt on display (B1) | IMPLEMENTED | cloud-first Phase 1; `ThumbnailCryptoTest` ×4 |
 | Large-file split send + metadata fields (B2) | CI VERIFIED | `873418e`: wire `part_index`/`total_parts` (pair-validated, persisted by all stores; Supabase conditional insert) + shared `groupId` in encrypted metadata; backend CI `51793695593`, APK CI `51793695653` |
 | Split reassembly in download (B2) | CI VERIFIED | `873418e`: fail-closed `SplitGroups` resolver, sequential per-part CTR decrypt (`downloadParts`), wired in DownloadViewModel + TransferWorker; `SplitGroupsTest` x9, `MetadataCodecTest` x2 |
-| Split playback in player/viewer (B2 remainder) | DEFERRED | Phase 5: virtual concatenation across per-part IVs; player streams part 1 only until then |
+| Split playback in player/viewer (B2 remainder) | CI VERIFIED | v2 batch `2b538fe`: logical multipart plaintext concatenation across independently-decrypted parts (per-part legacy IV / per-segment v2 nonce) in EncryptedStreamDataSource, viewer, DocumentsProvider, picker, downloader; APK CI `51808338571` |
 | Channel-aware streaming; stop row deletion on lookup miss (B3) | CI VERIFIED | `873418e`: item channel resolved for `/stream` + describe; miss answers 410 and keeps the row (reconcile owns deletion); http + reconcile regression tests |
 | Sync pagination >500 (B4) + non-destructive replace | IMPLEMENTED | complete-snapshot-or-nothing; `SyncPaginationTest` ×5; trash preserved |
 | Stable pagination ordering (created_at, id) all stores | IMPLEMENTED | server tests incl. `storeOrdering` ×2 |
@@ -59,14 +59,14 @@ commit's runs complete; do not treat this file as runtime evidence.
 | Bounded artwork/preview caches + Coil disk cap | CI VERIFIED | `e92af35`: artwork 32MB/7d + previews 64MB/7d enforced on write; Coil pinned to 64MB (was framework-default 2% of storage); APK CI `51794716495` incl. `testDebugUnitTest` |
 | Startup cache/spool sweeper (cloud-first Phase 2) | CI VERIFIED | `e92af35`: `CacheSweeper` at process start clears crash-stranded upload/PDF/share spools, `.part` temps, root strays; `incoming_drive` left to its watcher; `DirEvictionTest` x7 + `CacheSweeperTest` x2 |
 | Schema drift reconciliation (boot DDL vs schema.sql) | PLANNED | `part_index`/`total_parts` now in schema.sql (+ idempotent ALTERs); full drift audit still pending |
-| Payload integrity verification (B5/S4) | PLANNED |
+| Payload integrity verification (B5/S4) | CI VERIFIED (v2) | Authenticated v2 segments (AES-256-GCM, header-bound AAD) verify before plaintext release (`AuthenticatedPayloadTest`); legacy CTR payloads remain unverifiable by design and read forever |
 | Legacy-file compatibility + corruption errors | PLANNED |
 
 ## Phase 3 — transfers
 
 | Feature | Status |
 |---|---|
-| Bottom nav: Home/Upload/Download tabs; Settings+Lock in Home top bar | PLANNED | cloud-first Phase 6 (supersedes Downloads-only tab plan) |
+| Bottom nav: Home/Upload/Download tabs; Settings+Lock in Home top bar | CI VERIFIED | cloud-first Phase 6 (`7e088a2`); supersedes Downloads-only tab plan |
 | Persistent engine ≤10 up / ≤10 down, queue beyond cap | CI VERIFIED | both sides app-scope (`UploadEngine` `346369e`; `DownloadEngine` `757e9fa`, fixed `5c46ac4`; APK CI `51799242139`): 3 permits default / 10 cap, large uploads serialized, queue beyond cap, FGS notifications, in-flight dedup both directions |
 | Per-transfer progress %, speed, ETA, cancel, retry, pause/resume | CI VERIFIED | both directions (`51799242139`): gate holds (incl. `VaultDownloader.pump`), CANCELLED ≠ FAILED, timeline chips + banner pause/resume, tracker-smoothed speed/ETA on timeline and banners; `UploadTrackerTest` x6, `DownloadEngineTest` x7 |
 | Duplicate-transfer prevention; restart-safe intent (resume post-unlock) | CI VERIFIED | engine key dedup both directions + SHA skip at pick; Room v6 `transfer_intents` persisted at enqueue, retired on terminal outcomes, re-queued on unlock (uploads by URI — expired grants fail visibly; downloads by item id); resumable sessions resume mid-file (below) |
@@ -139,6 +139,51 @@ accessibility pass · Android/web compat review · deployment docs ·
 APK/dependency review · full-matrix final test pass. **All PLANNED.**
 No production publish / destructive DB ops without explicit authorization.
 
+## Master expansion (12-phase TELEVAULT spec) — 2026-12-25 batch
+
+Audit-first pass over the spec, then bounded batches. Every row below is
+CI VERIFIED (automated) unless marked; device/runtime verification remains
+PENDING for all of them (see RUNTIME_VALIDATION_CHECKLIST.md). Server suite
+200/200 locally; backend CI `51814412591` latest green.
+
+Shipped this batch:
+
+| Spec item | Status | Evidence |
+|---|---|---|
+| Canonical server stats shape (Phase 10/11) | CI VERIFIED | `88f5bc1`: all three stores return `{items, totalBytes, bytes(alias), byCategory, trashed}`, live rows only; postgres + file-store parity tests |
+| Pinned files (Phase 4) | CI VERIFIED | `88f5bc1`: reserved encrypted tag `pinned` (same mechanism as favorites) — pin action, Pinned filter chip, Pinned Home section, stats count |
+| Sleep timer (Phase 1) | CI VERIFIED | `4f62fbd`: Off/15/30/45/60 cycle in PlaybackController, disarmed on auto-lock stop |
+| Bulk rename (Phase 4) | CI VERIFIED | `96ddd49`+`80f1550`: prefix rename for multi-select via existing renameItem path; find/replace deliberately not offered (unpredictable) |
+| Saved searches (Phase 4) | CI VERIFIED | `d4e6895`: capped 8, encrypted prefs, Save chip + IME-search save + chip row apply/remove |
+| Resumable producer guard (integrity) | CI VERIFIED | `d4fa349`: server-stored producer fingerprint (format+fileNonce+part), checked before appending to a restored session; legacy sessions restart cleanly; server round-trip test |
+| Audio/subtitle track pickers (Phase 2) | CI VERIFIED | `52e9a33`+`a2d8f18`: TrackSelectionParameters overrides preserving the other renderer, TEXT off switch, shown only when the container has the tracks |
+| Frame stepping (Phase 2) | CI VERIFIED | `a2d8f18`: pause + seek ±33 ms (media3 1.5.1 exposes no resolvable frame-step API) |
+| Video screenshots (Phase 2) | CI VERIFIED | TextureView-backed PlayerView (XML `surface_type`), PNG to Pictures/AegisVault, IS_PENDING on API 29+ |
+| Smart queue (Phase 1) | CI VERIFIED | `6b48f19`: same artist+album → artist → album → rest (each shuffled), current position preserved |
+| A-B repeat (Phase 1) | CI VERIFIED | `6b48f19`: one-button cycle via 200 ms ticker; clears on track change/stop |
+| Quick Settings tile (Phase 8) | CI VERIFIED | `9048826`: lock-state glance only; tap routes to MainActivity unlock flow; never unlocks |
+| Home widget (Phase 8) | CI VERIFIED | `9048826`: title (stealth-aware) + lock state, no metadata; pushed on lock transitions |
+| Pinned folders (Phase 4) | CI VERIFIED | `9939246`+`0923f30`: device-local pin list, sheet sorts pinned first, Home chips |
+
+Already present before this audit (verified in code, not re-implemented):
+platform Equalizer/BassBoost (`AudioEffects`), waveform visualizer,
+`FLAG_SECURE` screenshot protection (`ScreenGuard`), speed controls, PiP,
+mini-player swipes, photo paging/slideshow/zoom, v2 authenticated payloads,
+logical multipart streaming, cursor sync (`GET /items/changes`), offline
+metadata-patch retry, channel-scoped Telegram addressing.
+
+Deferred — with reasons (not silently dropped):
+
+| Item | Why deferred |
+|---|---|
+| Crossfade (Phase 1) | True crossfade needs a second decoder/player; a single-player volume dip would be mislabeled. Needs a device-validated dual-player design. |
+| Copy-to-folder / duplicate-file operation (Phase 4) | Requires a decrypt→temp→re-encrypt→re-upload pipeline whose failure modes (lock mid-copy, engine interaction, duplicate-probe interplay) cannot be validated without a device. Shipping it half-wired risks silent data loss, which is worse than absent. Device-validated batch. |
+| Archive browse/extract/create (Phase 4) | Same pipeline class as copy-to-folder (decrypt to temp, zip handling, extract to MediaStore). Deferred with it. |
+| Floating lyrics overlay (Phase 1) | Needs SYSTEM_ALERT_WINDOW + service plumbing and device validation of overlay behavior over the lock screen. Synced .lrc display in-player already ships. |
+| Mirroring / casting (Phase 2) | Stream URLs require the bearer credential. Handing them to a TV/cast receiver would expose credentials and channel addressing — kept disabled per the spec's own safety rule. |
+| Chapters (Phase 2) | Container chapter metadata is sparse and extractor-dependent; no honest UI without real-device samples to validate against. |
+| Automatic word-synced lyrics via cloud AI | Spec: "Coming Soon" only, architecture prep only, no cloud transcription. .lrc sync already works; nothing owed. |
+
 ## Known limitations (honest, permanent unless noted)
 
 - Files sealed under a destroyed master key (pre-backup reinstalls, other
@@ -147,4 +192,5 @@ No production publish / destructive DB ops without explicit authorization.
   is the brake. Recovery key removes the bound; guard it like a seed phrase.
 - Shared Bearer secret = total access (S1) — accepted single-owner model,
   hardening tracked in Phase 7.
-- Bridge deploy blocked on Render branch pin (`arena/a06d99f3-100`).
+- Bridge deploy: `render.yaml` pins branch `arena/6a310c89-100` (service `aegisvault-bridge`, https://one00-hrzf.onrender.com). The owner must trigger Manual Deploy in the Render dashboard after each server batch — as of this writing the latest server changes (stats parity, producer guard) are **not live** until that deploy happens.
+- Legacy CTR payloads have no integrity verification (by design, forever); v2 payloads verify before release.
