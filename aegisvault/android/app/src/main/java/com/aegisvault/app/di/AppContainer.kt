@@ -79,6 +79,40 @@ class AppContainer(context: Context) {
     val themePreferences: ThemePreferences by lazy { ThemePreferences(appContext) }
     val keyStore: VaultKeyStore by lazy { VaultKeyStore(appContext) }
     val session: VaultSession by lazy { VaultSession() }
+
+    /**
+     * Account identity (who is signed in) — strictly separate from [session]
+     * above (what the vault key is unlocked to do). Firebase when the owner
+     * has configured it, the local mock provider otherwise.
+     */
+    val authProvider: com.aegisvault.app.auth.AuthProvider by lazy {
+        val firebase = com.aegisvault.app.auth.FirebaseAuthProvider(appContext)
+        if (firebase.isConfigured) {
+            firebase
+        } else {
+            com.aegisvault.app.auth.MockAuthProvider(
+                com.aegisvault.app.auth.SecureKeyValueStore(settings),
+            )
+        }
+    }
+
+    val authSessions: com.aegisvault.app.auth.AuthSessionStore by lazy {
+        com.aegisvault.app.auth.AuthSessionStore(
+            com.aegisvault.app.auth.SecureKeyValueStore(settings),
+        )
+    }
+
+    val authViewModel: com.aegisvault.app.auth.AuthViewModel by lazy {
+        com.aegisvault.app.auth.AuthViewModel(authProvider, authSessions)
+    }
+
+    /**
+     * True when the liquid sign-in gate stands in front of vault unlock:
+     * mandatory after owner migration, or while the demo preview is on.
+     * Default false — existing PIN unlock flow is untouched until then.
+     */
+    val authGateActive: Boolean
+        get() = settings.state.value.authGateMandatory || settings.state.value.liquidAuthPreview
     val database: AegisDatabase by lazy { AegisDatabase.build(appContext) }
     val network: NetworkModule by lazy { NetworkModule(settings) }
     /**

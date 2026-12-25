@@ -42,6 +42,8 @@ import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Shield
+import androidx.compose.material.icons.outlined.Logout
+import androidx.compose.material.icons.outlined.WaterDrop
 import androidx.compose.material.icons.outlined.Storage
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
@@ -392,6 +394,41 @@ fun SettingsScreen(
                     checked = state.biometric,
                     onCheckedChange = viewModel::setBiometric,
                 )
+                NeumDivider(Modifier.padding(vertical = 12.dp))
+                ToggleRow(
+                    icon = Icons.Outlined.WaterDrop,
+                    title = "Liquid sign-in preview",
+                    subtitle = if (state.liquidAuthPreview) {
+                        "Demo sign-in stands in front of vault unlock"
+                    } else {
+                        "Try the new sign-in flow (demo, no server account)"
+                    },
+                    checked = state.liquidAuthPreview,
+                    onCheckedChange = viewModel::setLiquidAuthPreview,
+                )
+                if (state.showAccountSignOut) {
+                    NeumDivider(Modifier.padding(vertical = 12.dp))
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { viewModel.signOutAccount() }
+                            .padding(vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Logout,
+                            contentDescription = null,
+                            tint = palette.danger,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(Modifier.width(12.dp))
+                        Text(
+                            text = "Sign out of account",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = palette.danger,
+                        )
+                    }
+                }
                 NeumDivider(Modifier.padding(vertical = 12.dp))
                 ToggleRow(
                     icon = Icons.Outlined.Storage,

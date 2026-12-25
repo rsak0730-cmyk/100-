@@ -176,6 +176,22 @@ fun AegisNavHost(
     val unlockState by unlockViewModel.state.collectAsStateWithLifecycle()
     val playbackState by container.playback.state.collectAsStateWithLifecycle()
 
+    // Liquid sign-in gate: while active (mandatory post-migration, or demo
+    // preview) and unauthenticated, the auth flow replaces the whole nav
+    // host. After sign-in the existing PIN unlock still stands in front of
+    // the vault — authentication identifies the user, it unlocks nothing.
+    val vaultSettings by container.settings.state.collectAsStateWithLifecycle()
+    val authState by container.authViewModel.state.collectAsStateWithLifecycle()
+    if ((vaultSettings.authGateMandatory || vaultSettings.liquidAuthPreview) &&
+        !authState.authenticated
+    ) {
+        com.aegisvault.app.ui.screens.auth.LiquidAuthHost(
+            viewModel = container.authViewModel,
+            modifier = modifier,
+        )
+        return
+    }
+
     // `effects` is null until the service publishes a session. Collect from a
     // stable flow so the composable does not have to handle a null source; the
     // sheet simply reports "unsupported" until the session arrives.

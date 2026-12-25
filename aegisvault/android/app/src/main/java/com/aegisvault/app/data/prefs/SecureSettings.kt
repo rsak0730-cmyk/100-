@@ -32,6 +32,14 @@ class SecureSettings(context: Context) {
         val intruderAlerts: Boolean = false,
         /** Expose the vault as a system DocumentsProvider. */
         val virtualDrive: Boolean = true,
+        /** Preview the liquid sign-in flow (mock auth) before Firebase migration. */
+        val liquidAuthPreview: Boolean = false,
+        /**
+         * Mandatory account authentication gate. Stays false until the
+         * existing-owner migration completes (see FIREBASE_SETUP.md); only
+         * then does sign-in stand in front of the vault unlock.
+         */
+        val authGateMandatory: Boolean = false,
         /** LRU offline audio cache ceiling, in bytes. */
         val cacheLimitBytes: Long = 500L * 1024 * 1024,
         /** Transfers hold until the device is on Wi-Fi. Off by default. */
@@ -95,6 +103,8 @@ class SecureSettings(context: Context) {
         transferRateLimitBytesPerSecond = prefs.getLong(KEY_TRANSFER_RATE_LIMIT, 0),
         downloadTreeUri = prefs.getString(KEY_DOWNLOAD_TREE_URI, "") ?: "",
         transferConcurrency = prefs.getInt(KEY_TRANSFER_CONCURRENCY, 3).coerceIn(1, 10),
+        liquidAuthPreview = prefs.getBoolean(KEY_LIQUID_AUTH_PREVIEW, false),
+        authGateMandatory = prefs.getBoolean(KEY_AUTH_GATE_MANDATORY, false),
     )
 
     val baseUrl: String get() = _state.value.baseUrl
@@ -108,6 +118,8 @@ class SecureSettings(context: Context) {
     val duressConfigured: Boolean get() = _state.value.duressConfigured
     val intruderAlerts: Boolean get() = _state.value.intruderAlerts
     val virtualDrive: Boolean get() = _state.value.virtualDrive
+    val liquidAuthPreview: Boolean get() = _state.value.liquidAuthPreview
+    val authGateMandatory: Boolean get() = _state.value.authGateMandatory
     val cacheLimitBytes: Long get() = _state.value.cacheLimitBytes
     val wifiOnlyTransfers: Boolean get() = _state.value.wifiOnlyTransfers
     val chargingOnlyTransfers: Boolean get() = _state.value.chargingOnlyTransfers
@@ -165,6 +177,27 @@ class SecureSettings(context: Context) {
     fun setIntruderAlerts(enabled: Boolean) {
         prefs.edit().putBoolean(KEY_INTRUDER, enabled).apply()
         _state.value = _state.value.copy(intruderAlerts = enabled)
+    }
+
+    fun setLiquidAuthPreview(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_LIQUID_AUTH_PREVIEW, enabled).apply()
+        _state.value = _state.value.copy(liquidAuthPreview = enabled)
+    }
+
+    fun setAuthGateMandatory(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_AUTH_GATE_MANDATORY, enabled).apply()
+        _state.value = _state.value.copy(authGateMandatory = enabled)
+    }
+
+    /** Generic string slots for the auth layer (mock accounts, sessions). */
+    fun putStringValue(key: String, value: String) {
+        prefs.edit().putString(key, value).apply()
+    }
+
+    fun getStringValue(key: String): String? = prefs.getString(key, null)
+
+    fun removeValue(key: String) {
+        prefs.edit().remove(key).apply()
     }
 
     fun setVirtualDrive(enabled: Boolean) {
@@ -422,6 +455,8 @@ class SecureSettings(context: Context) {
         private const val KEY_DURESS_CONFIGURED = "duress_configured"
         private const val KEY_INTRUDER = "intruder_alerts"
         private const val KEY_VIRTUAL_DRIVE = "virtual_drive"
+        private const val KEY_LIQUID_AUTH_PREVIEW = "liquid_auth_preview"
+        private const val KEY_AUTH_GATE_MANDATORY = "auth_gate_mandatory"
         private const val KEY_CACHE_LIMIT = "cache_limit_bytes"
         private const val KEY_WIFI_ONLY_TRANSFERS = "wifi_only_transfers"
         private const val KEY_CHARGING_ONLY_TRANSFERS = "charging_only_transfers"

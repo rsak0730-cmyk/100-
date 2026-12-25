@@ -3,6 +3,16 @@ plugins {
     alias(libs.plugins.kotlin.android)
     alias(libs.plugins.kotlin.compose)
     alias(libs.plugins.ksp)
+    alias(libs.plugins.google.services) apply false
+}
+
+// Firebase is wired only when the project owner has placed their own
+// google-services.json in this module (see FIREBASE_SETUP.md). Without it
+// the build still compiles and runs: authentication uses the local mock
+// provider behind the liquid sign-in preview, and the existing PIN unlock
+// flow remains the gate. Never commit service-account credentials.
+if (file("google-services.json").exists()) {
+    apply(plugin = "com.google.gms.google-services")
 }
 
 android {
@@ -91,6 +101,14 @@ ksp {
 dependencies {
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.work.runtime)
+    // Firebase Auth + Android Credential Manager (Google sign-in). The SDKs
+    // are compile-time only until FirebaseApp is actually configured; all
+    // call sites fail gracefully to the mock provider (see auth package).
+    implementation(platform(libs.firebase.bom))
+    implementation(libs.firebase.auth)
+    implementation(libs.androidx.credentials)
+    implementation(libs.androidx.credentials.play.services.auth)
+    implementation(libs.googleid)
     implementation(libs.androidx.appcompat)
     implementation(libs.androidx.lifecycle.runtime.ktx)
     implementation(libs.androidx.lifecycle.viewmodel.compose)
