@@ -695,8 +695,10 @@ private fun ExoVideoSurface(
     fun selectAudioTrack(group: androidx.media3.common.Tracks.Group, index: Int) {
         val active = player ?: return
         val keepText = if (textDisabled) null else currentSelection(androidx.media3.common.C.TRACK_TYPE_TEXT)
-        val builder = active.trackSelectionParameters.buildUpon()
-            .clearSelectionOverrides()
+        // Rebuild from DEFAULT rather than clearing overrides: media3 1.5
+        // has no clear-selection API on the builder, and this app never sets
+        // custom selection parameters, so DEFAULT is the true baseline.
+        val builder = androidx.media3.common.TrackSelectionParameters.DEFAULT.buildUpon()
             .addOverride(androidx.media3.common.TrackSelectionOverride(group.mediaTrackGroup, index))
             .setTrackTypeDisabled(androidx.media3.common.C.TRACK_TYPE_TEXT, textDisabled)
         keepText?.let { (g, i) ->
@@ -709,8 +711,7 @@ private fun ExoVideoSurface(
         val active = player ?: return
         val keepAudio = currentSelection(androidx.media3.common.C.TRACK_TYPE_AUDIO)
         textDisabled = group == null
-        val builder = active.trackSelectionParameters.buildUpon()
-            .clearSelectionOverrides()
+        val builder = androidx.media3.common.TrackSelectionParameters.DEFAULT.buildUpon()
             .setTrackTypeDisabled(androidx.media3.common.C.TRACK_TYPE_TEXT, textDisabled)
         keepAudio?.let { (g, i) ->
             builder.addOverride(androidx.media3.common.TrackSelectionOverride(g.mediaTrackGroup, i))
@@ -836,10 +837,13 @@ private fun ExoVideoSurface(
         } else {
         androidx.compose.ui.viewinterop.AndroidView(
             factory = { ctx ->
-                androidx.media3.ui.PlayerView(ctx).apply {
-                    // TextureView (instead of the default SurfaceView) so the
-                    // current frame can be grabbed as a bitmap for screenshots.
-                    surfaceType = androidx.media3.ui.PlayerView.SURFACE_TYPE_TEXTURE_VIEW
+                // Inflated PlayerView with app:surface_type="texture_view":
+                // media3-ui 1.5 exposes no public programmatic surface-type
+                // switch, and TextureView lets us grab frames for screenshots.
+                val inflated = android.view.LayoutInflater.from(ctx).inflate(
+                    com.aegisvault.app.R.layout.player_view_texture, null,
+                ) as androidx.media3.ui.PlayerView
+                inflated.apply {
                     playerViewRef.value = this
                     this.player = player
                     useController = true
@@ -949,9 +953,10 @@ private fun ExoVideoSurface(
             }
         }
 
-        // Frame stepping: pause first so a step lands on a still frame.
-        // Next uses ExoPlayer's exact seekToNextFrame(); previous seeks one
-        // nominal 30fps frame back (players expose no exact reverse step).
+        // Frame stepping: pause first so a step lands on a still frame, then
+        // seek one nominal 30fps frame (players expose no exact frame-step
+        // API this media3 version resolves; a paused seek lands on the frame
+        // at that timestamp).
         Row(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             modifier = Modifier
@@ -971,7 +976,9 @@ private fun ExoVideoSurface(
                 selected = false,
                 onClick = {
                     player.pause()
-                    player.seekToNextFrame()
+                    val target = player.currentPosition + 33L
+                    val duration = player.duration
+                    player.seekTo(if (duration > 0L) minOf(target, duration) else target)
                 },
             )
         }
