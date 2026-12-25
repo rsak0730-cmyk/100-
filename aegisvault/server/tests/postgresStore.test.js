@@ -383,14 +383,25 @@ describe('remove', () => {
 });
 
 describe('stats', () => {
-  test('counts rows and sums the ciphertext size', async () => {
+  test('canonical shape: live counts, byte sum, categories, trashed separate', async () => {
     const pool = createRecordingPool((sql) => {
-      if (sql.includes('COUNT(*)')) return { rows: [{ items: 7, bytes: '123456' }] };
+      if (sql.includes('GROUP BY category')) {
+        return { rows: [{ category: 'VIDEOS', count: 4 }, { category: 'MUSIC', count: 3 }] };
+      }
+      if (sql.includes('COUNT(*)')) {
+        return { rows: [{ items: 7, bytes: '123456', trashed: 2 }] };
+      }
       return { rows: [] };
     });
     const store = new PostgresVaultStore(pool);
 
     const stats = await store.stats();
-    assert.deepEqual(stats, { items: 7, bytes: 123456 }, 'bigint strings must become numbers');
+    assert.equal(stats.items, 7);
+    assert.equal(stats.totalBytes, 123456, 'bigint strings must become numbers');
+    assert.equal(stats.bytes, 123456, 'bytes aliases totalBytes for older consumers');
+    assert.equal(stats.trashed, 2);
+    assert.equal(stats.byCategory.VIDEOS, 4);
+    assert.equal(stats.byCategory.MUSIC, 3);
+    assert.equal(stats.byCategory.PHOTOS, 0);
   });
 });

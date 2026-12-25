@@ -177,3 +177,26 @@ describe('validation: encrypted tags + content hash', () => {
     assert.throws(() => normaliseContentSha256('xyz'), /64 hex/);
   });
 });
+
+describe('stats parity (file store)', () => {
+  test('live counts only; trashed reported separately; bytes aliases totalBytes', async () => {
+    const store = new FileVaultStore();
+    await store.create({
+      encrypted_name: 'a', category: 'PHOTOS', mime_type: 'image/jpeg',
+      size_bytes: 100, iv_hex: '00', tg_message_id: 1,
+    });
+    const second = await store.create({
+      encrypted_name: 'b', category: 'VIDEOS', mime_type: 'video/mp4',
+      size_bytes: 250, iv_hex: '00', tg_message_id: 2,
+    });
+    await store.setTrashed(second.id, true);
+
+    const stats = await store.stats();
+    assert.equal(stats.items, 1);
+    assert.equal(stats.totalBytes, 100);
+    assert.equal(stats.bytes, 100);
+    assert.equal(stats.trashed, 1);
+    assert.equal(stats.byCategory.PHOTOS, 1);
+    assert.equal(stats.byCategory.VIDEOS, 0);
+  });
+});

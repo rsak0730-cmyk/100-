@@ -508,11 +508,33 @@ export class PostgresVaultStore {
   async stats() {
     await this.migrate();
     try {
+      // Canonical shape shared by every store: live counts only, trashed
+      // reported separately. `bytes` is kept as an alias of totalBytes for
+      // older health consumers.
       const { rows } = await this.pool.query(
-        `SELECT COUNT(*)::int AS items, COALESCE(SUM(size_bytes), 0)::bigint AS bytes FROM ${TABLE}`,
+        `SELECT COUNT(*) FILTER (WHERE NOT is_trashed)::int AS items, ` +
+          `COALESCE(SUM(size_bytes) FILTER (WHERE NOT is_trashed), 0)::bigint AS bytes, ` +
+          `COUNT(*) FILTER (WHERE is_trashed)::int AS trashed FROM ${TABLE}`,
+      );
+      const { rows: categoryRows } = await this.pool.query(
+        `SELECT category, COUNT(*)::int AS count FROM ${TABLE} ` +
+          `WHERE NOT is_trashed GROUP BY category`,
       );
       const row = rows[0] ?? {};
-      return { items: Number(row.items ?? 0), bytes: Number(row.bytes ?? 0) };
+      const byCategory = Object.fromEntries(
+        ['PHOTOS', 'VIDEOS', 'MUSIC', 'DOCS', 'APKS', 'AUDIO', 'OTHER'].map((c) => [c, 0]),
+      );
+      for (const cat of categoryRows) {
+        byCategory[cat.category] = (byCategory[cat.category] ?? 0) + Number(cat.count ?? 0);
+      }
+      const totalBytes = Number(row.bytes ?? 0);
+      return {
+        items: Number(row.items ?? 0),
+        totalBytes,
+        bytes: totalBytes,
+        byCategory,
+        trashed: Number(row.trashed ?? 0),
+      };
     } catch (error) {
       throw this.translate(error, 'stats');
     }

@@ -412,6 +412,16 @@ fun VaultScreen(
                 )
             }
             item {
+                val pinnedSelected = filters.tag?.equals(PINNED_TAG, ignoreCase = true) == true
+                NeumChip(
+                    label = "Pinned",
+                    selected = pinnedSelected,
+                    onClick = {
+                        viewModel.setTag(if (pinnedSelected) null else PINNED_TAG)
+                    },
+                )
+            }
+            item {
                 val recentSelected = filters.category == null && !filters.filesOnly &&
                     filters.tag == null && filters.sort == VaultViewModel.Filters.Sort.NEWEST
                 NeumChip(
@@ -459,6 +469,18 @@ fun VaultScreen(
                 settings.recentlyOpened().mapNotNull { (id, _) -> byId[id] }
             }
         }
+        val pinnedEntries = remember(allItems) {
+            allItems.filter { item ->
+                item.tags.any { it.equals(PINNED_TAG, ignoreCase = true) }
+            }
+        }
+        RecentlyOpenedRow(
+            entries = pinnedEntries,
+            excludeIds = emptySet(),
+            title = "Pinned",
+            onOpenItem = onOpenItem,
+        )
+
         RecentlyOpenedRow(
             entries = openedEntries,
             excludeIds = continueEntries.mapTo(mutableSetOf()) { it.second.id },
@@ -739,6 +761,18 @@ fun VaultScreen(
                 viewModel.updateTags(item, nextTags)
                 actionTarget = null
             },
+            onTogglePinned = {
+                val pinned = item.tags.any {
+                    it.equals(PINNED_TAG, ignoreCase = true)
+                }
+                val nextTags = if (pinned) {
+                    item.tags.filterNot { it.equals(PINNED_TAG, ignoreCase = true) }
+                } else {
+                    item.tags + PINNED_TAG
+                }
+                viewModel.updateTags(item, nextTags)
+                actionTarget = null
+            },
             onDelete = {
                 confirmDelete = item
                 actionTarget = null
@@ -835,6 +869,9 @@ private fun HomeStatsStrip(items: List<VaultItem>, lastSyncEpochMs: Long = 0L) {
     val favorites = remember(items) {
         items.count { item -> item.tags.any { it.equals(FAVORITE_TAG, ignoreCase = true) } }
     }
+    val pinned = remember(items) {
+        items.count { item -> item.tags.any { it.equals(PINNED_TAG, ignoreCase = true) } }
+    }
     val syncedText = if (lastSyncEpochMs > 0L) {
         " \u00b7 synced " + java.text.SimpleDateFormat("d MMM HH:mm", java.util.Locale.US)
             .format(java.util.Date(lastSyncEpochMs))
@@ -851,7 +888,8 @@ private fun HomeStatsStrip(items: List<VaultItem>, lastSyncEpochMs: Long = 0L) {
         Text(
             text = "${items.size} items \u00b7 ${formatHomeBytes(totalBytes)} stored \u00b7 " +
                 "$photos photos \u00b7 $videos videos \u00b7 $music music \u00b7 $files files" +
-                (if (favorites > 0) " \u00b7 $favorites favorites" else "") + syncedText,
+                (if (favorites > 0) " \u00b7 $favorites favorites" else "") +
+                (if (pinned > 0) " \u00b7 $pinned pinned" else "") + syncedText,
             style = MaterialTheme.typography.labelMedium,
             color = palette.textSecondary,
             modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
@@ -951,13 +989,14 @@ private fun RecentlyOpenedRow(
     entries: List<VaultItem>,
     excludeIds: Set<String>,
     onOpenItem: (String) -> Unit,
+    title: String = "Recently opened",
 ) {
     val visible = entries.filter { it.id !in excludeIds }
     if (visible.isEmpty()) return
     val palette = NeumTheme.colors
     Spacer(Modifier.height(12.dp))
     Text(
-        text = "Recently opened",
+        text = title,
         style = MaterialTheme.typography.titleSmall,
         fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold,
         color = palette.textPrimary,

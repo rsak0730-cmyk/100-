@@ -251,15 +251,30 @@ export class SupabaseVaultStore {
   }
 
   async stats() {
-    const { data, error } = await this.client.from(TABLE).select('category, size_bytes');
+    // Canonical shape (see PostgresVaultStore.stats): live rows only,
+    // trashed counted separately, `bytes` aliases totalBytes. Pre-migration
+    // tables have no is_trashed column; retry without it (all rows live).
+    let { data, error } = await this.client
+      .from(TABLE)
+      .select('category, size_bytes, is_trashed');
+    if (error) {
+      ({ data, error } = await this.client.from(TABLE).select('category, size_bytes'));
+    }
     if (error) throw this.translate(error, 'stats');
     const rows = data ?? [];
+    const live = rows.filter((row) => !row.is_trashed);
     const byCategory = {};
     let totalBytes = 0;
-    for (const row of rows) {
+    for (const row of live) {
       byCategory[row.category] = (byCategory[row.category] ?? 0) + 1;
       totalBytes += Number(row.size_bytes) || 0;
     }
-    return { items: rows.length, totalBytes, byCategory };
+    return {
+      items: live.length,
+      totalBytes,
+      bytes: totalBytes,
+      byCategory,
+      trashed: rows.length - live.length,
+    };
   }
 }

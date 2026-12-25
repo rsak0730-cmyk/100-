@@ -30,6 +30,7 @@ import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.outlined.FolderOff
 import androidx.compose.material.icons.outlined.Label
 import androidx.compose.material.icons.outlined.LibraryMusic
+import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.material.icons.outlined.Sell
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
@@ -284,6 +285,13 @@ private fun FolderRow(
 const val FAVORITE_TAG = "favorite"
 
 /**
+ * Reserved tag backing the Pinned section (same encrypted-tags mechanism as
+ * favorites, so pins are per-vault, sync across devices, and never leak to
+ * the server in plaintext).
+ */
+const val PINNED_TAG = "pinned"
+
+/**
  * The long-press action sheet for one item.
  *
  * @param onAddToPlaylist null for anything that is not audio; the row is hidden
@@ -301,6 +309,7 @@ fun ItemActionsSheet(
     onDismiss: () -> Unit,
     onAddToPlaylist: (() -> Unit)? = null,
     onToggleFavorite: (() -> Unit)? = null,
+    onTogglePinned: (() -> Unit)? = null,
 ) {
     val palette = NeumTheme.colors
     var renaming by remember { mutableStateOf(false) }
@@ -370,6 +379,14 @@ fun ItemActionsSheet(
                     if (favorite) Icons.Outlined.Favorite else Icons.Outlined.FavoriteBorder,
                     if (favorite) "Remove from Favorites" else "Add to Favorites",
                     onClick = onToggleFavorite,
+                )
+            }
+            if (onTogglePinned != null) {
+                val pinned = item.tags.any { it.equals(PINNED_TAG, ignoreCase = true) }
+                ActionRow(
+                    Icons.Outlined.PushPin,
+                    if (pinned) "Unpin" else "Pin to Home",
+                    onClick = onTogglePinned,
                 )
             }
             ActionRow(Icons.Outlined.Sell, "Edit tags", onClick = onEditTags)
