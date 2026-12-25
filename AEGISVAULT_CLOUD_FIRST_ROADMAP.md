@@ -48,11 +48,12 @@ Gate (`da89d69`, `873418e`): server suite 179/179; Android CI green incl.
 SplitGroups/MetadataCodec tests; `apk-latest` published. Runtime matrix:
 PENDING (no device).
 
-## Phase 2 — Cloud-first storage architecture — PLANNED
-Bounded caches everywhere; temp-file lifecycle audit closure (upload
-plaintext copy, previews, artwork); restart sweeper for abandoned spool
-dirs; streaming encryption where supported; measured budgets enforced.
-Detail: `STORAGE_AND_STREAMING_ARCHITECTURE.md`.
+## Phase 2 — Cloud-first storage architecture — IMPLEMENTED (`e92af35`, CI `51794716495`)
+Bounded caches everywhere (artwork/previews caps enforced on write, Coil
+disk pinned to 64 MB); temp-file lifecycle audit closure; restart sweeper
+for abandoned spool dirs (`CacheSweeper` at process start). Remaining:
+streaming URI→encrypt to halve upload peak disk (Phase 3); measured budgets
+(Phase 10). Detail: `STORAGE_AND_STREAMING_ARCHITECTURE.md`.
 
 ## Phase 3 — Original-quality uploads — PLANNED
 Picker + sharesheet ingest; ≤10 concurrent (adaptive), pause/resume/

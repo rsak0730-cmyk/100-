@@ -40,7 +40,8 @@ upgrade these items to verified.
 - [ ] BLOCKED — Force-stop mid-upload: cacheDir spool cleaned on next
       launch or by OS; no unbounded growth across restarts.
 - Automated substitutes: `SyncPaginationTest`, `NameRestorePlanTest`,
-  `ThumbnailCryptoTest`, `SplitGroupsTest`, `MetadataCodecTest`, server
+  `ThumbnailCryptoTest`, `SplitGroupsTest`, `MetadataCodecTest`,
+  `DirEvictionTest`, `CacheSweeperTest`, server
   `storeOrdering` + reconcile suites.
 
 ## Transfers & storage (Phases 2–3)
@@ -56,6 +57,12 @@ upgrade these items to verified.
 - [ ] BLOCKED — Room v4 -> v5 migration on a device with existing rows
       (new part columns nullable; older-APK downgrade remains the designed
       destructive-cache fallback, metadata re-syncs).
+- [ ] BLOCKED — Kill the app mid-upload (large file), relaunch: stranded
+      plaintext spool in `cacheDir/uploads` is swept at startup and the
+      vault shows no partial/phantom file. Automated substitute:
+      `CacheSweeperTest` (CI-verified `e92af35`); on-device pending.
+- [ ] BLOCKED — Long unlocked session: artwork/preview caches stay within
+      caps (32 MB / 64 MB) and Coil `image_cache` stays <=64 MB.
 - [ ] BLOCKED — Slow network / limited storage / battery-restricted
       background behaviour.
 

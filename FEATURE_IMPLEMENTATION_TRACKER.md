@@ -45,6 +45,8 @@ commit's runs complete; do not treat this file as runtime evidence.
 | Sync pagination >500 (B4) + non-destructive replace | IMPLEMENTED | complete-snapshot-or-nothing; `SyncPaginationTest` ×5; trash preserved |
 | Stable pagination ordering (created_at, id) all stores | IMPLEMENTED | server tests incl. `storeOrdering` ×2 |
 | Batched name-restore + resume refresh + locked-sync guard | IMPLEMENTED | `NameRestorePlanTest` ×3 |
+| Bounded artwork/preview caches + Coil disk cap | CI VERIFIED | `e92af35`: artwork 32MB/7d + previews 64MB/7d enforced on write; Coil pinned to 64MB (was framework-default 2% of storage); APK CI `51794716495` incl. `testDebugUnitTest` |
+| Startup cache/spool sweeper (cloud-first Phase 2) | CI VERIFIED | `e92af35`: `CacheSweeper` at process start clears crash-stranded upload/PDF/share spools, `.part` temps, root strays; `incoming_drive` left to its watcher; `DirEvictionTest` x7 + `CacheSweeperTest` x2 |
 | Schema drift reconciliation (boot DDL vs schema.sql) | PLANNED | `part_index`/`total_parts` now in schema.sql (+ idempotent ALTERs); full drift audit still pending |
 | Payload integrity verification (B5/S4) | PLANNED |
 | Legacy-file compatibility + corruption errors | PLANNED |
