@@ -37,11 +37,13 @@ commit's runs complete; do not treat this file as runtime evidence.
 
 | Feature | Status |
 |---|---|
-| Thumbnail GCM decrypt on display (B1) | PLANNED |
+| Thumbnail GCM decrypt on display (B1) | IMPLEMENTED | cloud-first Phase 1; `ThumbnailCryptoTest` ×4 |
 | Large-file split send + metadata fields (B2) | PLANNED |
 | Split reassembly in download/viewer/player/SAF (B2) | PLANNED |
 | Channel-aware streaming; stop row deletion on lookup miss (B3) | PLANNED |
-| Sync pagination >500 (B4) | PLANNED |
+| Sync pagination >500 (B4) + non-destructive replace | IMPLEMENTED | complete-snapshot-or-nothing; `SyncPaginationTest` ×5; trash preserved |
+| Stable pagination ordering (created_at, id) all stores | IMPLEMENTED | server tests incl. `storeOrdering` ×2 |
+| Batched name-restore + resume refresh + locked-sync guard | IMPLEMENTED | `NameRestorePlanTest` ×3 |
 | Schema drift reconciliation (boot DDL vs schema.sql) | PLANNED |
 | Payload integrity verification (B5/S4) | PLANNED |
 | Legacy-file compatibility + corruption errors | PLANNED |
@@ -50,7 +52,7 @@ commit's runs complete; do not treat this file as runtime evidence.
 
 | Feature | Status |
 |---|---|
-| Bottom nav: remove Settings/Lock, top-bar icons, Downloads tab | PLANNED |
+| Bottom nav: Home/Upload/Download tabs; Settings+Lock in Home top bar | PLANNED | cloud-first Phase 6 (supersedes Downloads-only tab plan) |
 | Persistent engine ≤10 up / ≤10 down, queue beyond cap | PLANNED |
 | Per-transfer progress %, speed, ETA, cancel, retry, pause/resume | PLANNED |
 | Duplicate-transfer prevention; restart-safe intent (resume post-unlock) | PLANNED |
@@ -61,9 +63,8 @@ commit's runs complete; do not treat this file as runtime evidence.
 
 | Feature | Status |
 |---|---|
-| Low/Medium/High/Original (image/video), Original preserved byte-exact | PLANNED |
-| Explicit download/export transcode; size estimates; Settings default | PLANNED |
-| Unsupported-format reporting | PLANNED |
+| Low/Medium/High transfer modes | DEFERRED — removed by cloud-first mission (original quality only, both directions) |
+| Original preserved byte-exact (only mode) | PLANNED | existing upload path already byte-preserving; verify in Phase 3/4 tests |
 
 ## Phase 5 — gallery/media
 
@@ -101,7 +102,13 @@ customization · compact/comfortable layouts · diagnostics · onboarding +
 recovery checklist · storage-health dashboard · transfer stats ·
 post-update compatibility checks · changelog screen. **All PLANNED.**
 
-## Phase 9 — web client
+## Phase 9 — web client — REMOVED by cloud-first mission (Android-only)
+
+| Feature | Status |
+|---|---|
+| Entire web client | DEFERRED — explicitly out of scope; do not implement |
+
+## Phase 9 (former) — web client (superseded)
 
 Single-owner auth · browser key recovery (WebCrypto) · browse/search ·
 upload/download + progress · thumbnails/previews/streaming · favorites/

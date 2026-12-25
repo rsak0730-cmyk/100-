@@ -28,7 +28,13 @@ export class FileVaultStore {
     if (category) rows = rows.filter((row) => row.category === category);
     if (folderId !== undefined) rows = rows.filter((row) => (row.folder_id ?? null) === (folderId ?? null));
     if (tag) rows = rows.filter((row) => Array.isArray(row.tags) && row.tags.includes(tag));
-    rows.sort((a, b) => new Date(b.created_at) - new Date(a.created_at));
+    rows.sort((a, b) => {
+      const byDate = new Date(b.created_at) - new Date(a.created_at);
+      if (byDate !== 0) return byDate;
+      // Stable tiebreak so offset pagination cannot overlap or skip rows
+      // that share a timestamp (matches the Postgres ORDER BY).
+      return String(b.id).localeCompare(String(a.id));
+    });
     const start = offset ?? 0;
     const sliced = rows.slice(start, limit ? start + limit : undefined);
     return sliced.map((row) => ({ ...row }));

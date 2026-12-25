@@ -38,7 +38,11 @@ export class SupabaseVaultStore {
   }
 
   async list({ category, folderId, tag, limit, offset } = {}) {
-    let query = this.client.from(TABLE).select('*').order('created_at', { ascending: false });
+    let query = this.client
+      .from(TABLE)
+      .select('*')
+      .order('created_at', { ascending: false })
+      .order('id', { ascending: false });
     if (category) query = query.eq('category', category);
     if (folderId !== undefined) {
       query = folderId === null ? query.is('folder_id', null) : query.eq('folder_id', folderId);

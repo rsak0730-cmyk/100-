@@ -299,7 +299,7 @@ describe('list', () => {
     await store.list({ category: 'DOCS', limit: 10, offset: 20 });
     const select = pool.calls.find((call) => call.sql.startsWith('SELECT *'));
 
-    assert.match(select.sql, /category = \$1 ORDER BY created_at DESC LIMIT \$2 OFFSET \$3/);
+    assert.match(select.sql, /category = \$1 ORDER BY created_at DESC, id DESC LIMIT \$2 OFFSET \$3/);
     assert.deepEqual(select.values, ['DOCS', 10, 20]);
   });
 });

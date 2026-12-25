@@ -26,6 +26,22 @@ upgrade these items to verified.
   decryption), `AuthPhasePolicyTest` (presence policy), server suite 166/166
   incl. `keyBackup.test.js`, GitHub Actions Android+backend builds.
 
+## Cloud-first Phase 1 — visibility after inactivity/reinstall
+
+- [ ] BLOCKED — Return after extended inactivity (auto-lock fired): gallery
+      shows all files with correct titles, no sync needed first.
+- [ ] BLOCKED — >500 files: all present after sync (pagination), none lost.
+- [ ] BLOCKED — Trash survives sync (trashed rows not wiped by replace).
+- [ ] BLOCKED — Offline unlock after lock: cached list usable, zero
+      placeholder ("Locked item") names.
+- [ ] BLOCKED — Grid covers render (thumbnails decrypt; no glyph-only cards).
+- [ ] BLOCKED — Reinstall + restore: full library reappears after sync,
+      including items past the first 500.
+- [ ] BLOCKED — Force-stop mid-upload: cacheDir spool cleaned on next
+      launch or by OS; no unbounded growth across restarts.
+- Automated substitutes: `SyncPaginationTest`, `NameRestorePlanTest`,
+  `ThumbnailCryptoTest`, server `storeOrdering` + reconcile suites.
+
 ## Transfers & storage (Phases 2–3)
 
 - [ ] BLOCKED — Real Telegram upload/download round-trip (incl. >1.9 GB split).

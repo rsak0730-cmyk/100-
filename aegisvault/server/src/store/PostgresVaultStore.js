@@ -223,7 +223,9 @@ export class PostgresVaultStore {
     let sql =
       `SELECT * FROM ${TABLE}` +
       (where.length ? ` WHERE ${where.join(' AND ')}` : '') +
-      ' ORDER BY created_at DESC';
+      // id tiebreak: offset pagination over equal timestamps must be stable,
+      // or pages overlap and the client's full-sync snapshot loses rows.
+      ' ORDER BY created_at DESC, id DESC';
 
     if (Number.isInteger(limit) && limit > 0) {
       values.push(limit);

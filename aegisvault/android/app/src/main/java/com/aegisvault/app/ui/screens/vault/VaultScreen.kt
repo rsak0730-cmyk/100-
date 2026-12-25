@@ -152,6 +152,18 @@ fun VaultScreen(
         viewModel.sync()
     }
 
+    // Refresh safely after returning from the background: first composition
+    // is covered above, but resuming a composed screen re-runs neither, so
+    // without this the list could stay stale (or errored) after inactivity.
+    val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    androidx.compose.runtime.DisposableEffect(lifecycleOwner) {
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) viewModel.sync()
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
     // Check the connection once on entry unless it is already known good, so a
     // wrong secret or a bad channel shows up here instead of at the first upload.
     LaunchedEffect(container) {

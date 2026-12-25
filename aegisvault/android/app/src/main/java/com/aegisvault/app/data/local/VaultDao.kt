@@ -225,4 +225,14 @@ interface VaultDao {
     /** Writes one re-decrypted title back after [purgeDecryptedTitles]. */
     @Query("UPDATE vault_items SET display_name = :name WHERE id = :id")
     suspend fun setDisplayName(id: String, name: String)
+
+    /**
+     * Batch version of [setDisplayName]: one transaction, one list
+     * re-emission. Per-row updates made restoreNames churn the whole item
+     * flow (and its mapping) once per row on large vaults.
+     */
+    @Transaction
+    suspend fun setDisplayNames(updates: List<Pair<String, String>>) {
+        for ((id, name) in updates) setDisplayName(id, name)
+    }
 }

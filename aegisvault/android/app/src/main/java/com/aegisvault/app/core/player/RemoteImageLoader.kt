@@ -157,6 +157,37 @@ class RemoteImageLoader(
         file
     }
 
+    /**
+     * Downloads raw encrypted bytes without decrypting them.
+     *
+     * For thumbnails: they are AES-GCM-sealed (ThumbnailFactory), not CTR
+     * payloads, so they cannot go through [load]'s CTR path — doing so
+     * garbles them and covers never render (B1). Callers decrypt with
+     * `ThumbnailFactory.decryptThumbnail` instead.
+     */
+    fun downloadEncrypted(
+        messageId: Long,
+        rangeBytes: Long,
+        maxBytes: Long = 64L * 1024 * 1024,
+    ): Result<ByteArray> = runCatching {
+        val request = Request.Builder()
+            .url("${baseUrl().trimEnd('/')}/stream/$messageId")
+            .header("Authorization", bearer())
+            .header("Range", "bytes=0-${rangeBytes - 1}")
+            .header("Accept-Encoding", "identity")
+            .build()
+        httpClient.newCall(request).execute().use { response ->
+            if (!response.isSuccessful) {
+                throw IOException("HTTP ${response.code} while fetching thumbnail")
+            }
+            val bytes = response.body?.bytes() ?: throw IOException("Empty response body")
+            if (bytes.size.toLong() > maxBytes) {
+                throw IOException("Thumbnail of ${bytes.size} bytes exceeds the size budget")
+            }
+            bytes
+        }
+    }
+
     /** The first bytes of the decrypted data, so a failure shows what the file really is. */
     private fun headerHex(bytes: ByteArray): String =
         bytes.take(12).joinToString(" ") { "%02X".format(it) }

@@ -218,7 +218,11 @@ export class TelegramGateway {
       const batch = wanted.slice(index, index + 100);
       const messages = await this.client.getMessages(peer, { ids: batch });
       for (const message of messages) {
-        if (message && message.id && message.media) found.add(Number(message.id));
+        // Presence is the liveness signal: getMessages answers with a null /
+        // empty entry for deleted ids. Requiring `.media` too misreported
+        // live messages whose media shape differed as deleted — which the
+        // reconcile route then removed from the metadata store for good.
+        if (message && message.id) found.add(Number(message.id));
       }
     }
     return found;

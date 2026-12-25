@@ -155,6 +155,9 @@ class VaultViewModel(private val container: AppContainer) : ViewModel() {
     // ------------------------------------------------------------------
 
     fun sync(showToast: Boolean = false) {
+        // Entry sync and resume sync can overlap; one full-snapshot pass at
+        // a time is plenty (each pass is a complete paginated fetch).
+        if (_backup.value.syncing) return
         viewModelScope.launch {
             _backup.value = _backup.value.copy(syncing = true, error = null)
             when (val result = repository.sync()) {

@@ -1,6 +1,11 @@
 # TELEVAULT — Development Roadmap
 
 Single merged roadmap (deduplicates the earlier 10-phase and 12-phase proposals).
+
+> **Superseded (2026-12-25) by `AEGISVAULT_CLOUD_FIRST_ROADMAP.md`** for the
+> web client (removed — Android-only), quality selection (removed —
+> original quality only), and navigation (Home/Upload/Download). This
+> file remains as history; the cloud-first roadmap is canonical.
 Companion docs: `FEATURE_IMPLEMENTATION_TRACKER.md`, `RUNTIME_VALIDATION_CHECKLIST.md`.
 
 **Repo:** `rsak0730-cmyk/100-` · **Branch:** `arena/6a310c89-100` · **App:** `aegisvault/`
@@ -95,12 +100,14 @@ fully tested, Postgres path unexercised — no DATABASE_URL in sandbox).
 Automated completion gate passed. Runtime reinstall/cold-start
 verification: PENDING (no device/emulator/Telegram in sandbox).
 
-### Phase 2 — Core storage reliability — PLANNED
-B1 thumbnail GCM/CTR mismatch · B2 >1.9 GB split send + reassembly ·
-B3 channel-aware streaming (stop deleting rows on lookup miss) ·
-B4 sync pagination · schema drift (boot DDL vs `schema.sql`) ·
-B5/S4 payload integrity verification · legacy compatibility · clear
-corruption errors. Gate: regression tests per defect + builds green.
+### Phase 2 — Core storage reliability — IN PROGRESS (under cloud-first Phase 1)
+✅ B1 thumbnail GCM path · ✅ B4 sync pagination (complete snapshot or
+nothing; trashed preserved) · ✅ stable pagination ordering (all stores) ·
+✅ reconcile liveness hardening (presence, not media shape) · ✅ batched
+name restore + resume refresh. Remaining: B2 >1.9 GB split send +
+reassembly · B3 channel-aware streaming (stop deleting rows on lookup
+miss) · schema drift (boot DDL vs `schema.sql`) · B5/S4 payload integrity.
+Gate: regression tests per defect + builds green.
 
 ### Phase 3 — Transfers & Downloads tab — PLANNED
 Bottom nav: remove Settings/Lock (top-bar icons on Home instead), add

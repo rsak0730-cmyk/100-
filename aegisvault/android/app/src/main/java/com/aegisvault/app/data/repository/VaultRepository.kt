@@ -25,6 +25,7 @@ import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.io.IOException
 import java.time.Instant
 import java.time.format.DateTimeParseException
 import kotlin.jvm.Volatile
@@ -110,15 +111,12 @@ class VaultRepository(
     suspend fun restoreNames(): Int = withContext(Dispatchers.Default) {
         val codecRef = codec ?: return@withContext 0
         if (decoy) return@withContext 0
-        var restored = 0
-        for (entity in dao.getAll()) {
-            val name = codecRef.tryDecryptName(entity.encryptedName)
-            if (name.isEmpty() || name == entity.encryptedName) continue
-            if (name == entity.displayName) continue
-            dao.setDisplayName(entity.id, name)
-            restored++
-        }
-        restored
+        // One transaction for the whole rebuild: per-row updates re-emitted
+        // the entire item list (re-mapping every row) once per row, which
+        // left large galleries title-less for seconds after every unlock.
+        val updates = planNameRestores(dao.getAll(), codecRef::tryDecryptName)
+        if (updates.isNotEmpty()) dao.setDisplayNames(updates)
+        updates.size
     }
 
     val items: Flow<List<VaultItem>> =
@@ -157,23 +155,72 @@ class VaultRepository(
     // Sync
     // ------------------------------------------------------------------
 
-    /** Pulls the server snapshot into Room; safe to call when offline. */
+    /**
+     * Pulls the complete server snapshot into Room; safe to call when
+     * offline. The snapshot is fetched in full (every page, live and
+     * trashed) before anything is written: [VaultDao.replaceSynced]
+     * deletes every local row that is not in the snapshot, so applying a
+     * partial page — the old single 500-item fetch — deleted the rest of
+     * the vault from the local index on every sync. A failure at any
+     * point leaves the existing cache untouched.
+     */
     suspend fun sync(): ApiResult<Int> = withContext(Dispatchers.IO) {
         // A decoy must not pull the real library into the local index: even with
         // reads filtered, the rows would sit on disk under the real vault's names.
         if (decoy) return@withContext ApiResult.Success(0)
-        val synced = safeApiCall {
-            api.items(bearerProvider()).toApiResult { response ->
-                val rows = response.items.mapNotNull(::dtoToEntity)
+        // Without the codec, dtoToEntity would rewrite every display name
+        // to the "Locked item" placeholder and replaceSynced would commit
+        // that loss. Refuse instead: the cached list stays intact.
+        if (codec == null) {
+            return@withContext ApiResult.Failure("Vault is locked", status = 423)
+        }
+        val fetched = runCatching {
+            val bearer = bearerProvider()
+            val live = collectPaged(SYNC_PAGE_SIZE) { offset ->
+                pageItems(bearer, offset, trashed = false)
+            }
+            val trashed = collectPaged(SYNC_PAGE_SIZE) { offset ->
+                pageItems(bearer, offset, trashed = true)
+            }
+            val byId = LinkedHashMap<String, VaultItemEntity>()
+            for (dto in live) dtoToEntity(dto)?.let { byId[it.id] = it }
+            for (dto in trashed) dtoToEntity(dto)?.let { byId[it.id] = it.copy(isTrashed = true) }
+            byId.values.toList()
+        }
+        when {
+            fetched.isFailure -> ApiResult.Failure(
+                message = fetched.exceptionOrNull()?.message ?: "Sync failed",
+                cause = fetched.exceptionOrNull(),
+            )
+
+            else -> {
+                val rows = fetched.getOrThrow()
                 dao.replaceSynced(rows)
                 settings.markSynced(System.currentTimeMillis())
-                rows.size
+                // The list is already on screen; now let the bridge drop anything that was deleted
+                // from the Telegram channel, so it disappears here instead of failing on every open.
+                reconcileIfDue()
+                ApiResult.Success(rows.size)
             }
         }
-        // The list is already on screen; now let the bridge drop anything that was deleted
-        // from the Telegram channel, so it disappears here instead of failing on every open.
-        if (synced is ApiResult.Success) reconcileIfDue()
-        synced
+    }
+
+    private suspend fun pageItems(
+        bearer: String,
+        offset: Int,
+        trashed: Boolean,
+    ): List<VaultItemDto> {
+        val response = api.items(
+            bearer,
+            limit = SYNC_PAGE_SIZE,
+            offset = offset,
+            trashed = if (trashed) 1 else null,
+        )
+        if (!response.isSuccessful) {
+            throw IOException("items sync failed: HTTP ${response.code()}")
+        }
+        return response.body()?.items
+            ?: throw IOException("items sync returned no body")
     }
 
     suspend fun ping(): ApiResult<Long> = withContext(Dispatchers.IO) {
@@ -508,6 +555,9 @@ class VaultRepository(
         /** At most one Telegram check per this long; each is a round trip through the bridge. */
         private const val RECONCILE_INTERVAL_MS = 120_000L
 
+        /** Server page size for full-snapshot sync (matches the bridge MAX_LIMIT). */
+        private const val SYNC_PAGE_SIZE = 500
+
         /** Combines items with folder names for display. */
         fun itemsWithFolders(items: List<VaultItem>, folders: List<VaultFolder>): List<VaultItem> {
             if (folders.isEmpty()) return items
@@ -518,6 +568,44 @@ class VaultRepository(
         }
     }
 }
+
+/**
+ * Drains an offset-paginated endpoint: fetches pages until a short page
+ * signals the end. Any failure propagates to the caller — partial results
+ * must never be applied, because the repository replaces its whole cache
+ * with the snapshot (see [VaultRepository.sync]).
+ */
+internal suspend fun <T> collectPaged(
+    pageSize: Int,
+    fetchPage: suspend (offset: Int) -> List<T>,
+): List<T> {
+    val out = ArrayList<T>()
+    var offset = 0
+    while (true) {
+        val page = fetchPage(offset)
+        out.addAll(page)
+        if (page.size < pageSize) return out
+        offset += page.size
+    }
+}
+
+/**
+ * Plans the display-name rebuild after a lock purge: one (id, name) update
+ * per row whose ciphertext decrypts to a different, non-empty title.
+ * Pure so the policy is JVM-testable without Room.
+ */
+internal fun planNameRestores(
+    rows: List<VaultItemEntity>,
+    tryDecryptName: (String) -> String,
+): List<Pair<String, String>> =
+    rows.mapNotNull { row ->
+        val name = tryDecryptName(row.encryptedName)
+        if (name.isEmpty() || name == row.encryptedName || name == row.displayName) {
+            null
+        } else {
+            row.id to name
+        }
+    }
 
 /** Convenience for flows that need both collections. */
 fun VaultRepository.combined(): Flow<Pair<List<VaultItem>, List<VaultFolder>>> =

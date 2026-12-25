@@ -4,6 +4,7 @@ import android.content.Context
 import android.net.Uri
 import android.util.Log
 import androidx.core.content.FileProvider
+import com.aegisvault.app.core.crypto.ThumbnailFactory
 import com.aegisvault.app.core.player.RemoteImageLoader
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -51,19 +52,31 @@ class ArtworkCache(
 
         runCatching {
             // The thumbnail is small (< 25 KB), so fetching it whole is fine.
-            val loaded = imageLoader.load(
+            // Thumbnails are AES-GCM-sealed at upload (ThumbnailFactory under
+            // the payload aesKey), NOT CTR payloads: they must be downloaded
+            // raw and opened with decryptThumbnail. Routing them through the
+            // CTR image loader garbled every cover (B1).
+            val encrypted = imageLoader.downloadEncrypted(
                 messageId = thumbMessageId,
-                ivHex = thumbIvHex,
-                sizeBytes = THUMB_BUDGET,
-                aesKey = thumbKey,
+                rangeBytes = THUMB_BUDGET,
+                maxBytes = THUMB_BUDGET,
             ).getOrThrow()
-            val dir = cacheDir().apply { mkdirs() }
-            if (!dir.exists()) return@withContext null
-            file.outputStream().use { out ->
-                loaded.bitmap.compress(android.graphics.Bitmap.CompressFormat.JPEG, 88, out)
+            val plain = ThumbnailFactory.decryptThumbnail(thumbKey, thumbIvHex, encrypted)
+                ?: throw java.io.IOException("thumbnail decryption failed")
+            try {
+                val bitmap = android.graphics.BitmapFactory.decodeByteArray(plain, 0, plain.size)
+                    ?: throw java.io.IOException("thumbnail decode failed")
+                val dir = cacheDir().apply { mkdirs() }
+                if (!dir.exists()) return@withContext null
+                file.outputStream().use { out ->
+                    bitmap.compress(android.graphics.Bitmap.CompressFormat.JPEG, 88, out)
+                }
+                bitmap.recycle()
+                uriFor(file)
+            } finally {
+                java.util.Arrays.fill(plain, 0.toByte())
+                encrypted.fill(0)
             }
-            loaded.bitmap.recycle()
-            uriFor(file)
         }.onFailure { Log.w(TAG, "could not build artwork for $thumbMessageId", it) }
             .getOrNull()
     }
