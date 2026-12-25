@@ -206,6 +206,16 @@ fun FolderSheet(
 
             Spacer(Modifier.height(10.dp))
 
+            // Pinned folders first, in pin order; the rest keep their
+            // incoming order. Computed here (not inside the LazyColumn)
+            // because remember cannot run in the lazy DSL scope.
+            val orderedFolders = remember(folders, pinnedFolderIds) {
+                val byId = folders.associateBy { it.id }
+                val pinned = pinnedFolderIds.mapNotNull { byId[it] }
+                val rest = folders.filter { it.id !in pinnedFolderIds.toSet() }
+                pinned + rest
+            }
+
             LazyColumn(
                 modifier = Modifier.heightIn(max = 300.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -217,15 +227,6 @@ fun FolderSheet(
                         onClick = { onSelect(null) },
                         onDelete = null,
                     )
-                }
-                // Pinned folders first, in pin order; the rest keep their
-                // incoming order. (remember restarts the ordering when the
-                // pin set changes.)
-                val orderedFolders = remember(folders, pinnedFolderIds) {
-                    val byId = folders.associateBy { it.id }
-                    val pinned = pinnedFolderIds.mapNotNull { byId[it] }
-                    val rest = folders.filter { it.id !in pinnedFolderIds.toSet() }
-                    pinned + rest
                 }
                 items(orderedFolders, key = { it.id }) { folder ->
                     FolderRow(
