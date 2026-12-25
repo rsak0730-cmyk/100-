@@ -275,6 +275,22 @@ class AuthenticatedPayloadTest {
     }
 
     @Test
+    fun terminatorOffsetAccountsForPartialLastChunk() {
+        // 500 bytes at 64/chunk: last data chunk holds 52 bytes, so the
+        // terminator does NOT sit at HEADER + count*(chunk+tag).
+        val header = headerFor(500)
+        val terminatorStart = header.storedOffsetOfChunk(header.dataChunkCount)
+        assertEquals(
+            AuthenticatedPayload.storedSize(500, chunkSize),
+            terminatorStart + header.storedLengthOfChunk(header.dataChunkCount),
+        )
+        assertEquals(
+            AuthenticatedPayload.HEADER_SIZE.toLong(),
+            header.storedOffsetOfChunk(0),
+        )
+    }
+
+    @Test
     fun decryptChunkRejectsWrongLength() {
         val header = headerFor(64)
         val headerBytes = AuthenticatedPayload.buildHeader(header)

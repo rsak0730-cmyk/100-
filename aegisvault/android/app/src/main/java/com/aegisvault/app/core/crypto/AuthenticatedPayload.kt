@@ -93,9 +93,23 @@ object AuthenticatedPayload {
 
         fun isTerminator(chunkIndex: Long): Boolean = chunkIndex == dataChunkCount
 
-        /** Stored offset of chunk [chunkIndex] within the segment ciphertext. */
-        fun storedOffsetOfChunk(chunkIndex: Long): Long =
-            HEADER_SIZE + chunkIndex * (chunkSize + TAG_SIZE)
+        /**
+         * Stored offset of chunk [chunkIndex] within the segment ciphertext.
+         * Prefix sum over preceding chunks: all but the last data chunk are
+         * full, so only the terminator's offset differs from the flat
+         * `index * (chunkSize + tag)` formula — getting that wrong shifts
+         * the terminator fetch into the previous chunk's tag.
+         */
+        fun storedOffsetOfChunk(chunkIndex: Long): Long {
+            require(chunkIndex in 0..dataChunkCount) { "Chunk $chunkIndex out of range" }
+            var offset = HEADER_SIZE.toLong()
+            var index = 0L
+            while (index < chunkIndex) {
+                offset += dataChunkPlainLength(index) + TAG_SIZE
+                index++
+            }
+            return offset
+        }
 
         /** Stored length (ciphertext + tag) of chunk [chunkIndex]. */
         fun storedLengthOfChunk(chunkIndex: Long): Int = dataChunkPlainLength(chunkIndex) + TAG_SIZE
