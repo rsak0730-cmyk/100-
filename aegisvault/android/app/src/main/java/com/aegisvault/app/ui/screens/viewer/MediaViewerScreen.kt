@@ -14,6 +14,8 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
@@ -650,6 +652,121 @@ private fun ExoVideoSurface(
     val failure = remember(player) { androidx.compose.runtime.mutableStateOf<String?>(null) }
     var hasVideoTrack by remember(player) { mutableStateOf(false) }
 
+    // --- audio / subtitle track selection + frame stepping + screenshots --
+    // Track groups mirror ExoPlayer's Tracks (updated in onTracksChanged).
+    // textDisabled is tracked locally: it is the only mutator of the TEXT
+    // renderer-disabled flag, and TrackSelectionParameters exposes no
+    // reliable read-back for it.
+    var trackGroups by remember(player) {
+        mutableStateOf<List<androidx.media3.common.Tracks.Group>>(emptyList())
+    }
+    var textDisabled by remember(player) { mutableStateOf(false) }
+    var pickerFor by remember(player) { mutableStateOf<Int?>(null) }
+    var shotMessage by remember { mutableStateOf<String?>(null) }
+    val playerViewRef = remember { mutableStateOf<androidx.media3.ui.PlayerView?>(null) }
+    LaunchedEffect(shotMessage) {
+        if (shotMessage != null) {
+            delay(3000)
+            shotMessage = null
+        }
+    }
+
+    /** Currently selected (group, trackIndex) for a renderer type, if any. */
+    fun currentSelection(type: Int): Pair<androidx.media3.common.Tracks.Group, Int>? {
+        val group = trackGroups.firstOrNull { it.type == type && it.isSelected }
+            ?: return null
+        val index = (0 until group.length).firstOrNull { group.isTrackSelected(it) }
+            ?: return null
+        return group to index
+    }
+
+    fun trackLabel(group: androidx.media3.common.Tracks.Group, index: Int): String {
+        val format = group.getTrackFormat(index)
+        val lang = format.language?.uppercase()
+        val codec = format.codecs?.substringBefore(",")?.trim()
+        return when {
+            lang != null && codec != null -> "$lang \u00b7 $codec"
+            lang != null -> lang
+            codec != null -> codec
+            else -> "Track ${index + 1}"
+        }
+    }
+
+    fun selectAudioTrack(group: androidx.media3.common.Tracks.Group, index: Int) {
+        val active = player ?: return
+        val keepText = if (textDisabled) null else currentSelection(androidx.media3.common.C.TRACK_TYPE_TEXT)
+        val builder = active.trackSelectionParameters.buildUpon()
+            .clearSelectionOverrides()
+            .addOverride(androidx.media3.common.TrackSelectionOverride(group.mediaTrackGroup, index))
+            .setTrackTypeDisabled(androidx.media3.common.C.TRACK_TYPE_TEXT, textDisabled)
+        keepText?.let { (g, i) ->
+            builder.addOverride(androidx.media3.common.TrackSelectionOverride(g.mediaTrackGroup, i))
+        }
+        active.trackSelectionParameters = builder.build()
+    }
+
+    fun selectTextTrack(group: androidx.media3.common.Tracks.Group?, index: Int) {
+        val active = player ?: return
+        val keepAudio = currentSelection(androidx.media3.common.C.TRACK_TYPE_AUDIO)
+        textDisabled = group == null
+        val builder = active.trackSelectionParameters.buildUpon()
+            .clearSelectionOverrides()
+            .setTrackTypeDisabled(androidx.media3.common.C.TRACK_TYPE_TEXT, textDisabled)
+        keepAudio?.let { (g, i) ->
+            builder.addOverride(androidx.media3.common.TrackSelectionOverride(g.mediaTrackGroup, i))
+        }
+        if (group != null) {
+            builder.addOverride(androidx.media3.common.TrackSelectionOverride(group.mediaTrackGroup, index))
+        }
+        active.trackSelectionParameters = builder.build()
+    }
+
+    fun captureScreenshot() {
+        val textureView = playerViewRef.value?.videoSurfaceView as? android.view.TextureView
+        if (textureView == null || textureView.width == 0 || textureView.height == 0) {
+            shotMessage = "Screenshot unavailable"
+            return
+        }
+        val bitmap = runCatching { textureView.getBitmap(textureView.width, textureView.height) }
+            .getOrNull()
+        if (bitmap == null) {
+            shotMessage = "Screenshot failed"
+            return
+        }
+        val name = "AegisVault-${System.currentTimeMillis()}.png"
+        val saved = runCatching {
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
+                val values = android.content.ContentValues().apply {
+                    put(android.provider.MediaStore.Images.Media.DISPLAY_NAME, name)
+                    put(android.provider.MediaStore.Images.Media.MIME_TYPE, "image/png")
+                    put(
+                        android.provider.MediaStore.Images.Media.RELATIVE_PATH,
+                        android.os.Environment.DIRECTORY_PICTURES + "/AegisVault",
+                    )
+                    put(android.provider.MediaStore.Images.Media.IS_PENDING, 1)
+                }
+                val uri = context.contentResolver.insert(
+                    android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values,
+                ) ?: error("no uri")
+                context.contentResolver.openOutputStream(uri)?.use { out ->
+                    check(bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, out))
+                } ?: error("no stream")
+                values.clear()
+                values.put(android.provider.MediaStore.Images.Media.IS_PENDING, 0)
+                context.contentResolver.update(uri, values, null, null)
+                true
+            } else {
+                val dir = context.getExternalFilesDir(android.os.Environment.DIRECTORY_PICTURES)
+                    ?: error("no pictures dir")
+                java.io.FileOutputStream(java.io.File(dir, name)).use { out ->
+                    check(bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, out))
+                }
+                true
+            }
+        }.isSuccess
+        shotMessage = if (saved) "Screenshot saved" else "Screenshot failed"
+    }
+
     androidx.compose.runtime.DisposableEffect(player) {
         val activePlayer = player
         val listener = object : androidx.media3.common.Player.Listener {
@@ -658,6 +775,7 @@ private fun ExoVideoSurface(
                     (error.cause?.message ?: error.message ?: "unknown error")
             }
             override fun onTracksChanged(tracks: androidx.media3.common.Tracks) {
+                trackGroups = tracks.groups
                 hasVideoTrack = tracks.groups.any {
                     it.type == androidx.media3.common.C.TRACK_TYPE_VIDEO
                 }
@@ -719,6 +837,10 @@ private fun ExoVideoSurface(
         androidx.compose.ui.viewinterop.AndroidView(
             factory = { ctx ->
                 androidx.media3.ui.PlayerView(ctx).apply {
+                    // TextureView (instead of the default SurfaceView) so the
+                    // current frame can be grabbed as a bitmap for screenshots.
+                    surfaceType = androidx.media3.ui.PlayerView.SURFACE_TYPE_TEXTURE_VIEW
+                    playerViewRef.value = this
                     this.player = player
                     useController = true
                     setShowBuffering(androidx.media3.ui.PlayerView.SHOW_BUFFERING_ALWAYS)
@@ -757,24 +879,178 @@ private fun ExoVideoSurface(
             )
         }
 
-        // Speed cycling (pitch preserved: this is film/speech, not music).
-        NeumChip(
-            label = if (speedPresets[speedIndex] % 1f == 0f) {
-                "${speedPresets[speedIndex].toInt()}x"
-            } else {
-                "${speedPresets[speedIndex]}x"
-            },
-            selected = speedPresets[speedIndex] != 1f,
-            onClick = {
-                speedIndex = (speedIndex + 1) % speedPresets.size
-                val speed = speedPresets[speedIndex]
-                player.playbackParameters =
-                    androidx.media3.common.PlaybackParameters(speed, 1f)
-            },
+        // Speed cycling (pitch preserved: this is film/speech, not music),
+        // with the audio/subtitle track pickers beneath it.
+        Column(
+            horizontalAlignment = Alignment.End,
+            verticalArrangement = Arrangement.spacedBy(8.dp),
             modifier = Modifier
                 .align(Alignment.TopEnd)
                 .padding(10.dp),
-        )
+        ) {
+            NeumChip(
+                label = if (speedPresets[speedIndex] % 1f == 0f) {
+                    "${speedPresets[speedIndex].toInt()}x"
+                } else {
+                    "${speedPresets[speedIndex]}x"
+                },
+                selected = speedPresets[speedIndex] != 1f,
+                onClick = {
+                    speedIndex = (speedIndex + 1) % speedPresets.size
+                    val speed = speedPresets[speedIndex]
+                    player.playbackParameters =
+                        androidx.media3.common.PlaybackParameters(speed, 1f)
+                },
+            )
+            val audioGroups = trackGroups.filter {
+                it.type == androidx.media3.common.C.TRACK_TYPE_AUDIO
+            }
+            val textGroups = trackGroups.filter {
+                it.type == androidx.media3.common.C.TRACK_TYPE_TEXT
+            }
+            if (audioGroups.size > 1 || audioGroups.sumOf { it.length } > 1) {
+                val current = currentSelection(androidx.media3.common.C.TRACK_TYPE_AUDIO)
+                NeumChip(
+                    label = "Audio" + (current?.let { " \u00b7 " + trackLabel(it.first, it.second) } ?: ""),
+                    selected = pickerFor == androidx.media3.common.C.TRACK_TYPE_AUDIO,
+                    onClick = {
+                        pickerFor = if (pickerFor == androidx.media3.common.C.TRACK_TYPE_AUDIO) {
+                            null
+                        } else {
+                            androidx.media3.common.C.TRACK_TYPE_AUDIO
+                        }
+                    },
+                )
+            }
+            if (textGroups.isNotEmpty()) {
+                val current = currentSelection(androidx.media3.common.C.TRACK_TYPE_TEXT)
+                NeumChip(
+                    label = if (textDisabled || current == null) {
+                        "Subs off"
+                    } else {
+                        "Subs \u00b7 " + trackLabel(current.first, current.second)
+                    },
+                    selected = current != null && !textDisabled,
+                    onClick = {
+                        pickerFor = if (pickerFor == androidx.media3.common.C.TRACK_TYPE_TEXT) {
+                            null
+                        } else {
+                            androidx.media3.common.C.TRACK_TYPE_TEXT
+                        }
+                    },
+                )
+            }
+            if (hasVideoTrack) {
+                NeumChip(
+                    label = "Shot",
+                    selected = false,
+                    onClick = { captureScreenshot() },
+                )
+            }
+        }
+
+        // Frame stepping: pause first so a step lands on a still frame.
+        // Next uses ExoPlayer's exact seekToNextFrame(); previous seeks one
+        // nominal 30fps frame back (players expose no exact reverse step).
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier
+                .align(Alignment.BottomStart)
+                .padding(start = 10.dp, bottom = 64.dp),
+        ) {
+            NeumChip(
+                label = "\u22121 frame",
+                selected = false,
+                onClick = {
+                    player.pause()
+                    player.seekTo((player.currentPosition - 33L).coerceAtLeast(0L))
+                },
+            )
+            NeumChip(
+                label = "+1 frame",
+                selected = false,
+                onClick = {
+                    player.pause()
+                    player.seekToNextFrame()
+                },
+            )
+        }
+
+        // Screenshot result toast (in the stage, auto-clearing).
+        shotMessage?.let { message ->
+            NeumChip(
+                label = message,
+                selected = false,
+                onClick = {},
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = 118.dp),
+            )
+        }
+
+        // Track picker panel.
+        pickerFor?.let { type ->
+            val isAudio = type == androidx.media3.common.C.TRACK_TYPE_AUDIO
+            val groups = trackGroups.filter { it.type == type }
+            NeumSurface(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(horizontal = 16.dp, vertical = 0.dp)
+                    .padding(bottom = 170.dp)
+                    .fillMaxWidth(),
+                shape = RoundedCornerShape(16.dp),
+                elevation = 6.dp,
+            ) {
+                Column(Modifier.padding(12.dp)) {
+                    Text(
+                        text = if (isAudio) "Audio track" else "Subtitles",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = NeumTheme.colors.textPrimary,
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    androidx.compose.foundation.lazy.LazyColumn(
+                        modifier = Modifier.heightIn(max = 220.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        if (!isAudio) {
+                            item(key = "off") {
+                                NeumChip(
+                                    label = "Off",
+                                    selected = textDisabled,
+                                    onClick = {
+                                        selectTextTrack(null, -1)
+                                        pickerFor = null
+                                    },
+                                )
+                            }
+                        }
+                        items(
+                            groups.flatMap { g -> (0 until g.length).map { g to it } },
+                            key = { (g, i) -> "${g.mediaTrackGroup}#$i" },
+                        ) { (group, index) ->
+                            val selected = if (isAudio) {
+                                currentSelection(type)?.let { it.first == group && it.second == index } == true
+                            } else {
+                                !textDisabled &&
+                                    currentSelection(type)?.let { it.first == group && it.second == index } == true
+                            }
+                            NeumChip(
+                                label = trackLabel(group, index),
+                                selected = selected,
+                                onClick = {
+                                    if (isAudio) {
+                                        selectAudioTrack(group, index)
+                                    } else {
+                                        selectTextTrack(group, index)
+                                    }
+                                    pickerFor = null
+                                },
+                            )
+                        }
+                    }
+                }
+            }
+        }
         failure.value?.let { reason ->
             Column(
                 modifier = Modifier
