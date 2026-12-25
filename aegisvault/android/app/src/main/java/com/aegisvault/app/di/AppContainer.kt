@@ -243,6 +243,7 @@ class AppContainer(context: Context) {
                 }
             },
             keyOf = { it.uri.toString() },
+            maxConcurrentProvider = { settings.transferConcurrency },
             sizeOf = { request ->
                 runCatching {
                     appContext.contentResolver.query(
@@ -330,6 +331,7 @@ class AppContainer(context: Context) {
                 }
             },
             keyOf = { it.item.id },
+            maxConcurrentProvider = { settings.transferConcurrency },
             wakeServer = { repository.ping() },
             gateFactory = { transferGate() },
             resultUriOf = { it.uri.toString() },

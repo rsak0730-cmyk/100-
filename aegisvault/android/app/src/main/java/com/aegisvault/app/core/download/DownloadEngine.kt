@@ -7,8 +7,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.sync.Semaphore
-import kotlinx.coroutines.sync.withPermit
+import com.aegisvault.app.core.upload.DynamicSemaphore
 import java.io.IOException
 import java.util.concurrent.ConcurrentHashMap
 
@@ -107,6 +106,8 @@ class DownloadEngine<I, R>(
     private val executor: suspend (payload: I, gate: TransferGate, emit: (EngineDownloadProgress) -> Unit) -> DownloadAttempt<R>,
     private val keyOf: (I) -> String,
     private val maxConcurrent: Int = DEFAULT_MAX_CONCURRENT,
+    /** Live override for [maxConcurrent] (Settings), read per acquire. */
+    private val maxConcurrentProvider: (() -> Int)? = null,
     private val wakeServer: suspend () -> Unit = {},
     private val wakeDelayMs: Long = 4_000L,
     private val gateFactory: () -> TransferGate = { TransferGate() },
@@ -144,7 +145,9 @@ class DownloadEngine<I, R>(
         var lastError: String? = null
     }
 
-    private val permits = Semaphore(maxConcurrent.coerceIn(1, MAX_CONCURRENT_CAP))
+    private val permits = DynamicSemaphore {
+        (maxConcurrentProvider?.invoke() ?: maxConcurrent).coerceIn(1, MAX_CONCURRENT_CAP)
+    }
 
     /** entryId -> live attempt (pause/cancel handle). */
     private val running = ConcurrentHashMap<Long, Running<I>>()

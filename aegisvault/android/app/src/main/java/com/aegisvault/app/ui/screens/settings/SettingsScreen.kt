@@ -613,6 +613,33 @@ fun SettingsScreen(
                         )
                     }
                 }
+                NeumDivider(Modifier.padding(vertical = 12.dp))
+                Text(
+                    text = "Simultaneous transfers",
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.Medium,
+                    color = palette.textPrimary,
+                )
+                Text(
+                    text = "Applies at once, uploads and downloads separately. Large files still go one at a time.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = palette.textTertiary,
+                )
+                Spacer(Modifier.height(8.dp))
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    listOf(1, 2, 3, 5, 10).forEach { count ->
+                        NeumChip(
+                            label = count.toString(),
+                            selected = state.transferConcurrency == count,
+                            onClick = { viewModel.setTransferConcurrency(count) },
+                        )
+                    }
+                }
             }
         }
 

@@ -10,9 +10,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
-import kotlinx.coroutines.sync.withPermit
 import java.util.concurrent.ConcurrentHashMap
 
 /**
@@ -112,6 +110,8 @@ class UploadEngine<I>(
     private val keyOf: (I) -> String,
     private val sizeOf: (I) -> Long?,
     private val maxConcurrent: Int = DEFAULT_MAX_CONCURRENT,
+    /** Live override for [maxConcurrent] (Settings), read per acquire. */
+    private val maxConcurrentProvider: (() -> Int)? = null,
     private val largeFileThresholdBytes: Long = LARGE_FILE_THRESHOLD_BYTES,
     private val wakeServer: suspend () -> Unit = {},
     private val wakeDelayMs: Long = 4_000L,
@@ -152,7 +152,9 @@ class UploadEngine<I>(
         var lastError: String? = null
     }
 
-    private val permits = Semaphore(maxConcurrent.coerceIn(1, MAX_CONCURRENT_CAP))
+    private val permits = DynamicSemaphore {
+        (maxConcurrentProvider?.invoke() ?: maxConcurrent).coerceIn(1, MAX_CONCURRENT_CAP)
+    }
     private val largeMutex = Mutex()
     private val afterStoredMutex = Mutex()
 

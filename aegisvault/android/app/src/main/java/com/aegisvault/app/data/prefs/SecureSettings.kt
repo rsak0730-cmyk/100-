@@ -45,6 +45,8 @@ class SecureSettings(context: Context) {
          * string; blank = the default MediaStore Downloads/AegisVault.
          */
         val downloadTreeUri: String = "",
+        /** Simultaneous uploads/downloads (1–10), read live by both engines. */
+        val transferConcurrency: Int = 3,
     ) {
         val isConfigured: Boolean
             // The factory placeholder is not a server: counting it as configured sent
@@ -92,6 +94,7 @@ class SecureSettings(context: Context) {
         chargingOnlyTransfers = prefs.getBoolean(KEY_CHARGING_ONLY_TRANSFERS, false),
         transferRateLimitBytesPerSecond = prefs.getLong(KEY_TRANSFER_RATE_LIMIT, 0),
         downloadTreeUri = prefs.getString(KEY_DOWNLOAD_TREE_URI, "") ?: "",
+        transferConcurrency = prefs.getInt(KEY_TRANSFER_CONCURRENCY, 3).coerceIn(1, 10),
     )
 
     val baseUrl: String get() = _state.value.baseUrl
@@ -110,6 +113,7 @@ class SecureSettings(context: Context) {
     val chargingOnlyTransfers: Boolean get() = _state.value.chargingOnlyTransfers
     val transferRateLimitBytesPerSecond: Long get() = _state.value.transferRateLimitBytesPerSecond
     val downloadTreeUri: String get() = _state.value.downloadTreeUri
+    val transferConcurrency: Int get() = _state.value.transferConcurrency
 
     /** Base URL with a guaranteed trailing slash (Retrofit requirement). */
     fun normalizedBaseUrl(): String {
@@ -189,6 +193,12 @@ class SecureSettings(context: Context) {
         val clamped = bytesPerSecond.coerceAtLeast(0)
         prefs.edit().putLong(KEY_TRANSFER_RATE_LIMIT, clamped).apply()
         _state.value = _state.value.copy(transferRateLimitBytesPerSecond = clamped)
+    }
+
+    fun setTransferConcurrency(count: Int) {
+        val clamped = count.coerceIn(1, 10)
+        prefs.edit().putInt(KEY_TRANSFER_CONCURRENCY, clamped).apply()
+        _state.value = _state.value.copy(transferConcurrency = clamped)
     }
 
     fun setDownloadTreeUri(uriString: String) {
@@ -311,6 +321,7 @@ class SecureSettings(context: Context) {
         private const val KEY_CHARGING_ONLY_TRANSFERS = "charging_only_transfers"
         private const val KEY_TRANSFER_RATE_LIMIT = "transfer_rate_limit_bps"
         private const val KEY_DOWNLOAD_TREE_URI = "download_tree_uri"
+        private const val KEY_TRANSFER_CONCURRENCY = "transfer_concurrency"
         private const val KEY_PLAYBACK_POSITIONS = "playback_positions_v1"
         private const val MAX_PLAYBACK_POSITIONS = 100
 

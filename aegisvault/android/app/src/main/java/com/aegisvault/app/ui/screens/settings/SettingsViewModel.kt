@@ -45,6 +45,8 @@ class SettingsViewModel(private val container: AppContainer) : ViewModel() {
         val chargingOnlyTransfers: Boolean = false,
         /** Per-transfer speed cap in MB/s; 0 = unlimited. */
         val transferLimitMb: Int = 0,
+        /** Simultaneous uploads/downloads (1–10). */
+        val transferConcurrency: Int = 3,
         /** Log request lines (never the secret) for diagnosing connection trouble. */
         val verboseLogging: Boolean = false,
         val duressBusy: Boolean = false,
@@ -117,6 +119,7 @@ class SettingsViewModel(private val container: AppContainer) : ViewModel() {
             wifiOnlyTransfers = settings.wifiOnlyTransfers,
             chargingOnlyTransfers = settings.chargingOnlyTransfers,
             transferLimitMb = (settings.transferRateLimitBytesPerSecond / (1024L * 1024L)).toInt(),
+            transferConcurrency = settings.transferConcurrency,
             verboseLogging = settings.verboseLogging,
         )
     }
@@ -428,6 +431,13 @@ class SettingsViewModel(private val container: AppContainer) : ViewModel() {
     fun setChargingOnlyTransfers(enabled: Boolean) {
         settings.setChargingOnlyTransfers(enabled)
         _state.value = _state.value.copy(chargingOnlyTransfers = enabled)
+    }
+
+    fun setTransferConcurrency(count: Int) {
+        settings.setTransferConcurrency(count)
+        _state.value = _state.value.copy(
+            transferConcurrency = settings.transferConcurrency,
+        )
     }
 
     fun setTransferLimitMb(megabytesPerSecond: Int) {
