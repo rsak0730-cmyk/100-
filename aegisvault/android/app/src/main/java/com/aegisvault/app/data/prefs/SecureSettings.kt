@@ -288,6 +288,32 @@ class SecureSettings(context: Context) {
         }.sortedByDescending { it.second }
     }
 
+    /**
+     * Saved searches, newest first, capped. Stored in the same encrypted
+     * prefs as everything else here, so they are only readable while the
+     * vault is unlocked. Queries themselves are content the user typed
+     * inside the vault UI; the server never sees them.
+     */
+    fun savedSearches(): List<String> {
+        val raw = prefs.getString(KEY_SAVED_SEARCHES, "") ?: ""
+        if (raw.isBlank()) return emptyList()
+        return raw.split('\u0001').filter { it.isNotBlank() }.take(MAX_SAVED_SEARCHES)
+    }
+
+    fun saveSearch(query: String) {
+        val trimmed = query.trim()
+        if (trimmed.isBlank()) return
+        val merged = (listOf(trimmed) +
+            savedSearches().filter { !it.equals(trimmed, ignoreCase = true) })
+            .take(MAX_SAVED_SEARCHES)
+        prefs.edit().putString(KEY_SAVED_SEARCHES, merged.joinToString("\u0001")).apply()
+    }
+
+    fun removeSavedSearch(query: String) {
+        val remaining = savedSearches().filter { !it.equals(query, ignoreCase = true) }
+        prefs.edit().putString(KEY_SAVED_SEARCHES, remaining.joinToString("\u0001")).apply()
+    }
+
     fun setVerboseLogging(enabled: Boolean) {
         prefs.edit().putBoolean(KEY_VERBOSE, enabled).apply()
         _state.value = _state.value.copy(verboseLogging = enabled)
@@ -387,6 +413,8 @@ class SecureSettings(context: Context) {
         private const val KEY_PLAYBACK_POSITIONS = "playback_positions_v1"
         private const val KEY_RECENTLY_OPENED = "recently_opened_v1"
         private const val MAX_RECENTLY_OPENED = 20
+        private const val KEY_SAVED_SEARCHES = "saved_searches_v1"
+        private const val MAX_SAVED_SEARCHES = 8
         private const val MAX_PLAYBACK_POSITIONS = 100
 
         /**

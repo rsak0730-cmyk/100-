@@ -22,6 +22,7 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.activity.compose.BackHandler
 import androidx.compose.material.icons.Icons
@@ -162,6 +163,10 @@ fun VaultScreen(
     var selectedIds by remember { mutableStateOf<Set<String>>(emptySet()) }
     var showBulkDelete by remember { mutableStateOf(false) }
     var showBulkRename by remember { mutableStateOf(false) }
+    var savedSearchVersion by remember { mutableIntStateOf(0) }
+    val savedSearches = remember(savedSearchVersion) {
+        container?.settings?.savedSearches() ?: emptyList()
+    }
     val completedDownloads = remember(downloadStatuses) {
         downloadStatuses.values.filterIsInstance<DownloadViewModel.Status.Done>()
     }
@@ -345,6 +350,12 @@ fun VaultScreen(
                         keyboardType = KeyboardType.Text,
                         imeAction = ImeAction.Search,
                     ),
+                    keyboardActions = KeyboardActions(
+                        onSearch = {
+                            container?.settings?.saveSearch(filters.query)
+                            savedSearchVersion++
+                        },
+                    ),
                     modifier = Modifier.weight(1f),
                     decorationBox = { inner ->
                         Box {
@@ -359,6 +370,20 @@ fun VaultScreen(
                         }
                     },
                 )
+                if (filters.query.isNotBlank() &&
+                    savedSearches.none { it.equals(filters.query.trim(), ignoreCase = true) }
+                ) {
+                    Spacer(Modifier.width(6.dp))
+                    NeumChip(
+                        label = "Save",
+                        selected = false,
+                        onClick = {
+                            container?.settings?.saveSearch(filters.query)
+                            savedSearchVersion++
+                        },
+                    )
+                    Spacer(Modifier.width(6.dp))
+                }
                 if (filters.query.isNotEmpty()) {
                     NeumCircleButton(diameter = 26.dp, onClick = { viewModel.setQuery("") }) {
                         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -368,6 +393,45 @@ fun VaultScreen(
                                 tint = palette.textTertiary,
                                 modifier = Modifier.size(13.dp),
                             )
+                        }
+                    }
+                }
+            }
+        }
+
+        if (filters.query.isBlank() && savedSearches.isNotEmpty()) {
+            Spacer(Modifier.height(10.dp))
+            LazyRow(
+                contentPadding = PaddingValues(horizontal = 18.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                item {
+                    Text(
+                        text = "Saved",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = palette.textTertiary,
+                    )
+                }
+                items(savedSearches, key = { it }) { saved ->
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        NeumChip(
+                            label = saved,
+                            selected = false,
+                            onClick = { viewModel.setQuery(saved) },
+                        )
+                        NeumCircleButton(diameter = 22.dp, onClick = {
+                            container?.settings?.removeSavedSearch(saved)
+                            savedSearchVersion++
+                        }) {
+                            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Close,
+                                    contentDescription = "Remove saved search",
+                                    tint = palette.textTertiary,
+                                    modifier = Modifier.size(11.dp),
+                                )
+                            }
                         }
                     }
                 }
