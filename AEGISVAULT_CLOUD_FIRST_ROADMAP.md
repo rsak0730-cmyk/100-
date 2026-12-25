@@ -55,7 +55,7 @@ for abandoned spool dirs (`CacheSweeper` at process start). Remaining:
 streaming URI→encrypt to halve upload peak disk (Phase 3); measured budgets
 (Phase 10). Detail: `STORAGE_AND_STREAMING_ARCHITECTURE.md`.
 
-## Phase 3 — Original-quality uploads — PARTIAL: persistent transfer engine (upload side ✅ `346369e`+`79a1195`+`0ed0a20`+`ab0a711`, CI `51797035601`)
+## Phase 3 — Original-quality uploads — IMPLEMENTED (CI `51799242139` APK / `51798732859` backend)
 App-scope `UploadEngine`: adaptive concurrency (3 small permits default,
 10 hard cap; large/unknown files serialize), in-flight de-duplication,
 persistent FGS notifications, pause/resume/cancel/retry (mid-transfer
@@ -65,16 +65,33 @@ integrity verify (split + single), split-part rollback on any failure
 path, per-request key copies (lock-zeroing safety). 12 new JVM tests
 (gate ×5, engine scheduling ×7). Source
 files never auto-deleted.
-Still open: download-side engine/concurrency ≤10 + pause symmetry (Phase 4),
-speed/ETA, Wi-Fi/charging/bandwidth prefs, restart-safe intent
-(memory-only keys: process death restarts cleanly, no silent failures),
-completed/failed history persistence (would persist decrypted names —
-Phases 6/8), server resumable-upload protocol.
+Completed since the upload-only cut (`91e7d3f`, `757e9fa`, `c1c6a08`,
+`5c46ac4`, CI `51799242139`): download-side engine with the same ≤10
+concurrency, pause/resume/cancel/retry and app-scope lifetime
+(`DownloadEngine`/`DownloadTracker`, gate in `VaultDownloader.pump`);
+speed + ETA in both trackers and on the banners/timeline; Wi-Fi-only,
+charging-only and per-transfer bandwidth-cap preferences (live gate
+policy + WorkManager constraints); restart-safe intent + completed/
+failed history in Room v6 (`transfer_intents` re-queue / resume on
+unlock, `transfer_history` rehydrates the timelines; decrypted names
+purged on lock like vault titles, no keys ever persisted); and a
+server resumable-upload protocol (`/uploads/sessions`) with the
+client resuming from the server's spooled byte count — old bridges
+404 on init and fall back to single-shot. Session honesty: a session
+survives client restarts and drops, but expires after idle TTL or a
+bridge restart (ephemeral disk) and then starts fresh; complete
+refuses unless spooled bytes match exactly.
+Still open: streaming URI→encrypt to halve upload peak disk (Phase 2
+note), explicit SAF-destination picker (Phase 4), device/runtime
+validation of all of the above.
 
-## Phase 4 — Original-quality downloads — PLANNED
-Explicit SAF-destination downloads only; ≤10 concurrent; progress/speed/
-ETA; pause/resume/cancel/retry; notifications/history; integrity verify;
-open-in-native-app after completion.
+## Phase 4 — Original-quality downloads — MOSTLY IMPLEMENTED (CI `51799242139`)
+Engine, ≤10 concurrency, progress/speed/ETA, pause/resume/cancel/retry,
+FGS notifications, persisted history, split reassembly and per-part
+integrity are in (shared Phase 3 commits). Still open: explicit
+SAF-destination choice (downloads currently land in
+`Downloads/AegisVault` via MediaStore); open-in-native-app exists for
+completed downloads in the Downloads sheet.
 
 ## Phase 5 — Cloud gallery & streaming — PLANNED
 Thumbnail grid (GCM path ✅), lazy load, full-screen viewer (pinch/swipe),

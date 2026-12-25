@@ -50,7 +50,15 @@ upgrade these items to verified.
 - [ ] BLOCKED — 100 mixed files upload; thumbnails render (B1).
 - [ ] BLOCKED — 10 simultaneous uploads + 10 downloads; queueing beyond cap.
 - [ ] BLOCKED — Network interruption mid-transfer; force-stop; device
-      restart mid-transfer; safe resume/restart behaviour.
+      restart mid-transfer; safe resume/restart behaviour. Automated
+      substitutes CI-verified at `b787291`: resumable sessions resume from
+      the server byte count (server suite 188/188 incl. 9 resumable
+      tests), intents re-queue on unlock, history rehydrates; on-device
+      confirmation (incl. airplane-mode mid-chunk, kill between chunks,
+      relock-unlock during pause) still pending.
+- [ ] BLOCKED — Wi-Fi-only / charging-only holds and the per-transfer
+      speed cap on a real device (gate policy + RateLimiter are
+      JVM-test-verified; roaming/charger unplug behaviour is not).
 - [ ] BLOCKED — Channel-miss streaming keeps the DB row (B3): automated
       regression CI-verified at `873418e` (http + reconcile suites); live
       multi-channel confirmation still needs a device + Telegram account.

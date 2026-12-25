@@ -56,18 +56,19 @@ commit's runs complete; do not treat this file as runtime evidence.
 | Feature | Status |
 |---|---|
 | Bottom nav: Home/Upload/Download tabs; Settings+Lock in Home top bar | PLANNED | cloud-first Phase 6 (supersedes Downloads-only tab plan) |
-| Persistent engine ≤10 up / ≤10 down, queue beyond cap | IN PROGRESS | upload side ✅ (`346369e`, CI `51797035601`): app-scope `UploadEngine`, 3 permits default / 10 cap, large files serialized, queue beyond cap, FGS notifications, in-flight dedup. Download side pending (Phase 4) |
-| Per-transfer progress %, speed, ETA, cancel, retry, pause/resume | IN PROGRESS | progress + pause/resume/cancel/retry ✅ upload side (`TransferGate` mid-transfer hold, CANCELLED ≠ FAILED, powered `UploadTimelineScreen` chips); speed/ETA pending |
-| Duplicate-transfer prevention; restart-safe intent (resume post-unlock) | IN PROGRESS | in-flight dup prevention ✅ (engine key dedup; duplicate SHA = skip at pick); persistent intent pending — keys are memory-only, so process death restarts cleanly post-unlock (Phase 8 decision) |
-| Wi-Fi-only / charging-only / bandwidth preferences | PLANNED |
-| Completed/failed history, empty/error states | PLANNED |
+| Persistent engine ≤10 up / ≤10 down, queue beyond cap | CI VERIFIED | both sides app-scope (`UploadEngine` `346369e`; `DownloadEngine` `757e9fa`, fixed `5c46ac4`; APK CI `51799242139`): 3 permits default / 10 cap, large uploads serialized, queue beyond cap, FGS notifications, in-flight dedup both directions |
+| Per-transfer progress %, speed, ETA, cancel, retry, pause/resume | CI VERIFIED | both directions (`51799242139`): gate holds (incl. `VaultDownloader.pump`), CANCELLED ≠ FAILED, timeline chips + banner pause/resume, tracker-smoothed speed/ETA on timeline and banners; `UploadTrackerTest` x6, `DownloadEngineTest` x7 |
+| Duplicate-transfer prevention; restart-safe intent (resume post-unlock) | CI VERIFIED | engine key dedup both directions + SHA skip at pick; Room v6 `transfer_intents` persisted at enqueue, retired on terminal outcomes, re-queued on unlock (uploads by URI — expired grants fail visibly; downloads by item id); resumable sessions resume mid-file (below) |
+| Wi-Fi-only / charging-only / bandwidth preferences | CI VERIFIED | `91e7d3f`: live gate policy (holds in place like pause) + reservation `RateLimiter` (rate read per chunk, Settings applies mid-transfer) + WorkManager charging/network constraints; `RateLimiterTest` x7, `TransferConstraintsTest` x4, gate policy tests |
+| Completed/failed history, empty/error states | CI VERIFIED | Room v6 `transfer_history` (both directions, capped 100, names/errors purged on lock with vault titles), rehydrated into both trackers on unlock; terminal transitions sink exactly once (`UploadTrackerTest`) |
+| Resumable upload protocol (server + client) | CI VERIFIED | server `c1c6a08` (`/uploads/sessions`, 9 tests, suite 188/188, backend CI `51798732859`): offset-addressed chunks, idempotent re-sends, status resync, exact-size complete gate, TTL expiry -> fresh session; client `5c46ac4`: CTR-seeked 4 MiB chunks for whole + split uploads, session pointers persisted in intents, 404-init fallback to single-shot for older bridges; `AesCtrEngineRangeTest` x4. Runtime round-trip on a device still PENDING |
 
 ## Phase 4 — quality
 
 | Feature | Status |
 |---|---|
 | Low/Medium/High transfer modes | DEFERRED — removed by cloud-first mission (original quality only, both directions) |
-| Original preserved byte-exact (only mode) | PLANNED | existing upload path already byte-preserving; verify in Phase 3/4 tests |
+| Original preserved byte-exact (only mode) | IMPLEMENTED | CTR is byte-preserving by construction; range-encryption round-trip tests (`AesCtrEngineRangeTest`) + split reassembly tests cover the seams; device round-trip still RUNTIME PENDING |
 
 ## Phase 5 — gallery/media
 
