@@ -20,7 +20,8 @@ RUNTIME VERIFIED · BLOCKED · DEFERRED
 | Material 3 flat redesign (Milestone 1), `ThemeMode {SYSTEM, LIGHT, DARK}` | `ddd85cb` | CI 51756356064 success; contrast/theme JVM tests |
 | Upload-crash hotfix (unguarded `getType()` + unguarded app scope) | `2441b69` | CI 51759091806 success; `UploadResolveTest` (8 tests). On-device upload: **unverified** |
 | Remote encrypted master-key backup + reinstall restore | `67de951`, `62a405b`, `587bcbf` | Android CI success on `587bcbf`; backend CI success; server 166/166; new `MasterKeyBackupTest`. On-device reinstall: **unverified** |
-| Auth-state machine (`AuthPhase`) + polled vault-presence + `commit()` saves | this commit (see git log) | `AuthPhasePolicyTest` (6 tests). Device race reproduction: **unverified** |
+| Auth-state machine (`AuthPhase`) + polled vault-presence + `commit()` saves | `7fb65b1` | CI 51789584290 success; `AuthPhasePolicyTest` (6 tests). Device race reproduction: **unverified** |
+| Dedicated `vault_key_backup` record + transactional current→previous rotation; Telegram fallback read; client rollback-to-previous on failed unwrap | this commit (see git log) | Server suite 172/172 locally incl. 6 new rotation/fallback tests. Postgres SQL path: **unexercised** (no DATABASE_URL in sandbox) — runtime pending |
 
 Environment note (2026-12-25): the sandbox is rebuilt each turn from the base
 commit + cumulative patch replay; local HEAD may lag the pushed branch tip.
@@ -49,17 +50,15 @@ what is already implemented; deltas marked **[delta]**.
 5. ✅ Optional user-held recovery key as secondary/emergency path.
 6. ✅ Backward compatible: local PBKDF2 format, payload/metadata crypto, and
    server file formats unchanged; old files decrypt with the restored key.
-7. **[delta] Dedicated backend record:** move server storage from
-   Telegram-primary-channel-only to a dedicated `vault_key_backup` record
-   (single-owner row, transactional upsert) as the authoritative copy, keeping
-   the Telegram copy as a durability fallback. Client envelope/endpoints are
-   unchanged; server-side only. *Rationale:* spec requirement + restore must
-   not depend on Telegram channel configuration; channel copy survives DB loss.
-8. **[delta] Transactional migration:** first-unlock migration becomes
-   write-envelope → confirm → advance local flag, with the previous envelope
-   retained server-side until the new one is confirmed (rollback = previous
-   version still fetchable). Current implementation is idempotent-retry;
-   harden alongside (7) with a `version`/`previous` slot server-side.
+7. ✅ **[delta] Dedicated backend record (done):** `vault_key_backup`
+   single-owner record is authoritative; Telegram copy is best-effort on
+   write and a read fallback (covers pre-record envelopes and DB loss).
+   *Rationale:* spec requirement + restore must not depend on Telegram
+   channel configuration; channel copy survives DB loss.
+8. ✅ **[delta] Transactional migration (done):** server rotation is one
+   transaction (current→previous, version+1; identical re-upload rotates
+   nothing); `/previous[/blob]` endpoints added; both restore paths roll
+   back to the previous envelope when the newest won't unwrap.
 9. ✅ Honest limitation surfaced in UI copy: files sealed under a destroyed
    key (earlier reinstalls, other devices) are unrecoverable; nothing is
    deleted or re-encrypted during migration.
@@ -89,10 +88,11 @@ multi-channel streaming, sync pagination, schema drift, integrity tags).
 ## Phase plan (merged)
 
 ### Phase 1 — Core stability, auth state & key recovery — **IN PROGRESS**
-Auth-phase machine ✅ (this commit). Remaining: dedicated backend record +
-transactional migration hardening [A7/A8]; then completion gate =
-Android JVM + server tests green, CI green, APK published.
-Runtime reinstall/cold-start verification: PENDING (no device).
+Auth-phase machine ✅ (`7fb65b1`). Dedicated backend record + transactional
+rotation ✅ (this commit; Postgres path unexercised locally — no
+DATABASE_URL in sandbox; memory store fully tested). Remaining for the
+gate: CI green on this commit + APK published. Runtime
+reinstall/cold-start verification: PENDING (no device).
 
 ### Phase 2 — Core storage reliability — PLANNED
 B1 thumbnail GCM/CTR mismatch · B2 >1.9 GB split send + reassembly ·

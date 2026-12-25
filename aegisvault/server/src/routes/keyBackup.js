@@ -21,22 +21,29 @@
  * their purpose by GCM AAD on the client, so a ciphertext lifted from a file
  * payload cannot be replayed as a key backup or vice versa.
  *
- * Storage layout, in `TG_CHANNEL_ID` (always the primary channel — restore
- * must work when every other setting, including channel routing, is gone):
+ * Storage, in two layers:
  *
- *   caption  `#VAULT_KEY_BACKUP|v1|<iso timestamp>|<sha256 of blob>`
- *   file     `vault_key_backup.enc` (application/octet-stream, forceDocument)
+ *   1. Authoritative: a dedicated single-owner record (`vault_key_backup`
+ *      table, see store/KeyBackupStore.js). Uploads rotate current ->
+ *      previous inside one transaction, so the last-known-good envelope
+ *      survives a bad upload and restore can roll back to it.
+ *   2. Durability fallback: a copy in `TG_CHANNEL_ID` (always the primary
+ *      channel — restore must work when every other setting, including
+ *      channel routing, is gone), written best-effort on upload:
+ *        caption  `#VAULT_KEY_BACKUP|v1|<iso timestamp>|<sha256 of blob>`
+ *        file     `vault_key_backup.enc` (forceDocument)
  *
- * "Latest" is the highest message id carrying the tag, found by scanning the
- * channel — deliberately independent of Postgres, for the same reason the
- * index backup is: the database may be the thing that was lost.
+ * Reads prefer the record; when it is empty (envelopes uploaded before the
+ * record existed, or a lost database) the channel is scanned instead.
  */
 import { Router } from 'express';
 import multer from 'multer';
 import path from 'node:path';
+import { readFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { logger, errorContext } from '../lib/logger.js';
 import { HttpError, badRequest, notFound } from '../lib/errors.js';
+import { createMemoryKeyBackupStore } from '../store/KeyBackupStore.js';
 
 const log = logger.child({ mod: 'key-backup' });
 
@@ -76,7 +83,12 @@ export function buildKeyBackupCaption({ createdAt, sha256 }) {
   return `${KEY_BACKUP_TAG}|${KEY_BACKUP_VERSION}|${createdAt}|${sha256}`;
 }
 
-export function createKeyBackupRouter({ gateway, tempStorage, config }) {
+export function createKeyBackupRouter({
+  gateway,
+  tempStorage,
+  config,
+  keyBackupStore = createMemoryKeyBackupStore(),
+}) {
   const router = Router();
 
   /**
@@ -152,23 +164,43 @@ export function createKeyBackupRouter({ gateway, tempStorage, config }) {
         );
       }
 
-      const sha256 = await hashFile(blob.path);
+      const bytes = await readFile(blob.path);
+      const sha256 = createHash('sha256').update(bytes).digest('hex');
       const createdAt = new Date().toISOString();
 
-      const uploaded = await gateway.uploadDocument({
-        path: blob.path,
-        fileName: KEY_BACKUP_FILE_NAME,
-        size: blob.size,
-        mimeType: 'application/octet-stream',
-        caption: buildKeyBackupCaption({ createdAt, sha256 }),
-        // Always the primary channel: restore must work when every other
-        // setting is gone, so it must not depend on category routing.
-        channelRef: await gateway.primaryChannel(),
-      });
+      // Telegram copy first, best-effort: it is the durability fallback,
+      // not the authoritative record. A misconfigured channel (or Telegram
+      // unreachable) must not fail the upload — restore reads the dedicated
+      // backend record first.
+      let telegramMessageId = null;
+      try {
+        const uploaded = await gateway.uploadDocument({
+          path: blob.path,
+          fileName: KEY_BACKUP_FILE_NAME,
+          size: blob.size,
+          mimeType: 'application/octet-stream',
+          caption: buildKeyBackupCaption({ createdAt, sha256 }),
+          // Always the primary channel: restore must work when every other
+          // setting is gone, so it must not depend on category routing.
+          channelRef: await gateway.primaryChannel(),
+        });
+        telegramMessageId = uploaded.messageId;
+      } catch (error) {
+        log.warn(
+          'master-key backup telegram copy failed; backend record remains authoritative',
+          { error: error instanceof Error ? error.message : String(error) },
+        );
+      }
+
+      // Authoritative write: transactional rotation (current -> previous)
+      // in the dedicated vault_key_backup record.
+      const { record, rotated } = await keyBackupStore.put(bytes, sha256, telegramMessageId);
 
       log.info('master-key backup stored', {
-        messageId: uploaded.messageId,
-        bytes: blob.size,
+        recordVersion: record.version,
+        rotated,
+        telegramMessageId,
+        bytes: bytes.length,
         sha256: sha256.slice(0, 16),
       });
 
@@ -177,11 +209,14 @@ export function createKeyBackupRouter({ gateway, tempStorage, config }) {
       res.status(201).json({
         ok: true,
         key_backup: {
-          message_id: uploaded.messageId,
-          size_bytes: blob.size,
+          message_id: telegramMessageId,
+          size_bytes: bytes.length,
           sha256,
           version: KEY_BACKUP_VERSION,
-          created_at: createdAt,
+          record_version: record.version,
+          rotated,
+          created_at: record.createdAt,
+          source: 'database',
           channel_id: (await gateway.primaryChannel()).display,
         },
       });
@@ -193,49 +228,97 @@ export function createKeyBackupRouter({ gateway, tempStorage, config }) {
   });
 
   /**
-   * Metadata about the newest key backup, without downloading it. The client
-   * calls this to learn whether a restore is possible after a reinstall.
+   * Resolves one slot ('current' | 'previous') to its bytes/metadata:
+   * the dedicated backend record first, then the Telegram channel scan
+   * (which also covers envelopes uploaded before the record existed).
    */
-  router.get('/latest', async (req, res, next) => {
+  const resolveSlot = async (slot) => {
+    const fromStore =
+      slot === 'previous' ? await keyBackupStore.getPrevious() : await keyBackupStore.getCurrent();
+    if (fromStore) return { source: 'database', record: fromStore };
+    const candidates = await findKeyBackups(gateway);
+    const found = slot === 'previous' ? candidates[1] : candidates[0];
+    return found ? { source: 'telegram', candidate: found } : null;
+  };
+
+  const metadataFor = (resolved, channelDisplay) => {
+    if (resolved.source === 'database') {
+      const { record } = resolved;
+      return {
+        message_id: record.telegramMessageId,
+        size_bytes: record.bytes.length,
+        sha256: record.sha256,
+        version: KEY_BACKUP_VERSION,
+        record_version: record.version,
+        created_at: record.createdAt,
+        source: 'database',
+        channel_id: channelDisplay,
+      };
+    }
+    const c = resolved.candidate;
+    return {
+      message_id: c.messageId,
+      size_bytes: c.size,
+      sha256: c.sha256,
+      version: c.version,
+      created_at: c.createdAt,
+      source: 'telegram',
+      channel_id: channelDisplay,
+    };
+  };
+
+  /**
+   * Metadata about a backup slot, without downloading it. The client calls
+   * /latest to learn whether a restore is possible after a reinstall, and
+   * /previous as the rollback target when the newest envelope won't unwrap.
+   */
+  const handleMetadata = (slot, notFoundMessage) => async (req, res, next) => {
     try {
-      const latest = await findLatestKeyBackup(gateway);
-      if (!latest) {
-        throw notFound('No master-key backup has been stored yet', { code: 'NO_KEY_BACKUP' });
-      }
+      const resolved = await resolveSlot(slot);
+      if (!resolved) throw notFound(notFoundMessage, { code: 'NO_KEY_BACKUP' });
       res.json({
         ok: true,
-        key_backup: {
-          message_id: latest.messageId,
-          size_bytes: latest.size,
-          version: latest.version,
-          created_at: latest.createdAt,
-          sha256: latest.sha256,
-          channel_id: (await gateway.primaryChannel()).display,
-        },
+        key_backup: metadataFor(resolved, (await gateway.primaryChannel()).display),
       });
     } catch (error) {
       next(error);
     }
-  });
+  };
+
+  router.get('/latest', handleMetadata('current', 'No master-key backup has been stored yet'));
+  router.get('/previous', handleMetadata('previous', 'No previous master-key backup is retained'));
 
   /**
-   * Streams the newest envelope back as an attachment. The payload is
+   * Streams one slot's envelope back as an attachment. The payload is
    * client-encrypted JSON; GCM authentication (client-side) is what detects
-   * tampering, and the caption digest detects truncation before that.
+   * tampering, and the SHA-256 header detects truncation before that.
    */
-  router.get('/latest/blob', async (req, res, next) => {
+  const serveBlob = (slot, notFoundMessage) => async (req, res, next) => {
     try {
-      const latest = await findLatestKeyBackup(gateway);
-      if (!latest) {
-        throw notFound('No master-key backup has been stored yet', { code: 'NO_KEY_BACKUP' });
+      const resolved = await resolveSlot(slot);
+      if (!resolved) {
+        throw notFound(notFoundMessage, { code: 'NO_KEY_BACKUP' });
       }
 
       res.set('Content-Type', 'application/octet-stream');
-      res.set('Content-Length', String(latest.size));
       res.set('Content-Disposition', `attachment; filename="${KEY_BACKUP_FILE_NAME}"`);
+      res.set('Cache-Control', 'no-store');
+
+      if (resolved.source === 'database') {
+        const { record } = resolved;
+        res.set('Content-Length', String(record.bytes.length));
+        res.set('X-Vault-Key-Backup-Sha256', record.sha256);
+        res.set('X-Vault-Key-Backup-Created-At', record.createdAt);
+        res.set('X-Vault-Key-Backup-Source', 'database');
+        res.send(record.bytes);
+        return;
+      }
+
+      const latest = resolved.candidate;
+      res.set('Content-Length', String(latest.size));
       res.set('X-Vault-Key-Backup-Sha256', latest.sha256);
       res.set('X-Vault-Key-Backup-Created-At', latest.createdAt);
-      res.set('Cache-Control', 'no-store');
+      res.set('X-Vault-Key-Backup-Source', 'telegram');
 
       const chunks = await gateway.iterRange(latest.messageId, 0, latest.size, {
         channelRef: await gateway.primaryChannel(),
@@ -253,33 +336,25 @@ export function createKeyBackupRouter({ gateway, tempStorage, config }) {
       }
       next(error);
     }
-  });
+  };
+
+  router.get('/latest/blob', serveBlob('current', 'No master-key backup has been stored yet'));
+  router.get('/previous/blob', serveBlob('previous', 'No previous master-key backup is retained'));
 
   return router;
 }
 
-/** SHA-256 of a file on disk, streamed so the blob is never buffered whole. */
-async function hashFile(filePath) {
-  const { createReadStream } = await import('node:fs');
-  const hash = createHash('sha256');
-  await new Promise((resolve, reject) => {
-    createReadStream(filePath)
-      .on('data', (chunk) => hash.update(chunk))
-      .on('end', resolve)
-      .on('error', reject);
-  });
-  return hash.digest('hex');
-}
 
 /**
- * Finds the newest `#VAULT_KEY_BACKUP` message in the primary channel by
- * scanning a bounded recent window, mirroring the index-backup lookup.
+ * Finds every `#VAULT_KEY_BACKUP` message in the primary channel by
+ * scanning a bounded recent window, newest first (highest message id).
+ * Used only as the fallback when the dedicated backend record is empty.
  *
- * @returns {Promise<{ messageId: number, size: number, version: string, createdAt: string, sha256: string } | null>}
+ * @returns {Promise<Array<{ messageId: number, size: number, version: string, createdAt: string, sha256: string }>>}
  */
-async function findLatestKeyBackup(gateway, { limit = 200 } = {}) {
+async function findKeyBackups(gateway, { limit = 200 } = {}) {
   const messages = await gateway.recentMessages(limit);
-  let best = null;
+  const candidates = [];
 
   for (const message of messages) {
     if (!message?.message) continue;
@@ -288,15 +363,15 @@ async function findLatestKeyBackup(gateway, { limit = 200 } = {}) {
     const document = message.document ?? message.media?.document;
     if (!document) continue;
 
-    const candidate = {
+    candidates.push({
       messageId: message.id,
       size: Number(document.size),
       version: parsed.version,
       createdAt: parsed.createdAt,
       sha256: parsed.sha256,
-    };
-    if (!best || candidate.messageId > best.messageId) best = candidate;
+    });
   }
 
-  return best;
+  candidates.sort((a, b) => b.messageId - a.messageId);
+  return candidates;
 }

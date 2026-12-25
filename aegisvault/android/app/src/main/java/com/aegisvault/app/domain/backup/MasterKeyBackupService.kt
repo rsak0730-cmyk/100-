@@ -125,12 +125,30 @@ class MasterKeyBackupService(
      * `X-Vault-Key-Backup-Sha256` header, so a truncated or swapped download
      * fails here with a clear message instead of as a decryption error later.
      */
-    suspend fun fetchLatestEnvelope(): ApiResult<String> = withContext(Dispatchers.IO) {
-        val response = api.latestKeyBackupBlob(bearer())
+    suspend fun fetchLatestEnvelope(): ApiResult<String> =
+        downloadEnvelope(missingMessage = "No master-key backup is stored on the server yet.") {
+            api.latestKeyBackupBlob(bearer())
+        }
+
+    /**
+     * Downloads the previous-generation envelope (the one rotated out by the
+     * newest upload) — the rollback target when the newest envelope won't
+     * unwrap. 404s (as a Failure) when no previous generation is retained.
+     */
+    suspend fun fetchPreviousEnvelope(): ApiResult<String> =
+        downloadEnvelope(missingMessage = "No previous master-key backup is retained yet.") {
+            api.previousKeyBackupBlob(bearer())
+        }
+
+    private suspend fun downloadEnvelope(
+        missingMessage: String,
+        fetch: suspend () -> retrofit2.Response<okhttp3.ResponseBody>,
+    ): ApiResult<String> = withContext(Dispatchers.IO) {
+        val response = fetch()
         if (!response.isSuccessful) {
             return@withContext ApiResult.Failure(
                 message = if (response.code() == 404) {
-                    "No master-key backup is stored on the server yet."
+                    missingMessage
                 } else {
                     "The server returned HTTP ${response.code()}."
                 },

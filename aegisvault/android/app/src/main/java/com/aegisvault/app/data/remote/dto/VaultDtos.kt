@@ -97,12 +97,19 @@ data class KeyBackupResponse(
 )
 
 data class KeyBackupInfo(
-    @SerializedName("message_id") val messageId: Long = 0,
+    /** Null when the authoritative copy is the backend record and the Telegram fallback upload failed. */
+    @SerializedName("message_id") val messageId: Long? = null,
     @SerializedName("size_bytes") val sizeBytes: Long = 0,
     @SerializedName("sha256") val sha256: String? = null,
     @SerializedName("version") val version: String? = null,
     @SerializedName("created_at") val createdAt: String? = null,
     @SerializedName("channel_id") val channelId: String? = null,
+    /** Dedicated-record generation (1-based); null for channel-only copies. */
+    @SerializedName("record_version") val recordVersion: Int? = null,
+    /** "database" (authoritative record) or "telegram" (fallback copy). */
+    @SerializedName("source") val source: String? = null,
+    /** True when this upload rotated current -> previous on the server. */
+    @SerializedName("rotated") val rotated: Boolean? = null,
 )
 
 data class IndexBackupInfo(

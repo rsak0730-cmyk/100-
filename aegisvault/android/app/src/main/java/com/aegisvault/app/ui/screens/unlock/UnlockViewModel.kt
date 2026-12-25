@@ -266,21 +266,39 @@ class UnlockViewModel(private val container: AppContainer) : ViewModel() {
             try {
                 val envelope = fetchEnvelopeForRestore(serverSecret) ?: return@launch
                 val chars = pin.toCharArray()
-                val vaultKey = try {
-                    withContext(Dispatchers.Default) {
+                try {
+                    var vaultKey = withContext(Dispatchers.Default) {
                         runCatching { MasterKeyBackup.unwrapWithPassword(envelope, chars) }.getOrNull()
                     }
+                    var usedEnvelope = envelope
+                    if (vaultKey == null) {
+                        // Rollback: the newest envelope may itself be the
+                        // corrupt one; the server retains the previous
+                        // generation precisely for this case.
+                        val previousJson = fetchPreviousEnvelopeOrNull()
+                        if (previousJson != null) {
+                            val rolledBack = withContext(Dispatchers.Default) {
+                                runCatching {
+                                    MasterKeyBackup.unwrapWithPassword(previousJson, chars)
+                                }.getOrNull()
+                            }
+                            if (rolledBack != null) {
+                                vaultKey = rolledBack
+                                usedEnvelope = previousJson
+                            }
+                        }
+                    }
+                    if (vaultKey == null) {
+                        _state.value = _state.value.copy(
+                            isBusy = false,
+                            error = "Wrong password, or the stored key backup is corrupted.",
+                        )
+                        return@launch
+                    }
+                    finishRestore(vaultKey, pin, usedEnvelope)
                 } finally {
                     chars.fill('\u0000')
                 }
-                if (vaultKey == null) {
-                    _state.value = _state.value.copy(
-                        isBusy = false,
-                        error = "Wrong password, or the stored key backup is corrupted.",
-                    )
-                    return@launch
-                }
-                finishRestore(vaultKey, pin, envelope)
             } catch (t: Throwable) {
                 if (t is kotlinx.coroutines.CancellationException) throw t
                 Log.e(TAG, "password restore failed", t)
@@ -309,8 +327,24 @@ class UnlockViewModel(private val container: AppContainer) : ViewModel() {
         viewModelScope.launch {
             try {
                 val envelope = fetchEnvelopeForRestore(serverSecret) ?: return@launch
-                val vaultKey = withContext(Dispatchers.Default) {
+                var vaultKey = withContext(Dispatchers.Default) {
                     runCatching { MasterKeyBackup.unwrapWithRecovery(envelope, recoveryRaw) }.getOrNull()
+                }
+                var usedEnvelope = envelope
+                if (vaultKey == null) {
+                    // Rollback to the previous generation (see password path).
+                    val previousJson = fetchPreviousEnvelopeOrNull()
+                    if (previousJson != null) {
+                        val rolledBack = withContext(Dispatchers.Default) {
+                            runCatching {
+                                MasterKeyBackup.unwrapWithRecovery(previousJson, recoveryRaw)
+                            }.getOrNull()
+                        }
+                        if (rolledBack != null) {
+                            vaultKey = rolledBack
+                            usedEnvelope = previousJson
+                        }
+                    }
                 }
                 if (vaultKey == null) {
                     _state.value = _state.value.copy(
@@ -331,7 +365,7 @@ class UnlockViewModel(private val container: AppContainer) : ViewModel() {
                 } finally {
                     newChars.fill('\u0000')
                 }
-                finishRestore(vaultKey, newPin, envelope)
+                finishRestore(vaultKey, newPin, usedEnvelope)
             } catch (t: Throwable) {
                 if (t is kotlinx.coroutines.CancellationException) throw t
                 Log.e(TAG, "recovery restore failed", t)
@@ -378,6 +412,14 @@ class UnlockViewModel(private val container: AppContainer) : ViewModel() {
                 null
             }
         }
+    }
+
+    /** Previous-generation envelope for rollback, or null when unavailable. */
+    private suspend fun fetchPreviousEnvelopeOrNull(): String? {
+        val fetched = withContext(Dispatchers.IO) {
+            runCatching { container.masterKeyBackup.fetchPreviousEnvelope() }.getOrNull()
+        }
+        return (fetched as? com.aegisvault.app.core.network.ApiResult.Success)?.value
     }
 
     /**

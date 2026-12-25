@@ -17,6 +17,7 @@ import { createApp } from '../src/app.js';
 import { createTempStorage } from '../src/services/tempStorage.js';
 import { baseConfig, listen } from './helpers/buildApp.js';
 import { createFakeGateway } from './helpers/fakeTelegram.js';
+import { createMemoryKeyBackupStore } from '../src/store/KeyBackupStore.js';
 import {
   KEY_BACKUP_TAG,
   KEY_BACKUP_VERSION,
@@ -36,7 +37,7 @@ function sha256(buffer) {
   return createHash('sha256').update(buffer).digest('hex');
 }
 
-async function buildKeyBackupApp() {
+async function buildKeyBackupApp({ keyBackupStore } = {}) {
   const { client, gateway } = createFakeGateway();
   const store = {
     kind: 'memory',
@@ -68,6 +69,7 @@ async function buildKeyBackupApp() {
     store,
     gateway,
     tempStorage: createTempStorage({ ttlMs: 60_000 }),
+    ...(keyBackupStore ? { keyBackupStore } : {}),
   });
   const { baseUrl, auth, close } = await listen(app);
   return { baseUrl, auth, close, client, gateway };
@@ -205,5 +207,143 @@ describe('GET /key-backup/latest', () => {
     } finally {
       await close();
     }
+  });
+});
+
+describe('dedicated backend record', () => {
+  test('rotates current into previous transactionally', async () => {
+    const { baseUrl, auth, close } = await buildKeyBackupApp();
+    try {
+      const envB = Buffer.from(
+        JSON.stringify({ format: 'aegisvault-key-backup', version: 1, key_id: 'fedcba9876543210' }),
+        'utf8',
+      );
+      const first = await (await postKeyBackup(`${baseUrl}/key-backup`, auth, ENVELOPE)).json();
+      assert.equal(first.key_backup.record_version, 1);
+      assert.equal(first.key_backup.source, 'database');
+
+      const second = await (await postKeyBackup(`${baseUrl}/key-backup`, auth, envB)).json();
+      assert.equal(second.key_backup.record_version, 2);
+      assert.equal(second.key_backup.rotated, true);
+
+      const latestRes = await fetch(`${baseUrl}/key-backup/latest/blob`, { headers: auth });
+      assert.equal(latestRes.headers.get('x-vault-key-backup-source'), 'database');
+      assert.deepEqual(Buffer.from(await latestRes.arrayBuffer()), envB);
+
+      const prevRes = await fetch(`${baseUrl}/key-backup/previous/blob`, { headers: auth });
+      assert.equal(prevRes.status, 200);
+      assert.equal(prevRes.headers.get('x-vault-key-backup-sha256'), sha256(ENVELOPE));
+      assert.deepEqual(Buffer.from(await prevRes.arrayBuffer()), ENVELOPE);
+
+      const prevMeta = await (await fetch(`${baseUrl}/key-backup/previous`, { headers: auth })).json();
+      assert.equal(prevMeta.key_backup.record_version, 1);
+    } finally {
+      await close();
+    }
+  });
+
+  test('re-uploading identical bytes does not rotate or evict previous', async () => {
+    const { baseUrl, auth, close } = await buildKeyBackupApp();
+    try {
+      const envB = Buffer.from('{"v":2}', 'utf8');
+      await postKeyBackup(`${baseUrl}/key-backup`, auth, ENVELOPE);
+      await postKeyBackup(`${baseUrl}/key-backup`, auth, envB);
+      const again = await (await postKeyBackup(`${baseUrl}/key-backup`, auth, envB)).json();
+      assert.equal(again.key_backup.record_version, 2);
+      assert.equal(again.key_backup.rotated, false);
+
+      const prevRes = await fetch(`${baseUrl}/key-backup/previous/blob`, { headers: auth });
+      assert.deepEqual(Buffer.from(await prevRes.arrayBuffer()), ENVELOPE);
+    } finally {
+      await close();
+    }
+  });
+
+  test('previous 404s before any rotation', async () => {
+    const { baseUrl, auth, close } = await buildKeyBackupApp();
+    try {
+      await postKeyBackup(`${baseUrl}/key-backup`, auth, ENVELOPE);
+      const response = await fetch(`${baseUrl}/key-backup/previous/blob`, { headers: auth });
+      assert.equal(response.status, 404);
+      const body = await response.json();
+      assert.equal(body.error?.code, 'NO_KEY_BACKUP');
+    } finally {
+      await close();
+    }
+  });
+
+  test('telegram failure still stores the backup (database is authoritative)', async () => {
+    const { baseUrl, auth, close, gateway } = await buildKeyBackupApp();
+    try {
+      const realUpload = gateway.uploadDocument;
+      gateway.uploadDocument = async () => {
+        throw new Error('telegram unreachable');
+      };
+      const response = await postKeyBackup(`${baseUrl}/key-backup`, auth, ENVELOPE);
+      assert.equal(response.status, 201);
+      const body = await response.json();
+      assert.equal(body.key_backup.message_id, null);
+
+      const blobRes = await fetch(`${baseUrl}/key-backup/latest/blob`, { headers: auth });
+      assert.equal(blobRes.status, 200);
+      assert.deepEqual(Buffer.from(await blobRes.arrayBuffer()), ENVELOPE);
+      gateway.uploadDocument = realUpload;
+    } finally {
+      await close();
+    }
+  });
+
+  test('falls back to the telegram channel when the record is empty', async () => {
+    const blackholeStore = {
+      kind: 'stub',
+      async put() {
+        return { record: { version: 0 }, rotated: false };
+      },
+      async getCurrent() {
+        return null;
+      },
+      async getPrevious() {
+        return null;
+      },
+    };
+    const { baseUrl, auth, close } = await buildKeyBackupApp({ keyBackupStore: blackholeStore });
+    try {
+      await postKeyBackup(`${baseUrl}/key-backup`, auth, ENVELOPE);
+      const meta = await (await fetch(`${baseUrl}/key-backup/latest`, { headers: auth })).json();
+      assert.equal(meta.key_backup.source, 'telegram');
+      assert.equal(meta.key_backup.sha256, sha256(ENVELOPE));
+
+      const blobRes = await fetch(`${baseUrl}/key-backup/latest/blob`, { headers: auth });
+      assert.equal(blobRes.headers.get('x-vault-key-backup-source'), 'telegram');
+      assert.deepEqual(Buffer.from(await blobRes.arrayBuffer()), ENVELOPE);
+    } finally {
+      await close();
+    }
+  });
+});
+
+describe('memory key backup store', () => {
+  test('rotates, dedupes identical puts, and copies bytes defensively', async () => {
+    const store = createMemoryKeyBackupStore();
+    const a = Buffer.from('aaaaaaaa');
+    const b = Buffer.from('bbbbbbbb');
+
+    const first = await store.put(a, 'sha-a', 11);
+    assert.equal(first.rotated, true);
+    assert.equal(first.record.version, 1);
+
+    const dupe = await store.put(a, 'sha-a', 12);
+    assert.equal(dupe.rotated, false);
+    assert.equal(dupe.record.version, 1);
+    assert.equal(dupe.record.telegramMessageId, 12);
+
+    const second = await store.put(b, 'sha-b', 13);
+    assert.equal(second.record.version, 2);
+    assert.deepEqual((await store.getPrevious()).bytes, a);
+    assert.deepEqual((await store.getCurrent()).bytes, b);
+
+    // Mutating a returned buffer must not corrupt the store.
+    (await store.getCurrent()).bytes.fill(0x7a);
+    assert.deepEqual((await store.getCurrent()).bytes, b);
   });
 });

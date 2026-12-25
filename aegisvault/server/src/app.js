@@ -13,6 +13,7 @@ import { createUploadRouter } from './routes/upload.js';
 import { createStreamRouter } from './routes/stream.js';
 import { createBackupRouter } from './routes/backup.js';
 import { createKeyBackupRouter } from './routes/keyBackup.js';
+import { createKeyBackupStore } from './store/KeyBackupStore.js';
 import { createAuthMiddleware } from './middleware/auth.js';
 import { createRateLimiter } from './middleware/rateLimit.js';
 import { requestLog } from './middleware/requestLog.js';
@@ -30,7 +31,7 @@ import { resolveDependency } from './lib/ready.js';
  * @param {object | Promise<object>} deps.gateway same contract as `store`
  * @param {ReturnType<import('./services/tempStorage.js').createTempStorage>} deps.tempStorage
  */
-export function createApp({ config, store: storeDep, gateway: gatewayDep, tempStorage }) {
+export function createApp({ config, store: storeDep, gateway: gatewayDep, tempStorage, keyBackupStore: keyBackupStoreDep }) {
   // Boot order on Render means the listener exists before these are connected.
   // Passing a promise keeps the port answering (/ping) while Supabase and the
   // MTProto session are still opening.
@@ -118,7 +119,8 @@ export function createApp({ config, store: storeDep, gateway: gatewayDep, tempSt
   // Encrypted master-key backups: a wrapped copy of the vault master key so a
   // reinstall can recover the ORIGINAL key instead of minting a new one and
   // orphaning every stored file. Same opaque-blob contract as /backup-index.
-  const keyBackupRouter = createKeyBackupRouter({ gateway, tempStorage, config });
+  const keyBackupStore = keyBackupStoreDep ?? createKeyBackupStore(config);
+  const keyBackupRouter = createKeyBackupRouter({ gateway, tempStorage, config, keyBackupStore });
   app.use('/key-backup', auth, createRateLimiter({ windowMs: 60_000, max: 10 }), keyBackupRouter);
 
   app.get('/', (req, res) => {

@@ -187,6 +187,19 @@ interface VaultApi {
         @Header("Authorization") bearer: String,
     ): Response<ResponseBody>
 
+    /** Metadata for the previous (rotated-out) master-key backup. */
+    @GET("key-backup/previous")
+    suspend fun previousKeyBackup(
+        @Header("Authorization") bearer: String,
+    ): Response<KeyBackupResponse>
+
+    /** The previous envelope itself — the rollback target when the newest won't unwrap. */
+    @Streaming
+    @GET("key-backup/previous/blob")
+    suspend fun previousKeyBackupBlob(
+        @Header("Authorization") bearer: String,
+    ): Response<ResponseBody>
+
     /** Debug helper: how the server resolves a Range header. */
     @GET("stream/{messageId}/describe")
     suspend fun describeRange(
