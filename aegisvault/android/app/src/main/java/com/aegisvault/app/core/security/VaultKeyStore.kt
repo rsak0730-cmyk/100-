@@ -40,14 +40,40 @@ class VaultKeyStore(context: Context) {
     val isInitialised: Boolean
         get() = prefs.contains(KEY_WRAPPED) && prefs.contains(KEY_SALT)
 
+    /** Result of a definitive vault-presence read (see [vaultPresence]). */
+    enum class VaultPresence { PRESENT, ABSENT, UNKNOWN }
+
+    /**
+     * Definitive presence read for auth-state resolution. ABSENT means the
+     * store was read successfully and holds no vault; UNKNOWN covers both
+     * read failures and a half-written vault (wrapped key without its salt,
+     * or vice versa), which must never be mistaken for a fresh install.
+     */
+    fun vaultPresence(): VaultPresence = try {
+        val wrapped = prefs.contains(KEY_WRAPPED)
+        val salt = prefs.contains(KEY_SALT)
+        when {
+            wrapped && salt -> VaultPresence.PRESENT
+            !wrapped && !salt -> VaultPresence.ABSENT
+            else -> VaultPresence.UNKNOWN
+        }
+    } catch (e: Exception) {
+        Log.w(TAG, "vault presence read failed", e)
+        VaultPresence.UNKNOWN
+    }
+
     fun saveVault(pin: CharArray, vaultKey: ByteArray) {
         val salt = VaultCryptoEngine.newSalt()
         val wrapped = VaultCryptoEngine.wrapVaultKey(pin, salt, vaultKey)
-        prefs.edit()
+        // commit(), not apply(): the wrapped key must survive process death
+        // the moment setup completes. An async apply() lost to a kill in that
+        // window made a just-created vault vanish on the next cold start.
+        val saved = prefs.edit()
             .putString(KEY_SALT, encode(salt))
             .putString(KEY_WRAPPED, encode(wrapped))
             .putInt(KEY_ITERATIONS, VaultCryptoEngine.PBKDF2_ITERATIONS)
-            .apply()
+            .commit()
+        check(saved) { "Secure storage refused the wrapped vault key" }
     }
 
     /** Re-wraps the existing vault key under a new PIN. */
@@ -102,7 +128,8 @@ class VaultKeyStore(context: Context) {
 
     /** Destroys the vault (wipes wrapped key + salt). Files become unreadable. */
     fun wipe() {
-        prefs.edit().clear().apply()
+        runCatching { prefs.edit().clear().commit() }
+            .onFailure { Log.w(TAG, "vault wipe not persisted synchronously", it) }
     }
 
     private fun encode(bytes: ByteArray): String = Base64.encodeToString(bytes, Base64.NO_WRAP)

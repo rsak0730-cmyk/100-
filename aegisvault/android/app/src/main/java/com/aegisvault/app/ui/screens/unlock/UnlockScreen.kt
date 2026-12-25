@@ -76,6 +76,7 @@ fun UnlockScreen(
     onRestoreWithRecovery: (recoveryKey: String, newPin: String, serverSecret: String) -> Unit,
     onCreateAnyway: (pin: String) -> Unit,
     onDismissRecoveryKey: () -> Unit,
+    onRetryAuthInit: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val palette = NeumTheme.colors
@@ -99,7 +100,7 @@ fun UnlockScreen(
     val shakeSpec = remember { shakeKeyframes() }
 
     val settingUp = state.needsSetup
-    val busy = state.isBusy
+    val busy = state.isBusy || state.phase == AuthPhase.INITIALIZING
 
     // Shake on error: a short, decaying horizontal wobble reads as "rejected"
     // without a dialog the user has to dismiss.
@@ -110,6 +111,7 @@ fun UnlockScreen(
     }
 
     fun submit() {
+        if (busy) return
         if (settingUp) {
             when {
                 pin.length < 6 -> return
@@ -155,7 +157,11 @@ fun UnlockScreen(
         Spacer(Modifier.height(10.dp))
 
         ShimmerText(
-            text = if (settingUp) "Create your vault" else "Welcome back",
+            text = when (state.phase) {
+                AuthPhase.INITIALIZING -> "Opening your vault…"
+                AuthPhase.ERROR -> "Vault unavailable"
+                else -> if (settingUp) "Create your vault" else "Welcome back"
+            },
             style = MaterialTheme.typography.headlineLarge,
             modifier = Modifier.fillMaxWidth(),
         )
@@ -343,6 +349,33 @@ fun UnlockScreen(
                         text = "Create a new vault anyway",
                         onClick = { onCreateAnyway(pin) },
                         enabled = pin.length >= 6 && !busy,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+            }
+        }
+
+        // --- secure-storage error: never offer setup from here ----------
+        if (state.phase == AuthPhase.ERROR) {
+            Spacer(Modifier.height(16.dp))
+            NeumSurface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(16.dp),
+                elevation = 8.dp,
+            ) {
+                Column(Modifier.padding(16.dp)) {
+                    Text(
+                        text = state.authError
+                            ?: "Your vault's secure storage could not be read.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = palette.danger,
+                        modifier = Modifier.fillMaxWidth(),
+                        textAlign = TextAlign.Center,
+                    )
+                    Spacer(Modifier.height(14.dp))
+                    NeumButton(
+                        text = "Try again",
+                        onClick = onRetryAuthInit,
                         modifier = Modifier.fillMaxWidth(),
                     )
                 }

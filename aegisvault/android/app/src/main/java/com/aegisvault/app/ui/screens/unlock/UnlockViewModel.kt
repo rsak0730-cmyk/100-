@@ -5,6 +5,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.aegisvault.app.core.crypto.VaultCryptoEngine
 import com.aegisvault.app.core.security.MasterKeyBackup
+import com.aegisvault.app.core.security.VaultKeyStore
 import com.aegisvault.app.domain.backup.isNoBackup
 import com.aegisvault.app.core.security.VaultSession
 import com.aegisvault.app.data.remote.VaultApi
@@ -24,6 +25,59 @@ import kotlinx.coroutines.withContext
  *  - the PIN CharArray is wiped after derivation
  *  - the vault key is handed to [VaultSession] which owns its lifetime
  */
+/** Authentication lifecycle phase driving the unlock/setup screen. */
+enum class AuthPhase {
+    /** Secure-storage presence is still being resolved; never show setup yet. */
+    INITIALIZING,
+
+    /** A vault exists locally and awaits PIN/biometric unlock. */
+    LOCKED,
+
+    /** No local vault exists (stable read) — first-run setup may proceed. */
+    SETUP_REQUIRED,
+
+    /** The server probe found an existing vault/backup; restore offered first. */
+    RECOVERY_REQUIRED,
+
+    /** Vault key is in memory and the session is open. */
+    UNLOCKED,
+
+    /** Secure storage could not be read; retry is offered, setup never is. */
+    ERROR,
+}
+
+/**
+ * Polls [read] until the answer is trustworthy. PRESENT wins immediately;
+ * ABSENT must repeat [absentStreakToAccept] times in a row (a still-loading
+ * prefs file can transiently read empty — that false ABSENT is exactly what
+ * used to open the setup screen over a live vault); UNKNOWN reads reset the
+ * streak and, if nothing decisive arrives within [attempts], are returned
+ * as UNKNOWN so the caller can surface an error instead of guessing.
+ */
+internal fun pollVaultPresence(
+    read: () -> VaultKeyStore.VaultPresence,
+    attempts: Int = 25,
+    absentStreakToAccept: Int = 3,
+    sleepMs: Long = 100L,
+    sleeper: (Long) -> Unit = { Thread.sleep(it) },
+): VaultKeyStore.VaultPresence {
+    var absentStreak = 0
+    var last = VaultKeyStore.VaultPresence.UNKNOWN
+    repeat(attempts) {
+        last = runCatching { read() }.getOrDefault(VaultKeyStore.VaultPresence.UNKNOWN)
+        when (last) {
+            VaultKeyStore.VaultPresence.PRESENT -> return last
+            VaultKeyStore.VaultPresence.ABSENT -> {
+                absentStreak++
+                if (absentStreak >= absentStreakToAccept) return last
+            }
+            VaultKeyStore.VaultPresence.UNKNOWN -> absentStreak = 0
+        }
+        sleeper(sleepMs)
+    }
+    return last
+}
+
 class UnlockViewModel(private val container: AppContainer) : ViewModel() {
 
 
@@ -35,6 +89,10 @@ class UnlockViewModel(private val container: AppContainer) : ViewModel() {
         val biometricAvailable: Boolean = false,
         val biometricEnrolled: Boolean = false,
         val unlocked: Boolean = false,
+        /** Authoritative authentication phase (see [AuthPhase]). */
+        val phase: AuthPhase = AuthPhase.INITIALIZING,
+        /** Set only in [AuthPhase.ERROR]: why secure storage could not be read. */
+        val authError: String? = null,
         /** One-time recovery key to show after setup; cleared on dismiss. */
         val recoveryKeyToShow: String? = null,
         /** Non-fatal setup note: vault created but its key backup failed. */
@@ -62,11 +120,50 @@ class UnlockViewModel(private val container: AppContainer) : ViewModel() {
     val state: StateFlow<UiState> = _state.asStateFlow()
 
     init {
-        _state.value = UiState(
-            needsSetup = !keyStore.isInitialised,
-            biometricAvailable = false,
-            biometricEnrolled = keyStore.hasBiometricCache(),
-        )
+        resolveAuthPhase()
+    }
+
+    /**
+     * Resolves the initial authentication phase from secure storage.
+     *
+     * This is the fix for the intermittent "existing vault opens the setup
+     * screen" bug: a storage read that transiently fails or reports empty
+     * was mapped straight to setup — over a live vault. Presence is now
+     * polled on IO (see [pollVaultPresence]); only a *stable* ABSENT read
+     * means a genuinely new install, and an unreadable store lands in
+     * [AuthPhase.ERROR] with a retry instead of ever offering setup.
+     */
+    private fun resolveAuthPhase() {
+        viewModelScope.launch {
+            val presence = withContext(Dispatchers.IO) {
+                pollVaultPresence(read = { keyStore.vaultPresence() })
+            }
+            _state.value = when (presence) {
+                VaultKeyStore.VaultPresence.PRESENT -> UiState(
+                    phase = AuthPhase.LOCKED,
+                    biometricEnrolled = runCatching { keyStore.hasBiometricCache() }
+                        .getOrDefault(false),
+                )
+                VaultKeyStore.VaultPresence.ABSENT -> UiState(
+                    phase = AuthPhase.SETUP_REQUIRED,
+                    needsSetup = true,
+                )
+                VaultKeyStore.VaultPresence.UNKNOWN -> UiState(
+                    phase = AuthPhase.ERROR,
+                    needsSetup = false,
+                    authError = "Your vault's secure storage could not be read. " +
+                        "Your files are not affected — tap Try again. If this keeps " +
+                        "happening, do not create a new vault.",
+                )
+            }
+        }
+    }
+
+    /** Re-runs phase resolution after [AuthPhase.ERROR]. */
+    fun retryAuthInit() {
+        if (_state.value.phase != AuthPhase.ERROR) return
+        _state.value = _state.value.copy(phase = AuthPhase.INITIALIZING, authError = null)
+        resolveAuthPhase()
     }
 
     fun setBiometricAvailability(available: Boolean) {
@@ -99,6 +196,7 @@ class UnlockViewModel(private val container: AppContainer) : ViewModel() {
                 if (probe == Probe.HAS_BACKUP || probe == Probe.HAS_VAULT_NO_BACKUP) {
                     _state.value = _state.value.copy(
                         isBusy = false,
+                        phase = AuthPhase.RECOVERY_REQUIRED,
                         existingVaultOnServer = true,
                         existingVaultHasBackup = probe == Probe.HAS_BACKUP,
                     )
@@ -144,7 +242,7 @@ class UnlockViewModel(private val container: AppContainer) : ViewModel() {
             bindRepository()
             _state.value = _state.value.copy(
                 isBusy = false,
-                unlocked = true,
+                unlocked = true, phase = AuthPhase.UNLOCKED,
                 needsSetup = false,
                 existingVaultOnServer = false,
             )
@@ -310,7 +408,7 @@ class UnlockViewModel(private val container: AppContainer) : ViewModel() {
         withContext(Dispatchers.IO) { runCatching { container.repository.restoreNames() } }
         _state.value = _state.value.copy(
             isBusy = false,
-            unlocked = true,
+            unlocked = true, phase = AuthPhase.UNLOCKED,
             needsSetup = false,
             existingVaultOnServer = false,
         )
@@ -445,7 +543,7 @@ class UnlockViewModel(private val container: AppContainer) : ViewModel() {
                 // decrypt any real row, and reading the index at all would show
                 // the real library's ciphertext. The decoy opens empty.
                 session.keysOrNull()?.metaKey?.let(container.repository::bindDecoy)
-                _state.value = _state.value.copy(isBusy = false, unlocked = true, error = null)
+                _state.value = _state.value.copy(isBusy = false, unlocked = true, phase = AuthPhase.UNLOCKED, error = null)
                 return@launch
             }
 
@@ -473,7 +571,7 @@ class UnlockViewModel(private val container: AppContainer) : ViewModel() {
             if (container.settings.biometricUnlock) {
                 session.keysOrNull()?.vaultKey?.let(keyStore::cacheForBiometrics)
             }
-            _state.value = _state.value.copy(isBusy = false, unlocked = true, error = null)
+            _state.value = _state.value.copy(isBusy = false, unlocked = true, phase = AuthPhase.UNLOCKED, error = null)
         }
     }
 
@@ -489,7 +587,7 @@ class UnlockViewModel(private val container: AppContainer) : ViewModel() {
         viewModelScope.launch(Dispatchers.IO) {
             runCatching { container.repository.restoreNames() }
         }
-        _state.value = _state.value.copy(unlocked = true, error = null)
+        _state.value = _state.value.copy(unlocked = true, phase = AuthPhase.UNLOCKED, error = null)
     }
 
     /**
@@ -525,7 +623,14 @@ class UnlockViewModel(private val container: AppContainer) : ViewModel() {
         viewModelScope.launch(Dispatchers.IO) {
             runCatching { container.repository.purgePlaintext() }
         }
-        _state.value = _state.value.copy(unlocked = false)
+        _state.value = _state.value.copy(
+            unlocked = false,
+            phase = if (_state.value.phase == AuthPhase.UNLOCKED) {
+                AuthPhase.LOCKED
+            } else {
+                _state.value.phase
+            },
+        )
     }
 
     fun clearError() {
@@ -542,7 +647,7 @@ class UnlockViewModel(private val container: AppContainer) : ViewModel() {
         keyStore.wipe()
         session.lock()
         container.repository.unbind()
-        _state.value = UiState(needsSetup = true)
+        _state.value = UiState(phase = AuthPhase.SETUP_REQUIRED, needsSetup = true)
     }
 
     private fun performBusy(block: suspend () -> Unit) {
@@ -551,7 +656,7 @@ class UnlockViewModel(private val container: AppContainer) : ViewModel() {
             try {
                 block()
                 bindRepository()
-                _state.value = _state.value.copy(isBusy = false, unlocked = true)
+                _state.value = _state.value.copy(isBusy = false, unlocked = true, phase = AuthPhase.UNLOCKED)
             } catch (t: Throwable) {
                 _state.value = _state.value.copy(isBusy = false, error = t.message ?: "Failed")
             }

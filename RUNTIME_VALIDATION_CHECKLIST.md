@@ -1,0 +1,56 @@
+# TELEVAULT — Runtime Validation Checklist
+
+Everything here requires a physical device/emulator, a live bridge with real
+Telegram credentials, or both. **Sandbox status (2026-12-25): no JDK, no
+Android SDK, no emulator, no device, no Telegram credentials** — every item
+below is therefore BLOCKED / NOT RUNTIME VERIFIED. Automated substitutes
+(JVM tests, server tests, CI builds) are noted where they exist; they do not
+upgrade these items to verified.
+
+## Key recovery & auth state (Phase 1)
+
+- [ ] BLOCKED — Physical reinstall restore: uninstall → reinstall → restore
+      by password → previously uploaded file opens.
+- [ ] BLOCKED — Same, restore by recovery key (no PIN known).
+- [ ] BLOCKED — Wrong password / wrong recovery key on restore: fails
+      cleanly, no new vault created, no local state written.
+- [ ] BLOCKED — Cold start repeatedly (10×): never lands on setup with an
+      existing vault (the intermittent bug).
+- [ ] BLOCKED — Background → auto-lock → return: LOCKED phase, PIN unlocks.
+- [ ] BLOCKED — Configuration change (rotation) mid-unlock/setup.
+- [ ] BLOCKED — Airplane-mode first unlock after update: migration defers,
+      retries on next online unlock, PIN unlock unaffected offline.
+- [ ] BLOCKED — PIN change → reinstall → restore with new PIN works, old
+      PIN rejected.
+- Automated substitutes: `MasterKeyBackupTest` (envelope, rewrap, legacy
+  decryption), `AuthPhasePolicyTest` (presence policy), server suite 166/166
+  incl. `keyBackup.test.js`, GitHub Actions Android+backend builds.
+
+## Transfers & storage (Phases 2–3)
+
+- [ ] BLOCKED — Real Telegram upload/download round-trip (incl. >1.9 GB split).
+- [ ] BLOCKED — 100 mixed files upload; thumbnails render (B1).
+- [ ] BLOCKED — 10 simultaneous uploads + 10 downloads; queueing beyond cap.
+- [ ] BLOCKED — Network interruption mid-transfer; force-stop; device
+      restart mid-transfer; safe resume/restart behaviour.
+- [ ] BLOCKED — Channel-miss streaming no longer deletes the DB row (B3).
+- [ ] BLOCKED — Slow network / limited storage / battery-restricted
+      background behaviour.
+
+## Gallery, web, misc (Phases 4–10)
+
+- [ ] BLOCKED — Hundreds of thumbnails: scroll perf on mid-range hardware.
+- [ ] BLOCKED — Seekable encrypted video playback; PiP; background audio.
+- [ ] BLOCKED — Theme switching during active transfers.
+- [ ] BLOCKED — Android ↔ web sync against one bridge (Phase 9, not built).
+- [ ] BLOCKED — Bridge deployed from this branch (Render pin still points
+      at `arena/a06d99f3-100`; needs owner action).
+
+## How to run these
+
+1. Install `app-debug.apk` from the `apk-latest` GitHub release.
+2. Point the app at a bridge deployed from `arena/6a310c89-100` (fix the
+   Render branch pin first) with real Telegram credentials configured.
+3. Work through the Phase 1 list first; record device model/Android version
+   per item and flip statuses in `FEATURE_IMPLEMENTATION_TRACKER.md` only
+   with that evidence attached.

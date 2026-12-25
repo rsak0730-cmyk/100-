@@ -357,6 +357,7 @@ fun AegisNavHost(
                         unlockViewModel.createVault(pin, forceNewKey = true)
                     },
                     onDismissRecoveryKey = unlockViewModel::dismissRecoveryKey,
+                    onRetryAuthInit = unlockViewModel::retryAuthInit,
                 )
                 LaunchedEffect(unlockState.unlocked) {
                     if (unlockState.unlocked) {

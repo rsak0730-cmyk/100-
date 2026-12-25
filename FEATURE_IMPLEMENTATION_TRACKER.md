@@ -1,0 +1,127 @@
+# TELEVAULT — Feature Implementation Tracker
+
+Deduplicated feature list merged from both roadmaps (~150 proposals → grouped
+below; duplicates merged, unique items preserved). Statuses:
+PLANNED · IN PROGRESS · IMPLEMENTED · TESTED LOCALLY · CI VERIFIED ·
+RUNTIME VERIFIED · BLOCKED · DEFERRED.
+
+Last updated: 2026-12-25 · Branch `arena/6a310c89-100` @ `587bcbf` + auth-phase commit.
+
+## Shipped & verified (automated)
+
+| Feature | Status | Evidence |
+|---|---|---|
+| Material 3 flat theme, System/Light/Dark | CI VERIFIED | `ddd85cb`, CI success, theme/contrast JVM tests |
+| Upload crash-safety (expired URI grants, provider failures) | CI VERIFIED | `2441b69`, `UploadResolveTest` ×8 |
+| Encrypted index backup/restore (metaKey) | CI VERIFIED | pre-existing; `backup.test.js` green |
+| Remote master-key envelope (Argon2id + AES-256-GCM, versioned) | CI VERIFIED | `67de951`+fixes; `MasterKeyBackupTest`; server 166/166 |
+| Reinstall restore by password / recovery key | CI VERIFIED (automated) | JVM legacy-decryption test; device: RUNTIME PENDING |
+| Setup guard (existing-vault probe, no silent new key) | CI VERIFIED (automated) | code + JVM/unit coverage; device: PENDING |
+| PIN-change rewrap of same master key (local + remote) | CI VERIFIED (automated) | `rewrapPassword` tests |
+| Auth phases + polled presence + `commit()` key saves | IMPLEMENTED | this commit; `AuthPhasePolicyTest` ×6; device: PENDING |
+| Optional recovery key (Settings, shown once) | CI VERIFIED (automated) | create/rotate/restore paths unit-tested |
+
+Exact counts will be replaced by CI-verified numbers after the auth-phase
+commit's runs complete; do not treat this file as runtime evidence.
+
+## Phase 1 — remaining
+
+| Feature | Status | Notes |
+|---|---|---|
+| Dedicated backend record for key backup (`vault_key_backup`) | PLANNED | Server-side; Telegram copy kept as fallback |
+| Transactional migration w/ previous-version retention | PLANNED | Pairs with record above |
+| Cold-start/background/config-change auth matrix | BLOCKED | Needs device/emulator |
+
+## Phase 2 — storage reliability (B1–B5, S4)
+
+| Feature | Status |
+|---|---|
+| Thumbnail GCM decrypt on display (B1) | PLANNED |
+| Large-file split send + metadata fields (B2) | PLANNED |
+| Split reassembly in download/viewer/player/SAF (B2) | PLANNED |
+| Channel-aware streaming; stop row deletion on lookup miss (B3) | PLANNED |
+| Sync pagination >500 (B4) | PLANNED |
+| Schema drift reconciliation (boot DDL vs schema.sql) | PLANNED |
+| Payload integrity verification (B5/S4) | PLANNED |
+| Legacy-file compatibility + corruption errors | PLANNED |
+
+## Phase 3 — transfers
+
+| Feature | Status |
+|---|---|
+| Bottom nav: remove Settings/Lock, top-bar icons, Downloads tab | PLANNED |
+| Persistent engine ≤10 up / ≤10 down, queue beyond cap | PLANNED |
+| Per-transfer progress %, speed, ETA, cancel, retry, pause/resume | PLANNED |
+| Duplicate-transfer prevention; restart-safe intent (resume post-unlock) | PLANNED |
+| Wi-Fi-only / charging-only / bandwidth preferences | PLANNED |
+| Completed/failed history, empty/error states | PLANNED |
+
+## Phase 4 — quality
+
+| Feature | Status |
+|---|---|
+| Low/Medium/High/Original (image/video), Original preserved byte-exact | PLANNED |
+| Explicit download/export transcode; size estimates; Settings default | PLANNED |
+| Unsupported-format reporting | PLANNED |
+
+## Phase 5 — gallery/media
+
+Thumbnail grid + correct thumbnail crypto · lazy load/pagination ·
+memory+disk cache · thumb-size config · timeline grouping · immersive
+viewer + swipe + pinch zoom · seekable encrypted video · PiP · background
+audio + artwork · PDF/document previews · skeletons/empty/error states ·
+accessibility. **All PLANNED.**
+
+## Phase 6 — file management & discovery
+
+Folders/subfolders · rename/move/copy/delete · multi-select + bulk/batch
+rename · drag-and-drop (where supported) · sorting · global + advanced
+search · custom tags · favorites/pinned/recent · smart folders · large-file
+finder · duplicate detection (flag-only) · similar-image (feasible subset) ·
+auto-categories · recycle bin + retention config · storage analytics ·
+file properties/encryption info · version history (where architecture
+permits). **All PLANNED.**
+
+## Phase 7 — security hardening
+
+Biometric polish · auto-lock timer config · screenshot protection ·
+folder protection · device management + session revocation · security
+activity history · recovery-readiness indicator · irreversible-action
+warnings · clipboard clearing · TLS verification fix **S3** · CORS
+restriction **S6** · rate limiting · input validation · log redaction ·
+release-signing readiness **S7** · dependency audit. **All PLANNED.**
+(Explicitly out of scope: public registration, subscriptions, multi-user.)
+
+## Phase 8 — personalization, backup, onboarding
+
+Camera auto-backup · selectable folders · Wi-Fi-only · dedupe · backup
+history · grid/list + thumbnail-size prefs · custom accents · Home
+customization · compact/comfortable layouts · diagnostics · onboarding +
+recovery checklist · storage-health dashboard · transfer stats ·
+post-update compatibility checks · changelog screen. **All PLANNED.**
+
+## Phase 9 — web client
+
+Single-owner auth · browser key recovery (WebCrypto) · browse/search ·
+upload/download + progress · thumbnails/previews/streaming · favorites/
+recent · file ops · dashboard · cross-device sync · session revocation ·
+responsive + themes · keyboard accessibility. **All PLANNED.**
+(Showroom at repo root is unrelated and untouched.)
+
+## Phase 10 — optimization & release prep
+
+Incremental sync · query/index tuning · streaming · cache tuning · leak &
+lifecycle pass · retry/timeout tuning · consistency checks & diagnostics ·
+accessibility pass · Android/web compat review · deployment docs ·
+APK/dependency review · full-matrix final test pass. **All PLANNED.**
+No production publish / destructive DB ops without explicit authorization.
+
+## Known limitations (honest, permanent unless noted)
+
+- Files sealed under a destroyed master key (pre-backup reinstalls, other
+  devices) are **unrecoverable** — by design; never fabricated around.
+- Password-wrap recovery strength is bounded by PIN entropy; Argon2id cost
+  is the brake. Recovery key removes the bound; guard it like a seed phrase.
+- Shared Bearer secret = total access (S1) — accepted single-owner model,
+  hardening tracked in Phase 7.
+- Bridge deploy blocked on Render branch pin (`arena/a06d99f3-100`).
