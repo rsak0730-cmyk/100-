@@ -5,7 +5,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.aegisvault.app.core.crypto.VaultCryptoEngine
 import com.aegisvault.app.core.security.MasterKeyBackup
-import com.aegisvault.app.domain.backup.MasterKeyBackupService.isNoBackup
+import com.aegisvault.app.domain.backup.isNoBackup
 import com.aegisvault.app.core.security.VaultSession
 import com.aegisvault.app.data.remote.VaultApi
 import com.aegisvault.app.di.AppContainer

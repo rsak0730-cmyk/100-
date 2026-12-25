@@ -603,7 +603,8 @@ class SettingsViewModel(private val container: AppContainer) : ViewModel() {
                 val result = container.masterKeyBackup.replaceRecoveryAndUpload(
                     existingJson, vaultKeyCopy, raw,
                 )
-                if (result is ApiResult.Success) {
+                when (result) {
+                    is ApiResult.Success -> {
                     // Only vouch for "backed up" locally when the stored
                     // envelope also carries a password wrap; a recovery-only
                     // envelope is completed by the unlock-time migration.
@@ -617,12 +618,14 @@ class SettingsViewModel(private val container: AppContainer) : ViewModel() {
                             "safe — it is shown only once.",
                         showRecoveryKeyOnce = text,
                     )
-                } else {
-                    _state.value = _state.value.copy(
-                        recoveryKeyInProgress = false,
-                        recoveryKeyFailed = true,
-                        recoveryKeyStatus = result.message,
-                    )
+                    }
+                    is ApiResult.Failure -> {
+                        _state.value = _state.value.copy(
+                            recoveryKeyInProgress = false,
+                            recoveryKeyFailed = true,
+                            recoveryKeyStatus = result.message,
+                        )
+                    }
                 }
             } catch (t: Throwable) {
                 if (t is kotlinx.coroutines.CancellationException) throw t

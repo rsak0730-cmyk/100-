@@ -151,9 +151,8 @@ class MasterKeyBackupService(
         ApiResult.Success(String(bytes, Charsets.UTF_8))
     }
 
-    companion object {
-        /** True when a failure means "the server has no key backup stored". */
-        fun ApiResult<*>.isNoBackup(): Boolean =
-            this is ApiResult.Failure && (status == 404 || code == "NO_KEY_BACKUP")
-    }
 }
+
+/** True when a failure means "the server has no key backup stored". */
+fun ApiResult<*>.isNoBackup(): Boolean =
+    this is ApiResult.Failure && (status == 404 || code == "NO_KEY_BACKUP")
