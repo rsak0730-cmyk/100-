@@ -64,8 +64,18 @@ class UploadEngineTest {
     private fun stageOf(id: Long): UploadStage? =
         tracker.entries.value.firstOrNull { it.id == id }?.stage
 
+    private fun dump(id: Long): String =
+        tracker.entries.value.firstOrNull { it.id == id }
+            ?.let { "stage=${it.stage} fraction=${it.fraction} error=${it.error} steps=${it.steps.map { s -> s.label }}" }
+            ?: "entry missing" 
+
     private fun awaitDone(deferred: CompletableDeferred<BatchSummary>): BatchSummary =
-        runBlocking { withTimeout(10_000) { deferred.await() } }
+        try {
+            runBlocking { withTimeout(10_000) { deferred.await() } }
+        } catch (e: Exception) {
+            fail<BatchSummary>("batch never completed; entries=${tracker.entries.value}")
+            throw e
+        }
 
     private fun awaitCondition(timeoutMs: Long = 10_000, cond: () -> Boolean) {
         val deadline = System.currentTimeMillis() + timeoutMs
@@ -184,15 +194,17 @@ class UploadEngineTest {
         )
         runBlocking { withTimeout(10_000) { entered.await() } }
 
-        assertTrue(engine.cancel(id))
+        assertTrue("cancel must find the running entry (${dump(id)})", engine.cancel(id))
         val summary = awaitDone(done)
-        assertEquals(1, summary.cancelledCount)
-        assertEquals(0, summary.failedCount)
-        assertEquals(UploadStage.CANCELLED, stageOf(id))
+        assertEquals("summary=${summary} entry: ${dump(id)}", 1, summary.cancelledCount)
+        assertEquals("summary=${summary} entry: ${dump(id)}", 0, summary.failedCount)
+        assertEquals("entry: ${dump(id)}", UploadStage.CANCELLED, stageOf(id))
 
         // Payload retained: retry re-runs under a fresh, open gate.
-        assertTrue(engine.retry(id))
+        assertTrue("retry must accept a cancelled entry (${dump(id)})", engine.retry(id))
+        assertEquals("entry after retry(): ${dump(id)}", UploadStage.QUEUED, stageOf(id))
         awaitCondition { stageOf(id) == UploadStage.DONE }
+        assertEquals("entry: ${dump(id)}", UploadStage.DONE, stageOf(id))
     }
 
     @Test
