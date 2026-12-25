@@ -72,6 +72,9 @@ export class FileVaultStore {
       thumb_iv_hex: input.thumb_iv_hex ?? null,
       tg_message_id: input.tg_message_id,
       thumb_message_id: input.thumb_message_id ?? null,
+      part_index: input.part_index ?? null,
+      total_parts: input.total_parts ?? null,
+      channel_id: input.channel_id ?? null,
       created_at: now,
       updated_at: now,
     };

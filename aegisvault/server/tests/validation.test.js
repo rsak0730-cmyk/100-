@@ -8,6 +8,8 @@ import {
   normaliseFolderId,
   normaliseIvHex,
   normaliseMimeType,
+  normalisePartIndex,
+  normaliseTotalParts,
   normalisePatch,
   normaliseSizeBytes,
   normaliseTags,
@@ -74,4 +76,25 @@ test('patch requires at least one mutable field', () => {
   assert.deepEqual(normalisePatch({ category: 'docs' }), { category: 'DOCS' });
   assert.throws(() => normalisePatch({}), /at least one/);
   assert.throws(() => normalisePatch({ mime_type: 'x/y' }), /at least one/);
+});
+
+test('split fields: absent means unsplit (null)', () => {
+  assert.equal(normalisePartIndex(undefined), null);
+  assert.equal(normalisePartIndex(''), null);
+  assert.equal(normaliseTotalParts(null), null);
+  assert.equal(normaliseTotalParts(undefined), null);
+});
+
+test('split fields: parses integers from form strings', () => {
+  assert.equal(normalisePartIndex('0'), 0);
+  assert.equal(normalisePartIndex('2'), 2);
+  assert.equal(normaliseTotalParts('5'), 5);
+});
+
+test('split fields: rejects out-of-range values', () => {
+  assert.throws(() => normalisePartIndex('-1'));
+  assert.throws(() => normalisePartIndex('1.5'));
+  assert.throws(() => normalisePartIndex('nope'));
+  assert.throws(() => normaliseTotalParts('0'));
+  assert.throws(() => normaliseTotalParts('-2'));
 });

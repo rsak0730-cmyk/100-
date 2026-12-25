@@ -76,20 +76,29 @@ export class SupabaseVaultStore {
   }
 
   async create(input) {
+    const payload = {
+      encrypted_name: input.encrypted_name,
+      category: input.category,
+      folder_id: input.folder_id ?? null,
+      tags: input.tags ?? [],
+      mime_type: input.mime_type,
+      size_bytes: input.size_bytes,
+      iv_hex: input.iv_hex,
+      thumb_iv_hex: input.thumb_iv_hex ?? null,
+      tg_message_id: input.tg_message_id,
+      thumb_message_id: input.thumb_message_id ?? null,
+    };
+    // Split linkage is sent only when present: deployments whose table
+    // predates the part_index/total_parts columns (see schema.sql) must keep
+    // accepting ordinary unsplit uploads, and PostgREST rejects unknown keys.
+    // Pairing/consistency are already validated in routes/upload.js.
+    if (input.part_index != null || input.total_parts != null) {
+      payload.part_index = input.part_index ?? null;
+      payload.total_parts = input.total_parts ?? null;
+    }
     const { data, error } = await this.client
       .from(TABLE)
-      .insert({
-        encrypted_name: input.encrypted_name,
-        category: input.category,
-        folder_id: input.folder_id ?? null,
-        tags: input.tags ?? [],
-        mime_type: input.mime_type,
-        size_bytes: input.size_bytes,
-        iv_hex: input.iv_hex,
-        thumb_iv_hex: input.thumb_iv_hex ?? null,
-        tg_message_id: input.tg_message_id,
-        thumb_message_id: input.thumb_message_id ?? null,
-      })
+      .insert(payload)
       .select('*')
       .single();
     if (error) throw this.translate(error, 'insert');

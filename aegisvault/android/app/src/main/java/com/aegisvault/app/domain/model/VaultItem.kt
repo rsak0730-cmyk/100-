@@ -28,9 +28,26 @@ data class VaultItem(
     val album: String? = null,
     val durationMs: Long = 0L,
     val playlistId: String? = null,
+    /** 0-based split position; null when the file was uploaded whole. */
+    val partIndex: Int? = null,
+    /** Total parts of a split upload; null when uploaded whole. */
+    val totalParts: Int? = null,
+    /** UUID linking the parts of one split upload (read from encrypted metadata). */
+    val groupId: String? = null,
 ) {
     val extension: String
         get() = displayName.substringAfterLast('.', "").lowercase()
+
+    /**
+     * True when this row is one part of a split (> 1.9 GB) upload. Such a row is
+     * not a file by itself: downloads resolve the whole group via [SplitGroups]
+     * and decrypt the parts back into one plaintext stream.
+     */
+    val isSplitPart: Boolean
+        get() {
+            val total = totalParts
+            return partIndex != null && total != null && total > 1
+        }
 
     val isPlayable: Boolean
         get() = category == VaultCategory.VIDEOS || category == VaultCategory.MUSIC

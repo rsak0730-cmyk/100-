@@ -77,11 +77,20 @@ class DownloadViewModel(private val container: AppContainer) : ViewModel() {
 
         jobs[item.id] = viewModelScope.launch {
             try {
-                val result = container.downloader.download(
-                    messageId = item.tgMessageId,
-                    ivHex = item.ivHex,
+                // Split uploads reassemble here: every part is fetched and
+                // decrypted in order into the one plaintext file. An
+                // incomplete group throws and lands in Failed below instead
+                // of producing a truncated download.
+                val parts = container.repository.splitGroupOf(item)
+                update(
+                    item.id,
+                    Status.Running(initialProgress(item, parts.sumOf { it.sizeBytes })),
+                )
+                val result = container.downloader.downloadParts(
+                    parts = parts.map { part ->
+                        VaultDownloader.PartRef(part.tgMessageId, part.ivHex, part.sizeBytes)
+                    },
                     aesKey = keys.aesKey,
-                    totalBytes = item.sizeBytes,
                     fileName = item.displayName,
                     mimeType = mime,
                     bearerProvider = { "Bearer ${container.settings.apiSecret}" },
@@ -137,11 +146,12 @@ class DownloadViewModel(private val container: AppContainer) : ViewModel() {
                     fraction = completed.toFloat() / items.size,
                 )
                 try {
-                    val result = container.downloader.download(
-                        messageId = item.tgMessageId,
-                        ivHex = item.ivHex,
+                    val parts = container.repository.splitGroupOf(item)
+                    val result = container.downloader.downloadParts(
+                        parts = parts.map { part ->
+                            VaultDownloader.PartRef(part.tgMessageId, part.ivHex, part.sizeBytes)
+                        },
                         aesKey = keys.aesKey,
-                        totalBytes = item.sizeBytes,
                         fileName = item.displayName,
                         mimeType = container.downloader.mimeFor(item.displayName, item.mimeType),
                         bearerProvider = { "Bearer ${container.settings.apiSecret}" },
@@ -208,9 +218,10 @@ class DownloadViewModel(private val container: AppContainer) : ViewModel() {
         _statuses.value = _statuses.value.toMutableMap().apply { put(itemId, status) }
     }
 
-    private fun initialProgress(item: VaultItem) = VaultDownloader.Progress(
+    private fun initialProgress(item: VaultItem, totalBytes: Long = item.sizeBytes) =
+        VaultDownloader.Progress(
         bytesWritten = 0,
-        totalBytes = item.sizeBytes,
+        totalBytes = totalBytes,
         fraction = 0f,
         bytesPerSecond = 0,
         fileName = item.displayName,

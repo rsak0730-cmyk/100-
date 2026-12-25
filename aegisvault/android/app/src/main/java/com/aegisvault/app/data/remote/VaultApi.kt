@@ -122,6 +122,10 @@ interface VaultApi {
         @Part("size_bytes") sizeBytes: RequestBody,
         @Part("iv_hex") ivHex: RequestBody,
         @Part("thumb_iv_hex") thumbIvHex: RequestBody?,
+        /** 0-based position within a split upload; null when sent whole. */
+        @Part("part_index") partIndex: RequestBody?,
+        /** Total parts of a split upload; null when sent whole. Pair with [partIndex]. */
+        @Part("total_parts") totalParts: RequestBody?,
     ): Response<ItemResponse>
 
     /** Range-capable ciphertext stream; used by the custom ExoPlayer source. */

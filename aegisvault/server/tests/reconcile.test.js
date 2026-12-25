@@ -4,7 +4,9 @@
  * The metadata lives in Supabase and the bytes in Telegram, so a message deleted from
  * the channel left a row that still listed an item whose every open was a 502, forever.
  * The app kept re-requesting its thumbnail on every refresh. These pin the two ways the
- * server now notices: an explicit reconcile, and a stream request for a vanished message.
+ * server notices: an explicit reconcile. A stream request for a vanished message answers
+ * 410 but deliberately keeps the row — a lookup miss can be transient (wrong channel,
+ * lost session), and the row is the only pointer to the file.
  */
 import { test, describe, after } from 'node:test';
 import assert from 'node:assert/strict';
@@ -110,8 +112,9 @@ describe('items deleted from the Telegram channel', () => {
     assert.equal((await store.list({ limit: 50 })).length, 2, 'nothing may be removed');
   });
 
-  test('streaming a vanished message answers 410 and drops the dead row', async () => {
+  test('streaming a vanished message answers 410 and keeps the row for reconcile', async () => {
     const { baseUrl, auth, client, store } = await boot();
+    const kept = await seed(client, store, 'kept');
     const gone = await seed(client, store, 'gone');
     client.documents.delete(gone.messageId);
 
@@ -119,6 +122,12 @@ describe('items deleted from the Telegram channel', () => {
     assert.equal(res.status, 410);
     const body = await res.json();
     assert.equal(body.error.code, 'MESSAGE_GONE');
-    assert.equal((await store.list({ limit: 50 })).length, 0);
+    assert.equal((await store.list({ limit: 50 })).length, 2, 'a stream miss must not delete metadata');
+
+    // Reconcile is the one path allowed to drop the dead row.
+    const rec = await post(baseUrl, auth, '/items/reconcile');
+    assert.equal(rec.status, 200);
+    const remaining = await store.list({ limit: 50 });
+    assert.deepEqual(remaining.map((item) => item.id), [kept.row.id]);
   });
 });

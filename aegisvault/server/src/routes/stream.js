@@ -50,16 +50,30 @@ export function createStreamRouter({ store, gateway, config }) {
       log.warn('metadata lookup failed, continuing with raw message id', errorContext(error));
     }
 
+    // Items can live in non-primary channels; asking Telegram in the wrong
+    // channel used to report live files as deleted (B3) — and the row was
+    // then dropped too, orphaning the pointer for good. Resolve the item's
+    // own channel first.
+    const channelRef =
+      item && typeof gateway.channelForItem === 'function'
+        ? gateway.channelForItem(item.channel_id)
+        : undefined;
+
     let located;
     try {
-      located = await gateway.getDocumentLocation(messageId);
+      located = await gateway.getDocumentLocation(messageId, channelRef);
     } catch (error) {
       // The message was deleted from the Telegram channel (the Telegram app, a cleanup
-      // bot...). A 502 told the app nothing, so it retried the thumbnail on every
-      // refresh forever. Say so with a status it can act on, and drop the dead row so the
-      // item stops being listed.
+      // bot...). Say so with a status the app can act on — but do NOT drop the
+      // metadata row here: a lookup miss can also be a channel/config
+      // hiccup, and the row is the user's only pointer to the file. The
+      // reconcile route (presence-checked, all-gone-refusing) owns deletion.
       if (/Telegram message \d+ not found/i.test(error?.message ?? '')) {
-        if (item) await Promise.resolve(store.remove(item.id)).catch(() => {});
+        log.warn('stream: message not found in its channel', {
+          messageId,
+          itemId: item?.id ?? null,
+          channel: channelRef?.display ?? 'primary',
+        });
         throw gone('This file no longer exists in the Telegram channel', {
           code: 'MESSAGE_GONE',
           tgMessageId: messageId,
@@ -136,7 +150,7 @@ export function createStreamRouter({ store, gateway, config }) {
           { location, size, messageId },
           start,
           end + 1,
-          { signal: abort.signal },
+          { signal: abort.signal, channelRef },
         );
         try {
           for await (const chunk of iterator) {
@@ -197,7 +211,12 @@ export function createStreamRouter({ store, gateway, config }) {
   router.get('/:messageId/describe', async (req, res, next) => {
     try {
       const messageId = normaliseMessageId(req.params.messageId);
-      const { document } = await gateway.getDocumentLocation(messageId);
+      const item = await findItemByMessageId(messageId).catch(() => null);
+      const channelRef =
+        item && typeof gateway.channelForItem === 'function'
+          ? gateway.channelForItem(item.channel_id)
+          : undefined;
+      const { document } = await gateway.getDocumentLocation(messageId, channelRef);
       const size = Number(document.size);
       const parsed = parseRangeHeader(req.get('range'), size);
       res.json({

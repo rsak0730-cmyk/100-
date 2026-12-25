@@ -25,6 +25,7 @@ import androidx.room.PrimaryKey
         Index("tg_message_id", unique = true),
         Index("content_sha256"),
         Index("is_trashed"),
+        Index("group_id"),
     ],
 )
 data class VaultItemEntity(
@@ -60,6 +61,15 @@ data class VaultItemEntity(
     @ColumnInfo(name = "content_sha256") val contentSha256: String? = null,
     /** Soft-delete flag backing the 30-day trash. */
     @ColumnInfo(name = "is_trashed") val isTrashed: Boolean = false,
+    /**
+     * Split-upload linkage (Room v5). Both null (and [groupId] null) means the
+     * file was uploaded whole. [groupId] duplicates the value inside the
+     * encrypted metadata blob so parts can be fetched by group without
+     * decrypting every row.
+     */
+    @ColumnInfo(name = "part_index") val partIndex: Int? = null,
+    @ColumnInfo(name = "total_parts") val totalParts: Int? = null,
+    @ColumnInfo(name = "group_id") val groupId: String? = null,
 )
 
 object SyncState {

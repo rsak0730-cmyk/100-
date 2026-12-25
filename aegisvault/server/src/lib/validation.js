@@ -136,6 +136,29 @@ export function normaliseSizeBytes(raw) {
   return value;
 }
 
+/**
+ * Split-upload linkage (files over Telegram's per-document ceiling).
+ * Both fields are optional individually-tolerant (absent = unsplit file)
+ * but must arrive together; the pair check lives in the upload route.
+ */
+export function normalisePartIndex(raw) {
+  if (raw === undefined || raw === null || raw === '') return null;
+  const value = Number(raw);
+  if (!Number.isSafeInteger(value) || value < 0 || value > 9999) {
+    throw badRequest('part_index must be a non-negative integer', { field: 'part_index' });
+  }
+  return value;
+}
+
+export function normaliseTotalParts(raw) {
+  if (raw === undefined || raw === null || raw === '') return null;
+  const value = Number(raw);
+  if (!Number.isSafeInteger(value) || value < 1 || value > 10000) {
+    throw badRequest('total_parts must be a positive integer', { field: 'total_parts' });
+  }
+  return value;
+}
+
 export function normaliseMessageId(raw) {
   const value = Number(raw);
   if (!Number.isSafeInteger(value) || value <= 0) {

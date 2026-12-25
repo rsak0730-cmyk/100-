@@ -13,6 +13,7 @@ import com.aegisvault.app.data.prefs.SecureSettings
 import com.aegisvault.app.data.remote.VaultApi
 import com.aegisvault.app.data.remote.dto.PatchItemRequest
 import com.aegisvault.app.data.remote.dto.VaultItemDto
+import com.aegisvault.app.domain.model.SplitGroups
 import com.aegisvault.app.domain.model.VaultCategory
 import com.aegisvault.app.domain.model.VaultFolder
 import com.aegisvault.app.domain.model.VaultItem
@@ -463,6 +464,31 @@ class VaultRepository(
     }
 
     /** Tracks of one playlist, in insertion order. */
+    /**
+     * The ordered parts of [item]'s split upload, or just [item] when it was
+     * uploaded whole. Throws IllegalStateException when the group is
+     * incomplete or inconsistent — downloaders must never silently truncate
+     * a split file to whichever parts happen to be cached.
+     */
+    suspend fun splitGroupOf(item: VaultItem): List<VaultItem> = withContext(Dispatchers.IO) {
+        val groupId = item.groupId
+        val candidates = if (groupId == null) {
+            emptyList()
+        } else {
+            dao.getByGroupId(groupId).mapNotNull(::toDomain)
+        }
+        SplitGroups.resolve(item, candidates)
+    }
+
+    /** [splitGroupOf] by id, for callers that hold only a Room row id. */
+    suspend fun splitGroupForId(itemId: String): List<VaultItem> {
+        val entity = dao.getById(itemId)
+            ?: throw IllegalStateException("That item is no longer in the vault.")
+        val anchor = toDomain(entity)
+            ?: throw IllegalStateException("That item is no longer in the vault.")
+        return splitGroupOf(anchor)
+    }
+
     suspend fun playlistTracks(playlistId: String): List<VaultItem> = withContext(Dispatchers.IO) {
         dao.getPlaylistTracks(playlistId).mapNotNull(::toDomain)
     }
@@ -515,6 +541,9 @@ class VaultRepository(
             album = metadata?.album,
             durationMs = metadata?.durationMs ?: 0L,
             playlistId = metadata?.playlistId,
+            partIndex = dto.partIndex,
+            totalParts = dto.totalParts,
+            groupId = metadata?.groupId,
         )
     }
 
@@ -539,6 +568,9 @@ class VaultRepository(
             album = entity.album,
             durationMs = entity.durationMs,
             playlistId = entity.playlistId,
+            partIndex = entity.partIndex,
+            totalParts = entity.totalParts,
+            groupId = entity.groupId,
         )
     }
 

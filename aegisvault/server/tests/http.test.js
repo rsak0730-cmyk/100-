@@ -283,6 +283,89 @@ test('GET /stream supports conditional requests via ETag', async () => {
   });
 });
 
+test('GET /stream resolves the item channel and never deletes the row on a miss', async () => {
+  await withServer(async ({ baseUrl, auth, client, store, gateway }) => {
+    const payload = Buffer.from('channel-aware');
+    const messageId = client.putDocument(payload, { mimeType: 'video/mp4' });
+    const row = await store.create({
+      encrypted_name: 'v1:iv:ct',
+      category: 'VIDEOS',
+      tags: [],
+      mime_type: 'video/mp4',
+      size_bytes: payload.length,
+      iv_hex: 'aa'.repeat(16),
+      tg_message_id: messageId,
+      channel_id: '-100777',
+    });
+
+    const seen = [];
+    const realChannelForItem = typeof gateway.channelForItem === 'function'
+      ? gateway.channelForItem.bind(gateway)
+      : null;
+    const realLocation = gateway.getDocumentLocation.bind(gateway);
+    gateway.channelForItem = (channelId) => {
+      seen.push(['channelForItem', channelId]);
+      return realChannelForItem ? realChannelForItem(channelId) : undefined;
+    };
+    gateway.getDocumentLocation = (id, ref) => {
+      seen.push(['getDocumentLocation', ref?.display ?? null]);
+      return realLocation(id, ref);
+    };
+
+    const res = await fetch(`${baseUrl}/stream/${messageId}`, { headers: auth });
+    assert.equal(res.status, 200);
+    assert.ok(Buffer.from(await res.arrayBuffer()).equals(payload));
+    assert.deepEqual(seen[0], ['channelForItem', '-100777']);
+    assert.ok(
+      seen.some(([name, ref]) => name === 'getDocumentLocation' && ref !== null),
+      'a resolved channel ref is passed to the Telegram lookup',
+    );
+
+    // B3 regression: a message missing from Telegram must 410 WITHOUT
+    // deleting the metadata row (the row is the only pointer to the file).
+    const orphan = await store.create({
+      encrypted_name: 'v1:iv:ct',
+      category: 'VIDEOS',
+      tags: [],
+      mime_type: 'video/mp4',
+      size_bytes: 10,
+      iv_hex: 'bb'.repeat(16),
+      tg_message_id: 424242,
+      channel_id: '-100777',
+    });
+    const missing = await fetch(`${baseUrl}/stream/424242`, { headers: auth });
+    assert.equal(missing.status, 410);
+    assert.ok(await store.getById(orphan.id), 'stream miss must not delete the metadata row');
+    assert.ok(await store.getById(row.id), 'unrelated rows are untouched too');
+  });
+});
+
+test('POST /upload stores split linkage and validates the part pair', async () => {
+  await withServer(async ({ baseUrl, auth }) => {
+    const payload = Buffer.from('part-zero-bytes');
+    const post = (fields) => {
+      const { body, contentType } = buildMultipart({ bytes: payload, fields });
+      return fetch(`${baseUrl}/upload`, {
+        method: 'POST',
+        headers: { ...auth, 'content-type': contentType },
+        body,
+      });
+    };
+
+    const ok = await post({ ...validFields(payload.length), part_index: '0', total_parts: '3' });
+    assert.equal(ok.status, 201);
+    const created = await ok.json();
+    assert.equal(created.item.part_index, 0);
+    assert.equal(created.item.total_parts, 3);
+
+    const unpaired = await post({ ...validFields(payload.length), part_index: '1' });
+    assert.equal(unpaired.status, 400);
+
+    const outOfRange = await post({ ...validFields(payload.length), part_index: '3', total_parts: '3' });
+    assert.equal(outOfRange.status, 400);
+  });
+});
+
 test('PATCH /items/:id re-organises without touching Telegram', async () => {
   await withServer(async ({ baseUrl, auth, client }) => {
     const payload = Buffer.from('patch-me');

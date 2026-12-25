@@ -25,6 +25,7 @@ import kotlinx.coroutines.withContext
 import okhttp3.MultipartBody
 import java.io.File
 import java.security.MessageDigest
+import java.util.UUID
 
 /**
  * End-to-end upload for one picked/shared file:
@@ -97,8 +98,11 @@ class UploadFileUseCase(
      * download path, and would make a single failed part unretryable without
      * re-uploading everything.
      *
-     * Linking is done with `partIndex`/`totalParts`, and every part shares the
-     * same encrypted name and tags so the UI groups them naturally.
+     * Linking: every part sends `part_index`/`total_parts` on the wire and
+     * carries the same freshly minted `groupId` inside its encrypted metadata,
+     * so the parts can be found, ordered and reassembled after a reinstall —
+     * the name alone cannot do that job (different files share names). Every
+     * part also shares the same encrypted name and tags.
      *
      * Failure is all-or-nothing from the user's perspective: if part 3 of 5
      * fails, the already-uploaded parts are deleted from Telegram so the vault
@@ -116,6 +120,9 @@ class UploadFileUseCase(
     ): ApiResult<UploadReceipt> {
         val parts = ChunkPlanner.plan(sizeBytes)
         val totalParts = parts.size
+        // One group id for the whole upload, minted before the first part so
+        // every part's metadata carries the same value (see SplitGroups).
+        val groupId = UUID.randomUUID().toString()
 
         val codec = MetadataCodec(request.metasKey)
         val uploaded = mutableListOf<UploadReceipt>()
@@ -154,6 +161,7 @@ class UploadFileUseCase(
                     album = audio?.album,
                     durationMs = audio?.durationMs ?: 0L,
                     playlistId = request.playlistId,
+                    groupId = groupId,
                 )
 
                 val filePart = MultipartBody.Part.createFormData(
@@ -195,6 +203,8 @@ class UploadFileUseCase(
                     sizeBytes = ByteArrayRequestBody.text(part.length.toString()),
                     ivHex = ByteArrayRequestBody.text(ivHex),
                     thumbIvHex = null,
+                    partIndex = ByteArrayRequestBody.text(part.index.toString()),
+                    totalParts = ByteArrayRequestBody.text(totalParts.toString()),
                 )
 
                 when (val result = response.toApiResult { it.item }) {
@@ -456,6 +466,8 @@ class UploadFileUseCase(
                 sizeBytes = ByteArrayRequestBody.text(plaintextSize.toString()),
                 ivHex = ByteArrayRequestBody.text(ivHex),
                 thumbIvHex = encryptedThumb?.let { ByteArrayRequestBody.text(it.ivHex) },
+                partIndex = null,
+                totalParts = null,
             )
 
             response.toApiResult { body ->

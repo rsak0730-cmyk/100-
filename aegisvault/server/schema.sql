@@ -30,12 +30,21 @@ create table if not exists public.vault_items (
     -- Telegram message ids inside TG_CHANNEL_ID.
     tg_message_id     bigint      not null,
     thumb_message_id  bigint,
+    -- Split-upload linkage: NULL/NULL means the file was uploaded whole;
+    -- otherwise part_index is the 0-based position within total_parts.
+    part_index        integer check (part_index is null or part_index >= 0),
+    total_parts       integer check (total_parts is null or total_parts >= 1),
     created_at        timestamptz not null default now(),
     updated_at        timestamptz not null default now()
 );
 
 comment on table public.vault_items is
     'Metadata index for encrypted blobs stored in a private Telegram channel.';
+
+-- Idempotent column additions for deployments created before the columns
+-- existed in this file (safe to re-run alongside the CREATE TABLE above).
+alter table public.vault_items add column if not exists part_index integer;
+alter table public.vault_items add column if not exists total_parts integer;
 
 create index if not exists vault_items_category_created_idx
     on public.vault_items (category, created_at desc);

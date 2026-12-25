@@ -15,6 +15,8 @@ import androidx.sqlite.db.SupportSQLiteDatabase
  *  - v2: added `cached_blobs`
  *  - v3: added the music layer — `artist`/`album`/`duration_ms`/`playlist_id`
  *        on items, plus the `vault_playlists` table
+ *  - v4: duplicate detection (`content_sha256`) and the 30-day trash
+ *  - v5: split-upload linkage — `part_index`/`total_parts`/`group_id` on items
  *
  * `exportSchema = true` writes the JSON schema into `app/schemas`, which is what
  * lets the migration tests and future diffs stay honest.
@@ -26,7 +28,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         CachedBlobEntity::class,
         PlaylistEntity::class,
     ],
-    version = 4,
+    version = 5,
     exportSchema = true,
 )
 abstract class AegisDatabase : RoomDatabase() {
@@ -113,9 +115,25 @@ abstract class AegisDatabase : RoomDatabase() {
             }
         }
 
+        /**
+         * v4 -> v5: split-upload linkage for files too large for one Telegram
+         * document. Nullable columns without defaults so existing rows read as
+         * whole uploads; the group index backs the sibling lookup on download.
+         */
+        private val MIGRATION_4_5 = object : Migration(4, 5) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `vault_items` ADD COLUMN `part_index` INTEGER")
+                db.execSQL("ALTER TABLE `vault_items` ADD COLUMN `total_parts` INTEGER")
+                db.execSQL("ALTER TABLE `vault_items` ADD COLUMN `group_id` TEXT")
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS index_vault_items_group_id ON vault_items(group_id)",
+                )
+            }
+        }
+
         fun build(context: Context): AegisDatabase =
             Room.databaseBuilder(context.applicationContext, AegisDatabase::class.java, NAME)
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
                 .fallbackToDestructiveMigrationOnDowngrade()
                 .build()
     }

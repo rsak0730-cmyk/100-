@@ -10,6 +10,7 @@ import androidx.work.workDataOf
 import com.aegisvault.app.AegisVaultApplication
 import com.aegisvault.app.data.local.AegisDatabase
 import com.aegisvault.app.data.prefs.SecureSettings
+import com.aegisvault.app.core.download.VaultDownloader
 import com.aegisvault.app.data.remote.VaultApi
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
@@ -89,11 +90,19 @@ class TransferWorker(
         }
 
         try {
-            val result = downloader.download(
-                messageId = entity.tgMessageId,
-                ivHex = entity.ivHex,
+            // Split uploads reassemble part by part; an incomplete group
+            // throws IllegalStateException and fails the work (below) rather
+            // than writing a truncated file that looks complete.
+            val partRefs = if (entity.groupId == null && entity.partIndex == null) {
+                listOf(VaultDownloader.PartRef(entity.tgMessageId, entity.ivHex, entity.sizeBytes))
+            } else {
+                container.repository.splitGroupForId(entity.id).map { part ->
+                    VaultDownloader.PartRef(part.tgMessageId, part.ivHex, part.sizeBytes)
+                }
+            }
+            val result = downloader.downloadParts(
+                parts = partRefs,
                 aesKey = keys.aesKey,
-                totalBytes = entity.sizeBytes,
                 fileName = entity.displayName.ifBlank { "vault-${entity.id.take(8)}" },
                 mimeType = entity.mimeType,
                 bearerProvider = { VaultApi.bearer(settings.apiSecret) },

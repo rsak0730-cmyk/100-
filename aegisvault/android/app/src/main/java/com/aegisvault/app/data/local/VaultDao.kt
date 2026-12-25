@@ -29,6 +29,10 @@ interface VaultDao {
     @Query("SELECT * FROM vault_items WHERE tg_message_id = :tgMessageId LIMIT 1")
     suspend fun getByMessageId(tgMessageId: Long): VaultItemEntity?
 
+    /** Every cached row belonging to one split upload, in ciphertext order. */
+    @Query("SELECT * FROM vault_items WHERE group_id = :groupId ORDER BY part_index ASC")
+    suspend fun getByGroupId(groupId: String): List<VaultItemEntity>
+
     @Upsert
     suspend fun upsert(item: VaultItemEntity)
 

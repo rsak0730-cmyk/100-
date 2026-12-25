@@ -21,6 +21,8 @@ import { logger, errorContext } from '../lib/logger.js';
 import { HttpError } from '../lib/errors.js';
 import {
   normaliseCategory,
+  normalisePartIndex,
+  normaliseTotalParts,
   normaliseEncryptedName,
   normaliseFolderId,
   normaliseIvHex,
@@ -110,6 +112,19 @@ export function createUploadRouter({ uploadService, config, tempStorage }) {
         throw new HttpError(413, 'Thumbnail must be smaller than 256 KB', { field: 'thumbnail' });
       }
 
+      const partIndex = normalisePartIndex(req.body.part_index);
+      const totalParts = normaliseTotalParts(req.body.total_parts);
+      if ((partIndex === null) !== (totalParts === null)) {
+        throw new HttpError(400, 'part_index and total_parts must be sent together', {
+          field: 'part_index',
+        });
+      }
+      if (partIndex !== null && partIndex >= totalParts) {
+        throw new HttpError(400, 'part_index must be less than total_parts', {
+          field: 'part_index',
+        });
+      }
+
       const fields = {
         encrypted_name: normaliseEncryptedName(req.body.encrypted_name),
         category: normaliseCategory(req.body.category),
@@ -122,6 +137,8 @@ export function createUploadRouter({ uploadService, config, tempStorage }) {
           bytes: 12,
           required: Boolean(thumb),
         }),
+        part_index: partIndex,
+        total_parts: totalParts,
       };
 
       const item = await uploadService.processUpload({ file, thumb, fields });

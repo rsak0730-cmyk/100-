@@ -31,6 +31,13 @@ class MetadataCodec(private val metaKey: ByteArray) {
         val durationMs: Long = 0,
         /** Playlist the track belongs to (device-local id, opaque to the server). */
         val playlistId: String? = null,
+        /**
+         * UUID shared by every part of a split (> 1.9 GB) upload, so the parts
+         * can be found and reassembled after a reinstall. Null for whole files.
+         * Lives inside the encrypted blob: the server learns nothing from it,
+         * and blobs written before this field existed simply decode to null.
+         */
+        val groupId: String? = null,
     )
 
     fun encryptName(name: String): String {

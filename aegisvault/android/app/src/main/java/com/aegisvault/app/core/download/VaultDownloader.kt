@@ -70,6 +70,17 @@ class VaultDownloader(
             get() = totalBytes / (1024.0 * 1024.0)
     }
 
+    /**
+     * One ciphertext part of a download: its Telegram message, CTR IV and
+     * plaintext length. Whole files are a one-element list (see [download]).
+     */
+    data class PartRef(
+        val messageId: Long,
+        val ivHex: String,
+        /** Ciphertext length of this part (CTR keeps it equal to plaintext). */
+        val sizeBytes: Long,
+    )
+
     /** A file that finished downloading and is visible in Downloads. */
     data class Result(
         val uri: Uri,
@@ -79,7 +90,10 @@ class VaultDownloader(
     )
 
     /**
-     * Downloads and decrypts one item.
+     * Downloads and decrypts one whole-file item.
+     *
+     * Thin wrapper over [downloadParts] with a single part; kept so existing
+     * callers (and their progress semantics) are unchanged.
      *
      * @param messageId Telegram message id of the ciphertext blob.
      * @param ivHex the 16-byte AES-CTR IV as hex.
@@ -102,56 +116,104 @@ class VaultDownloader(
         bearerProvider: () -> String,
         baseUrlProvider: () -> String,
         onProgress: (Progress) -> Unit,
+    ): Result = downloadParts(
+        parts = listOf(PartRef(messageId, ivHex, totalBytes)),
+        aesKey = aesKey,
+        fileName = fileName,
+        mimeType = mimeType,
+        bearerProvider = bearerProvider,
+        baseUrlProvider = baseUrlProvider,
+        onProgress = onProgress,
+    )
+
+    /**
+     * Downloads and decrypts a (possibly split) file part by part.
+     *
+     * Split uploads store each part as its own Telegram document under its
+     * own CTR IV, so reassembly is: fetch part, decrypt with that part's IV,
+     * append the plaintext, repeat in order. Each part gets a fresh [Cipher]
+     * (CTR keystream state must never carry across an IV boundary) and is
+     * length-checked before the next part starts, so a dropped connection
+     * mid-file fails the whole download instead of leaving a silently
+     * truncated file. Any failure — HTTP, truncation, cancellation — deletes
+     * the pending MediaStore entry.
+     *
+     * @param parts ciphertext parts in file order.
+     * @param onProgress reports whole-file bytes/fraction (summed across
+     *   parts), invoked on `Dispatchers.IO` roughly every 64 KB.
+     */
+    suspend fun downloadParts(
+        parts: List<PartRef>,
+        aesKey: ByteArray,
+        fileName: String,
+        mimeType: String,
+        bearerProvider: () -> String,
+        baseUrlProvider: () -> String,
+        onProgress: (Progress) -> Unit,
     ): Result = withContext(Dispatchers.IO) {
         require(aesKey.size == 32) { "AES-256 needs a 32-byte key" }
-        val iv = VaultCryptoEngine.fromHex(ivHex)
-        require(iv.size == AesCtrEngine.BLOCK_SIZE) { "IV must be 16 bytes" }
+        require(parts.isNotEmpty()) { "No parts to download" }
+        val grandTotal = parts.sumOf { it.sizeBytes }
 
         val safeName = sanitizeFileName(fileName)
         val pending = createPendingEntry(safeName, mimeType)
         val uri = pending.uri
 
         try {
-            val cipher = Cipher.getInstance("AES/CTR/NoPadding").apply {
-                init(Cipher.DECRYPT_MODE, SecretKeySpec(aesKey, "AES"), IvParameterSpec(iv))
-            }
-
-            val request = Request.Builder()
-                .url("${baseUrlProvider().trimEnd('/')}/stream/$messageId")
-                .header("Authorization", bearerProvider())
-                .header("Accept-Encoding", "identity")
-                .build()
-
             // Hoisted out of the `use` block: the byte count has to survive the
-            // response being closed, because it is what we report to MediaStore.
+            // output being closed, because it is what we report to MediaStore.
             var writtenBytes = 0L
-            var expectedBytes = totalBytes
 
-            val response = httpClient.newCall(request).execute()
-            response.use { resp ->
-                if (!resp.isSuccessful) {
-                    throw IOException("Stream failed with HTTP ${resp.code}")
+            val output = openOutputStream(uri)
+                ?: throw IOException("Could not open $uri for writing")
+            output.use { out ->
+                parts.forEachIndexed { position, part ->
+                    val iv = VaultCryptoEngine.fromHex(part.ivHex)
+                    require(iv.size == AesCtrEngine.BLOCK_SIZE) { "Part IV must be 16 bytes" }
+                    val cipher = Cipher.getInstance("AES/CTR/NoPadding").apply {
+                        init(Cipher.DECRYPT_MODE, SecretKeySpec(aesKey, "AES"), IvParameterSpec(iv))
+                    }
+
+                    val request = Request.Builder()
+                        .url("${baseUrlProvider().trimEnd('/')}/stream/${part.messageId}")
+                        .header("Authorization", bearerProvider())
+                        .header("Accept-Encoding", "identity")
+                        .build()
+
+                    var partWritten = 0L
+                    httpClient.newCall(request).execute().use { resp ->
+                        if (!resp.isSuccessful) {
+                            val where = if (parts.size > 1) " on part ${position + 1}/${parts.size}" else ""
+                            throw IOException("Stream failed with HTTP ${resp.code}$where")
+                        }
+                        val body = resp.body ?: throw IOException("Empty response body")
+                        val declared = body.contentLength().takeIf { it > 0 }
+                        partWritten = pump(
+                            cipher = cipher,
+                            input = body.byteStream(),
+                            output = out,
+                            baseWritten = writtenBytes,
+                            grandTotal = grandTotal,
+                            isLastPart = position == parts.lastIndex,
+                            fileName = safeName,
+                            onProgress = onProgress,
+                        )
+                        // A short read means the connection dropped mid-part.
+                        // Succeeding here would hand the user a file whose tail
+                        // is simply missing, in CTR indistinguishable from a
+                        // corrupt file. The declared length wins when the
+                        // server sent one (it is the length Telegram actually
+                        // holds); otherwise the part's recorded size is the
+                        // check. Either way the whole download fails, never
+                        // just the rest of the file.
+                        val expected = declared ?: part.sizeBytes
+                        if (expected > 0 && partWritten != expected) {
+                            val where = if (parts.size > 1) "part ${position + 1}/${parts.size}: " else ""
+                            throw IOException("Truncated download: ${where}got $partWritten of $expected bytes")
+                        }
+                    }
+                    writtenBytes += partWritten
                 }
-                val body = resp.body ?: throw IOException("Empty response body")
-                val contentLength = body.contentLength().takeIf { it > 0 } ?: totalBytes
-                expectedBytes = contentLength
-                val output = openOutputStream(uri)
-                    ?: throw IOException("Could not open $uri for writing")
-
-                writtenBytes = output.use { out ->
-                    pump(cipher, body.byteStream(), out, contentLength, safeName, onProgress)
-                }
-            }
-
-            // A short read means the connection dropped mid-body. Succeeding here
-            // would hand the user a file whose length does not match its size and,
-            // because CTR is a stream cipher, whose tail is simply missing — it
-            // would parse as corrupt media with no explanation. The check only
-            // runs when the server actually declared a length.
-            if (expectedBytes > 0 && writtenBytes != expectedBytes) {
-                throw IOException(
-                    "Truncated download: got $writtenBytes of $expectedBytes bytes",
-                )
             }
 
             finishEntry(uri, safeName, mimeType, writtenBytes)
@@ -165,13 +227,19 @@ class VaultDownloader(
         }
     }
 
-    /** The decrypt loop; kept separate so the happy path reads linearly. */
-    /** Streams `input` through `cipher` into `output`; returns plaintext bytes written. */
+    /**
+     * Streams `input` through `cipher` into `output`; returns the plaintext
+     * bytes written for THIS part. Progress is reported against the whole
+     * file: [baseWritten] is every previous part's plaintext and [grandTotal]
+     * the reassembled size (0 when unknown).
+     */
     private suspend fun pump(
         cipher: Cipher,
         input: java.io.InputStream,
         output: OutputStream,
-        totalBytes: Long,
+        baseWritten: Long,
+        grandTotal: Long,
+        isLastPart: Boolean,
         fileName: String,
         onProgress: (Progress) -> Unit,
     ): Long {
@@ -180,6 +248,26 @@ class VaultDownloader(
         var windowStart = System.currentTimeMillis()
         var windowBytes = 0L
         var smoothed = 0L
+
+        fun report(final: Boolean) {
+            val total = baseWritten + written
+            onProgress(
+                Progress(
+                    bytesWritten = total,
+                    totalBytes = if (grandTotal > 0) grandTotal else total,
+                    fraction = when {
+                        grandTotal > 0 -> (total.toFloat() / grandTotal).coerceIn(0f, 1f)
+                        // Unknown size: only the last part may claim 100% —
+                        // an intermediate part reporting 1f would lie about
+                        // a split file that is nowhere near done.
+                        final && isLastPart -> 1f
+                        else -> 0f
+                    },
+                    bytesPerSecond = smoothed,
+                    fileName = fileName,
+                ),
+            )
+        }
 
         while (true) {
             // Cooperative cancellation: between 64 KB chunks is frequent enough
@@ -205,15 +293,7 @@ class VaultDownloader(
                 smoothed = if (smoothed == 0L) instant else (smoothed * 2 + instant) / 3
                 windowStart = now
                 windowBytes = 0L
-                onProgress(
-                    Progress(
-                        bytesWritten = written,
-                        totalBytes = totalBytes,
-                        fraction = if (totalBytes > 0) (written.toFloat() / totalBytes).coerceIn(0f, 1f) else 0f,
-                        bytesPerSecond = smoothed,
-                        fileName = fileName,
-                    ),
-                )
+                report(final = false)
             }
         }
 
@@ -224,15 +304,7 @@ class VaultDownloader(
         }
         output.flush()
 
-        onProgress(
-            Progress(
-                bytesWritten = written,
-                totalBytes = if (totalBytes > 0) totalBytes else written,
-                fraction = 1f,
-                bytesPerSecond = smoothed,
-                fileName = fileName,
-            ),
-        )
+        report(final = true)
 
         // Must be an explicit `return`: a bare trailing expression after a
         // Unit-returning call reads as unreachable-by-type, not as a result.
