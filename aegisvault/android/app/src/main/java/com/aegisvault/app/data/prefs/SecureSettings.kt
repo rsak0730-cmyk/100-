@@ -314,6 +314,24 @@ class SecureSettings(context: Context) {
         prefs.edit().putString(KEY_SAVED_SEARCHES, remaining.joinToString("\u0001")).apply()
     }
 
+    /**
+     * Pinned folder ids, in pin order. Folders are device-local (like
+     * playlists), so pins live here rather than in synced metadata; ids
+     * for since-deleted folders are filtered out by callers.
+     */
+    fun pinnedFolderIds(): List<String> {
+        val raw = prefs.getString(KEY_PINNED_FOLDERS, "") ?: ""
+        if (raw.isBlank()) return emptyList()
+        return raw.split(',').filter { it.isNotBlank() }.distinct().take(MAX_PINNED_FOLDERS)
+    }
+
+    fun setFolderPinned(folderId: String, pinned: Boolean) {
+        if (folderId.isBlank()) return
+        val current = pinnedFolderIds().filter { it != folderId }
+        val next = if (pinned) (current + folderId).take(MAX_PINNED_FOLDERS) else current
+        prefs.edit().putString(KEY_PINNED_FOLDERS, next.joinToString(",")).apply()
+    }
+
     fun setVerboseLogging(enabled: Boolean) {
         prefs.edit().putBoolean(KEY_VERBOSE, enabled).apply()
         _state.value = _state.value.copy(verboseLogging = enabled)
@@ -415,6 +433,8 @@ class SecureSettings(context: Context) {
         private const val MAX_RECENTLY_OPENED = 20
         private const val KEY_SAVED_SEARCHES = "saved_searches_v1"
         private const val MAX_SAVED_SEARCHES = 8
+        private const val KEY_PINNED_FOLDERS = "pinned_folder_ids_v1"
+        private const val MAX_PINNED_FOLDERS = 50
         private const val MAX_PLAYBACK_POSITIONS = 100
 
         /**

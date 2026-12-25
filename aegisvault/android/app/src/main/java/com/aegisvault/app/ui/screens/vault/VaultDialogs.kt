@@ -146,6 +146,8 @@ fun FolderSheet(
     onCreate: (String) -> Unit,
     onDelete: (VaultFolder) -> Unit,
     onDismiss: () -> Unit,
+    pinnedFolderIds: List<String> = emptyList(),
+    onTogglePin: (VaultFolder) -> Unit = {},
 ) {
     val palette = NeumTheme.colors
     var newName by remember { mutableStateOf("") }
@@ -216,11 +218,22 @@ fun FolderSheet(
                         onDelete = null,
                     )
                 }
-                items(folders, key = { it.id }) { folder ->
+                // Pinned folders first, in pin order; the rest keep their
+                // incoming order. (remember restarts the ordering when the
+                // pin set changes.)
+                val orderedFolders = remember(folders, pinnedFolderIds) {
+                    val byId = folders.associateBy { it.id }
+                    val pinned = pinnedFolderIds.mapNotNull { byId[it] }
+                    val rest = folders.filter { it.id !in pinnedFolderIds.toSet() }
+                    pinned + rest
+                }
+                items(orderedFolders, key = { it.id }) { folder ->
                     FolderRow(
                         name = folder.name,
                         selected = folder.id == selectedId,
+                        pinned = folder.id in pinnedFolderIds,
                         onClick = { onSelect(folder.id) },
+                        onTogglePin = { onTogglePin(folder) },
                         onDelete = { onDelete(folder) },
                     )
                 }
@@ -235,6 +248,8 @@ private fun FolderRow(
     selected: Boolean,
     onClick: () -> Unit,
     onDelete: (() -> Unit)?,
+    pinned: Boolean = false,
+    onTogglePin: (() -> Unit)? = null,
 ) {
     val palette = NeumTheme.colors
     NeumSurface(
@@ -265,6 +280,19 @@ private fun FolderRow(
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f),
             )
+            if (onTogglePin != null) {
+                NeumCircleButton(diameter = 28.dp, onClick = onTogglePin) {
+                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.Outlined.PushPin,
+                            contentDescription = if (pinned) "Unpin folder" else "Pin folder",
+                            tint = if (pinned) palette.accent else palette.textTertiary,
+                            modifier = Modifier.size(13.dp),
+                        )
+                    }
+                }
+                Spacer(Modifier.width(6.dp))
+            }
             if (onDelete != null) {
                 NeumCircleButton(diameter = 28.dp, onClick = onDelete) {
                     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {

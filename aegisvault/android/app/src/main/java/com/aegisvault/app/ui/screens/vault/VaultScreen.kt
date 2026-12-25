@@ -167,6 +167,10 @@ fun VaultScreen(
     val savedSearches = remember(savedSearchVersion) {
         container?.settings?.savedSearches() ?: emptyList()
     }
+    var pinnedFoldersVersion by remember { mutableIntStateOf(0) }
+    val pinnedFolderIds = remember(pinnedFoldersVersion) {
+        container?.settings?.pinnedFolderIds() ?: emptyList()
+    }
     val completedDownloads = remember(downloadStatuses) {
         downloadStatuses.values.filterIsInstance<DownloadViewModel.Status.Done>()
     }
@@ -633,6 +637,31 @@ fun VaultScreen(
             }
         }
 
+        // Pinned folders: one-tap filter chips in pin order (ids of deleted
+        // folders resolve to nothing and drop out).
+        val pinnedFolders = pinnedFolderIds.mapNotNull { id ->
+            folders.firstOrNull { it.id == id }
+        }
+        if (pinnedFolders.isNotEmpty()) {
+            LazyRow(
+                contentPadding = PaddingValues(horizontal = 18.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                items(pinnedFolders, key = { it.id }) { folder ->
+                    NeumChip(
+                        label = folder.name,
+                        selected = filters.folderId == folder.id,
+                        onClick = {
+                            viewModel.setFolder(
+                                if (filters.folderId == folder.id) null else folder.id,
+                            )
+                        },
+                    )
+                }
+            }
+            Spacer(Modifier.height(2.dp))
+        }
+
         // --- connection problems -----------------------------------------
         val problem: Pair<String, String>? = when {
             !serverConfigured ->
@@ -925,6 +954,14 @@ fun VaultScreen(
             onCreate = viewModel::createFolder,
             onDelete = viewModel::deleteFolder,
             onDismiss = { showFolders = false },
+            pinnedFolderIds = pinnedFolderIds,
+            onTogglePin = { folder ->
+                val settings = container?.settings
+                if (settings != null) {
+                    settings.setFolderPinned(folder.id, folder.id !in pinnedFolderIds)
+                    pinnedFoldersVersion++
+                }
+            },
         )
     }
 }
