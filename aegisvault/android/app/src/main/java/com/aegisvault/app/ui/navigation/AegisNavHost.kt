@@ -602,6 +602,7 @@ fun AegisNavHost(
                     onPrevious = container.playback::previous,
                     onShuffle = container.playback::toggleShuffle,
                     onCycleSpeed = container.playback::cycleSpeed,
+                    onCycleSleepTimer = container.playback::cycleSleepTimer,
                     onRepeat = container.playback::cycleRepeat,
                     onSeek = container.playback::seekToFraction,
                     onDownload = {

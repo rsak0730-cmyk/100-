@@ -7,6 +7,8 @@ import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -88,6 +90,7 @@ fun NowPlayingScreen(
     onDownload: () -> Unit,
     onOpenQueue: () -> Unit = {},
     onCycleSpeed: () -> Unit = {},
+    onCycleSleepTimer: () -> Unit = {},
     modifier: Modifier = Modifier,
     /** Synced lyrics for the current track, or null when there is no .lrc. */
     lyrics: LrcParser.Lyrics? = null,
@@ -306,12 +309,16 @@ fun NowPlayingScreen(
         Spacer(Modifier.height(14.dp))
 
         // --- technical strip ----------------------------------------------
+        // Scrollable so every chip stays reachable on narrow phones when
+        // FX/lyrics/sleep all appear at once.
         Row(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
             horizontalArrangement = Arrangement.Center,
         ) {
             NeumChip(
-                label = "AES-256-CTR",
+                label = "Encrypted stream",
                 selected = false,
                 onClick = {},
             )
@@ -326,6 +333,16 @@ fun NowPlayingScreen(
                 label = speedLabel(state.playbackSpeed),
                 selected = state.playbackSpeed != 1f,
                 onClick = onCycleSpeed,
+            )
+            Spacer(Modifier.width(8.dp))
+            NeumChip(
+                label = if (state.sleepTimerMinutes > 0) {
+                    "Sleep ${state.sleepTimerMinutes}m"
+                } else {
+                    "Sleep"
+                },
+                selected = state.sleepTimerMinutes > 0,
+                onClick = onCycleSleepTimer,
             )
             if (effects != null && effectsState.supported) {
                 Spacer(Modifier.width(8.dp))

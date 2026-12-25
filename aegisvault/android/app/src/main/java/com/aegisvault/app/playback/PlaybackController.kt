@@ -2,6 +2,8 @@ package com.aegisvault.app.playback
 
 import android.content.ComponentName
 import android.content.Context
+import android.os.Handler
+import android.os.Looper
 import android.util.Log
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
@@ -66,6 +68,8 @@ class PlaybackController(
         /** `VaultItem.id` of the track on the deck, so lists can highlight it. */
         val currentMediaId: String? = null,
         val playbackSpeed: Float = 1f,
+        /** Sleep-timer preset in minutes (0 = off); playback pauses when it fires. */
+        val sleepTimerMinutes: Int = 0,
         /**
          * The live queue as the controller sees it.
          *
@@ -94,6 +98,22 @@ class PlaybackController(
      * time ([playNext]) have no entry, which is why the screen falls back to the
      * media metadata rather than assuming a hit.
      */
+    /**
+     * Sleep timer: a main-thread handler posting one delayed pause. The
+     * controller is process-wide (owned by AppContainer), so a bare Handler
+     * outlives screens correctly without leaking an Activity.
+     */
+    private val sleepHandler = Handler(Looper.getMainLooper())
+
+    @Volatile
+    private var sleepTimerMinutes: Int = 0
+
+    private val sleepRunnable = Runnable {
+        sleepTimerMinutes = 0
+        pause()
+        controller?.let { publishState(it) }
+    }
+
     private val _queueItems = MutableStateFlow<Map<String, VaultItem>>(emptyMap())
     val queueItems: StateFlow<Map<String, VaultItem>> = _queueItems.asStateFlow()
 
@@ -354,6 +374,23 @@ class PlaybackController(
         publishState(active)
     }
 
+    /** Arms (or replaces) the sleep timer; 0 disarms it. Publishes state. */
+    fun setSleepTimer(minutes: Int) {
+        sleepHandler.removeCallbacks(sleepRunnable)
+        sleepTimerMinutes = minutes.coerceIn(0, 24 * 60)
+        if (sleepTimerMinutes > 0) {
+            sleepHandler.postDelayed(sleepRunnable, sleepTimerMinutes * 60_000L)
+        }
+        controller?.let { publishState(it) }
+    }
+
+    /** Cycles Off -> 15 -> 30 -> 45 -> 60 -> Off (the Now Playing chip). */
+    fun cycleSleepTimer() {
+        val presets = listOf(0, 15, 30, 45, 60)
+        val next = presets[(presets.indexOf(sleepTimerMinutes) + 1).mod(presets.size)]
+        setSleepTimer(next)
+    }
+
     fun cycleRepeat() {
         val active = controller ?: return
         active.repeatMode = when (active.repeatMode) {
@@ -366,6 +403,8 @@ class PlaybackController(
 
     /** Used by the auto-lock path: stop audio when the vault locks. */
     fun stop() {
+        sleepHandler.removeCallbacks(sleepRunnable)
+        sleepTimerMinutes = 0
         controller?.stop()
         controller?.clearMediaItems()
         _queueItems.value = emptyMap()
@@ -403,6 +442,7 @@ class PlaybackController(
             currentIndex = player.currentMediaItemIndex.coerceAtLeast(0),
             currentMediaId = player.currentMediaItem?.mediaId,
             playbackSpeed = player.playbackParameters.speed,
+            sleepTimerMinutes = sleepTimerMinutes,
             // `getMediaItemAt` throws for an out-of-range index rather than
             // returning null, and the timeline can change between the count and
             // the read (a removal from the queue screen, a track ending).
