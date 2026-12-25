@@ -91,6 +91,8 @@ fun NowPlayingScreen(
     onOpenQueue: () -> Unit = {},
     onCycleSpeed: () -> Unit = {},
     onCycleSleepTimer: () -> Unit = {},
+    onSmartQueue: () -> Unit = {},
+    onToggleLoopPoint: () -> Unit = {},
     modifier: Modifier = Modifier,
     /** Synced lyrics for the current track, or null when there is no .lrc. */
     lyrics: LrcParser.Lyrics? = null,
@@ -327,6 +329,22 @@ fun NowPlayingScreen(
                 label = "${state.queueSize} in queue",
                 selected = false,
                 onClick = onOpenQueue,
+            )
+            Spacer(Modifier.width(8.dp))
+            NeumChip(
+                label = "Smart queue",
+                selected = false,
+                onClick = onSmartQueue,
+            )
+            Spacer(Modifier.width(8.dp))
+            NeumChip(
+                label = when {
+                    state.loopEndMs >= 0L -> "A-B looping"
+                    state.loopStartMs >= 0L -> "A set, tap B"
+                    else -> "A-B repeat"
+                },
+                selected = state.loopEndMs >= 0L,
+                onClick = onToggleLoopPoint,
             )
             Spacer(Modifier.width(8.dp))
             NeumChip(

@@ -70,6 +70,10 @@ class PlaybackController(
         val playbackSpeed: Float = 1f,
         /** Sleep-timer preset in minutes (0 = off); playback pauses when it fires. */
         val sleepTimerMinutes: Int = 0,
+        /** A-B repeat in-point (ms), or -1 when unset. */
+        val loopStartMs: Long = -1L,
+        /** A-B repeat out-point (ms), or -1 when unset (idle or A only). */
+        val loopEndMs: Long = -1L,
         /**
          * The live queue as the controller sees it.
          *
@@ -103,10 +107,31 @@ class PlaybackController(
      * controller is process-wide (owned by AppContainer), so a bare Handler
      * outlives screens correctly without leaking an Activity.
      */
-    private val sleepHandler = Handler(Looper.getMainLooper())
+    private val mainHandler = Handler(Looper.getMainLooper())
 
     @Volatile
     private var sleepTimerMinutes: Int = 0
+
+    // A-B repeat points (-1 = unset). The ticker re-seeks to loopStartMs
+    // whenever playback crosses loopEndMs; cleared on track change/stop.
+    @Volatile
+    private var loopStartMs: Long = -1L
+
+    @Volatile
+    private var loopEndMs: Long = -1L
+
+    private val loopRunnable = object : Runnable {
+        override fun run() {
+            val start = loopStartMs
+            val end = loopEndMs
+            val active = controller
+            if (start < 0L || end < 0L || active == null) return
+            if (active.currentPosition >= end) {
+                active.seekTo(start)
+            }
+            mainHandler.postDelayed(this, LOOP_POLL_MS)
+        }
+    }
 
     private val sleepRunnable = Runnable {
         sleepTimerMinutes = 0
@@ -130,6 +155,15 @@ class PlaybackController(
     private val listener = object : Player.Listener {
         override fun onEvents(player: Player, events: Player.Events) {
             publishState(player)
+        }
+
+        override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+            // Loop points are positions in the old track; never carry them over.
+            if (loopStartMs >= 0L || loopEndMs >= 0L) {
+                loopStartMs = -1L
+                loopEndMs = -1L
+                mainHandler.removeCallbacks(loopRunnable)
+            }
         }
     }
 
@@ -376,10 +410,10 @@ class PlaybackController(
 
     /** Arms (or replaces) the sleep timer; 0 disarms it. Publishes state. */
     fun setSleepTimer(minutes: Int) {
-        sleepHandler.removeCallbacks(sleepRunnable)
+        mainHandler.removeCallbacks(sleepRunnable)
         sleepTimerMinutes = minutes.coerceIn(0, 24 * 60)
         if (sleepTimerMinutes > 0) {
-            sleepHandler.postDelayed(sleepRunnable, sleepTimerMinutes * 60_000L)
+            mainHandler.postDelayed(sleepRunnable, sleepTimerMinutes * 60_000L)
         }
         controller?.let { publishState(it) }
     }
@@ -389,6 +423,68 @@ class PlaybackController(
         val presets = listOf(0, 15, 30, 45, 60)
         val next = presets[(presets.indexOf(sleepTimerMinutes) + 1).mod(presets.size)]
         setSleepTimer(next)
+    }
+
+    /**
+     * Rebuilds the queue around the current track using the metadata the
+     * vault already carries: same artist+album first, then same artist,
+     * then same album, then everything else — each tier shuffled. The
+     * current track keeps playing from its exact position; only the
+     * upcoming order changes.
+     */
+    suspend fun smartQueue() {
+        val active = controller ?: return
+        val currentId = active.currentMediaItem?.mediaId ?: return
+        val current = _queueItems.value[currentId] ?: return
+        val pool = _queueItems.value.values.filter { it.id != currentId }
+        if (pool.isEmpty()) return
+        fun sameArtist(item: VaultItem) =
+            !current.artist.isNullOrBlank() &&
+                item.artist.equals(current.artist, ignoreCase = true)
+        fun sameAlbum(item: VaultItem) =
+            !current.album.isNullOrBlank() &&
+                item.album.equals(current.album, ignoreCase = true)
+        val ranked = pool.filter { sameArtist(it) && sameAlbum(it) }.shuffled() +
+            pool.filter { sameArtist(it) && !sameAlbum(it) }.shuffled() +
+            pool.filter { !sameArtist(it) && sameAlbum(it) }.shuffled() +
+            pool.filter { !sameArtist(it) && !sameAlbum(it) }.shuffled()
+        val wasPlaying = active.isPlaying
+        val position = active.currentPosition
+        active.setMediaItems(
+            listOf(current, *ranked.toTypedArray()).map { toMediaItem(it) },
+            0,
+            position,
+        )
+        active.prepare()
+        active.playWhenReady = wasPlaying
+        publishState(active)
+    }
+
+    /**
+     * One-button A-B repeat: first tap marks A at the playhead, second tap
+     * (past A) marks B and starts looping, third tap clears both. Tapping
+     * B at/before A restarts arming from the new position.
+     */
+    fun toggleLoopPoint() {
+        val active = controller ?: return
+        val now = active.currentPosition
+        when {
+            loopStartMs < 0L -> {
+                loopStartMs = now
+                loopEndMs = -1L
+            }
+            loopEndMs < 0L && now > loopStartMs -> {
+                loopEndMs = now
+                mainHandler.removeCallbacks(loopRunnable)
+                mainHandler.postDelayed(loopRunnable, LOOP_POLL_MS)
+            }
+            else -> {
+                loopStartMs = -1L
+                loopEndMs = -1L
+                mainHandler.removeCallbacks(loopRunnable)
+            }
+        }
+        publishState(active)
     }
 
     fun cycleRepeat() {
@@ -403,8 +499,11 @@ class PlaybackController(
 
     /** Used by the auto-lock path: stop audio when the vault locks. */
     fun stop() {
-        sleepHandler.removeCallbacks(sleepRunnable)
+        mainHandler.removeCallbacks(sleepRunnable)
+        mainHandler.removeCallbacks(loopRunnable)
         sleepTimerMinutes = 0
+        loopStartMs = -1L
+        loopEndMs = -1L
         controller?.stop()
         controller?.clearMediaItems()
         _queueItems.value = emptyMap()
@@ -443,6 +542,8 @@ class PlaybackController(
             currentMediaId = player.currentMediaItem?.mediaId,
             playbackSpeed = player.playbackParameters.speed,
             sleepTimerMinutes = sleepTimerMinutes,
+            loopStartMs = loopStartMs,
+            loopEndMs = loopEndMs,
             // `getMediaItemAt` throws for an out-of-range index rather than
             // returning null, and the timeline can change between the count and
             // the read (a removal from the queue screen, a track ending).
@@ -485,5 +586,6 @@ class PlaybackController(
 
     private companion object {
         const val TAG = "PlaybackController"
+        const val LOOP_POLL_MS = 200L
     }
 }

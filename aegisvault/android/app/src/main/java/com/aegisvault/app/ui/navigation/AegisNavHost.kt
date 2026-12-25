@@ -603,6 +603,8 @@ fun AegisNavHost(
                     onShuffle = container.playback::toggleShuffle,
                     onCycleSpeed = container.playback::cycleSpeed,
                     onCycleSleepTimer = container.playback::cycleSleepTimer,
+                    onSmartQueue = { scope.launch { container.playback.smartQueue() } },
+                    onToggleLoopPoint = container.playback::toggleLoopPoint,
                     onRepeat = container.playback::cycleRepeat,
                     onSeek = container.playback::seekToFraction,
                     onDownload = {
