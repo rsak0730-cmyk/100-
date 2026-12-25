@@ -32,6 +32,9 @@ Last updated: 2026-12-25 · Branch `arena/6a310c89-100` @ master-expansion batch
 | Video PiP + launcher shortcuts to tabs | CI VERIFIED (automated) | `2b46c4a` (+ string-resource fix `c0ae288`); device: PENDING |
 | Recently opened row (viewer-recorded, ids only) | CI VERIFIED (automated) | `c0ae288`; device: PENDING |
 | Mini-player swipe gestures (prev/next/expand) | CI VERIFIED (automated) | `3f7c35b`; device: PENDING |
+| Dialog-window screenshot protection (`FLAG_SECURE` on Compose dialogs) | CI VERIFIED (automated) | `cac1ec6` in CI `51827025315`; device: PENDING |
+| Liquid sign-in UI + auth abstraction (mock/Firebase providers, gated off) | CI VERIFIED (automated) | `64d7d21`+`b9a25c5`+`65e7d86`, CI `51827025315`; preview via Settings; live Firebase: BLOCKED on owner console setup |
+| Backend Firebase account auth + TELEVAULT sessions (gated off) | CI VERIFIED (automated) | `35c2397`, backend CI `51828260943`; server 217/217; ownership enforcement on vault routes: DEFERRED (Batch 2b/3) |
 
 Exact counts will be replaced by CI-verified numbers after the auth-phase
 commit's runs complete; do not treat this file as runtime evidence.
