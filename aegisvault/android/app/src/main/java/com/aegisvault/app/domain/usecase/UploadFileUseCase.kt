@@ -239,6 +239,7 @@ class UploadFileUseCase(
                             file = file,
                             regionLength = partStoredSize,
                             existing = existingSession,
+                            producer = producerFingerprint(fileNonce, partKey),
                             gate = request.gate,
                             produceBytes = v2Producer(
                                 request.aesKey, partHeaderBytes, partHeader, part.offset,
@@ -431,6 +432,24 @@ class UploadFileUseCase(
         data class Retryable(val failure: ApiResult.Failure) : ChunkSend
     }
 
+    /**
+     * Fingerprint of the byte producer for one region: binds the payload
+     * format, this attempt's per-file nonce, and the part key. Stored by
+     * the server at session init and checked before a restored session is
+     * appended to. A restarted attempt (process death, engine retry) mints
+     * a fresh file nonce, so its fingerprint differs from the spooled
+     * session's and the client aborts + restarts instead of splicing two
+     * producers' bytes into one payload. Within one attempt the nonce is
+     * constant, so in-attempt chunk retries still resume mid-file.
+     */
+    private fun producerFingerprint(fileNonce: ByteArray, partKey: String): String {
+        val material = "aegisvault-producer-v2|" +
+            VaultCryptoEngine.toHex(fileNonce) + "|" + partKey
+        val digest = java.security.MessageDigest.getInstance("SHA-256")
+            .digest(material.toByteArray(Charsets.UTF_8))
+        return VaultCryptoEngine.toHex(digest)
+    }
+
     /** The IV bytes of a stored resume session, or null when unusable. */
     private fun resumeIv(session: ResumeSession): ByteArray? =
         runCatching { VaultCryptoEngine.fromHex(session.ivHex) }.getOrNull()
@@ -445,9 +464,13 @@ class UploadFileUseCase(
     private fun chunkBackoffMs(failures: Int): Long =
         minOf(30_000L, 1_000L * (1L shl failures.coerceAtMost(5)))
 
-    private suspend fun initResumableSession(bearer: String, regionLength: Long): InitOutcome {
+    private suspend fun initResumableSession(
+        bearer: String,
+        regionLength: Long,
+        producer: String? = null,
+    ): InitOutcome {
         val response = try {
-            api.initUploadSession(bearer, UploadSessionInitRequest(regionLength))
+            api.initUploadSession(bearer, UploadSessionInitRequest(regionLength, producer))
         } catch (ce: CancellationException) {
             throw ce
         } catch (t: Throwable) {
@@ -460,7 +483,12 @@ class UploadFileUseCase(
         }
     }
 
-    private suspend fun resumeOffset(bearer: String, sessionId: String, regionLength: Long): Resync {
+    private suspend fun resumeOffset(
+        bearer: String,
+        sessionId: String,
+        regionLength: Long,
+        expectedProducer: String? = null,
+    ): Resync {
         val response = try {
             api.uploadSessionStatus(bearer, sessionId)
         } catch (ce: CancellationException) {
@@ -472,7 +500,10 @@ class UploadFileUseCase(
             return if (response.code() == 404) Resync.Gone else Resync.Unknown
         }
         val body = response.body() ?: return Resync.Unknown
-        return if (body.sizeBytes == regionLength && body.receivedBytes in 0..regionLength) {
+        val producerMatches = expectedProducer == null || body.producer == expectedProducer
+        return if (body.sizeBytes == regionLength && body.receivedBytes in 0..regionLength &&
+            producerMatches
+        ) {
             Resync.Offset(body.receivedBytes)
         } else {
             Resync.Unknown
@@ -560,6 +591,7 @@ class UploadFileUseCase(
         file: File,
         regionLength: Long,
         existing: ResumeSession?,
+        producer: String? = null,
         gate: TransferGate?,
         produceBytes: (ByteSource, Long, Int) -> ByteArray,
         plainProgress: (storedOffset: Long) -> Long = { it },
@@ -571,7 +603,15 @@ class UploadFileUseCase(
         var offset = 0L
 
         if (existing != null) {
-            when (val resync = resumeOffset(bearer, existing.sessionId, regionLength)) {
+            // Strict producer check: a restored session is only appended to
+            // when the server confirms the same producer filled it. Null
+            // (legacy session/bridge) or a different fingerprint aborts it
+            // below and starts fresh under the current producer.
+            when (
+                val resync = resumeOffset(
+                    bearer, existing.sessionId, regionLength, expectedProducer = producer,
+                )
+            ) {
                 is Resync.Offset -> {
                     sessionId = existing.sessionId
                     offset = resync.offset
@@ -582,7 +622,7 @@ class UploadFileUseCase(
         }
 
         suspend fun startSession(): ChunkOutcome? =
-            when (val init = initResumableSession(bearer, regionLength)) {
+            when (val init = initResumableSession(bearer, regionLength, producer)) {
                 is InitOutcome.Started -> {
                     sessionId = init.sessionId
                     offset = 0L
@@ -1028,6 +1068,7 @@ class UploadFileUseCase(
                         file = uploadFile,
                         regionLength = expectedStoredSize,
                         existing = existingSession,
+                        producer = producerFingerprint(fileNonce, SINGLE_PART_KEY),
                         gate = request.gate,
                         produceBytes = v2Producer(
                             request.aesKey, segmentHeaderBytes, segmentHeader, 0L,

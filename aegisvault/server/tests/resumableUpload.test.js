@@ -252,3 +252,45 @@ test('resumable routes require auth', async () => {
     assert.equal(res.status, 401);
   });
 });
+
+test('producer fingerprint round-trips through init and status', async () => {
+  await withServer(async ({ baseUrl, auth }) => {
+    // With a producer: echoed at init and on later status reads. This is
+    // the value clients check before appending to a restored session, so
+    // two different byte producers can never splice one spool.
+    let res = await fetch(`${baseUrl}/uploads/sessions`, {
+      method: 'POST',
+      headers: { ...auth, 'content-type': 'application/json' },
+      body: JSON.stringify({ size_bytes: 16, producer: 'v2:abc123:part-0' }),
+    });
+    assert.equal(res.status, 201);
+    const withProducer = await res.json();
+    assert.equal(withProducer.producer, 'v2:abc123:part-0');
+
+    res = await getStatus(baseUrl, auth, withProducer.upload_id);
+    assert.equal((await res.json()).producer, 'v2:abc123:part-0');
+
+    // Without one (older clients): null, never a guessed string.
+    res = await fetch(`${baseUrl}/uploads/sessions`, {
+      method: 'POST',
+      headers: { ...auth, 'content-type': 'application/json' },
+      body: JSON.stringify({ size_bytes: 16 }),
+    });
+    const without = await res.json();
+    assert.equal(without.producer, null);
+    res = await getStatus(baseUrl, auth, without.upload_id);
+    assert.equal((await res.json()).producer, null);
+
+    // Garbage producers (whitespace / oversized / non-string) are dropped
+    // to null rather than rejected: mixed-version fleets must keep working.
+    for (const bad of ['has space', 'x'.repeat(200), 42]) {
+      res = await fetch(`${baseUrl}/uploads/sessions`, {
+        method: 'POST',
+        headers: { ...auth, 'content-type': 'application/json' },
+        body: JSON.stringify({ size_bytes: 16, producer: bad }),
+      });
+      assert.equal(res.status, 201);
+      assert.equal((await res.json()).producer, null);
+    }
+  });
+});

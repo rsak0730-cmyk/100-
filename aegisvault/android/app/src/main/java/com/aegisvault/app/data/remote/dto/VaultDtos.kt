@@ -109,9 +109,17 @@ data class ItemResponse(
     @SerializedName("item") val item: VaultItemDto,
 )
 
-/** Init body for a resumable upload session (POST /uploads/sessions). */
+/**
+ * Init body for a resumable upload session (POST /uploads/sessions).
+ *
+ * [producer] is an opaque fingerprint of the exact byte producer that will
+ * fill the spool (payload format + per-file nonce + part key). The server
+ * stores and echoes it; the client refuses to append to a restored session
+ * whose fingerprint differs, so chunks from two producers can never splice.
+ */
 data class UploadSessionInitRequest(
     @SerializedName("size_bytes") val sizeBytes: Long,
+    @SerializedName("producer") val producer: String? = null,
 )
 
 /** Session state returned by init/status/chunk calls on the resumable routes. */
@@ -119,6 +127,8 @@ data class UploadSessionResponse(
     @SerializedName("upload_id") val uploadId: String,
     @SerializedName("received_bytes") val receivedBytes: Long = 0,
     @SerializedName("size_bytes") val sizeBytes: Long = 0,
+    /** Producer fingerprint stored at init; null on pre-guard bridges/sessions. */
+    @SerializedName("producer") val producer: String? = null,
 )
 
 data class DeleteResponse(

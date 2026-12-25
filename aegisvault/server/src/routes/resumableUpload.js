@@ -141,13 +141,32 @@ export function createResumableUploadRouter({ uploadService, config, tempStorage
           field: 'size_bytes',
         });
       }
+      // Producer fingerprint: an opaque client-computed tag identifying the
+      // exact byte producer (format + per-file nonce + part) that will fill
+      // this spool. Clients compare it before appending to a restored
+      // session, so bytes from two different producers (e.g. an app update
+      // mid-upload, or a restarted attempt with a fresh nonce) can never be
+      // spliced into one payload. Optional and lenient: older clients send
+      // nothing and get `producer: null` back, which newer clients treat as
+      // "not resumable" and restart cleanly.
+      const rawProducer = req.body?.producer;
+      const producer =
+        typeof rawProducer === 'string' && rawProducer.length > 0 &&
+        rawProducer.length <= 128 && !/\s/.test(rawProducer)
+          ? rawProducer
+          : null;
       const id = randomToken(12);
       const dir = sessionDir(id);
       await fs.mkdir(dir, { recursive: true });
-      await fs.writeFile(metaPath(dir), JSON.stringify({ size_bytes: sizeBytes, created_at: Date.now() }));
+      await fs.writeFile(
+        metaPath(dir),
+        JSON.stringify({ size_bytes: sizeBytes, created_at: Date.now(), producer }),
+      );
       await fs.writeFile(spoolPath(dir), Buffer.alloc(0), { flag: 'wx' });
       await touch(dir);
-      res.status(201).json({ upload_id: id, received_bytes: 0, size_bytes: sizeBytes });
+      res.status(201).json({
+        upload_id: id, received_bytes: 0, size_bytes: sizeBytes, producer,
+      });
     } catch (error) {
       next(error);
     }
@@ -160,6 +179,7 @@ export function createResumableUploadRouter({ uploadService, config, tempStorage
         upload_id: req.params.id,
         received_bytes: await spoolSize(dir),
         size_bytes: meta.size_bytes,
+        producer: typeof meta.producer === 'string' ? meta.producer : null,
       });
     } catch (error) {
       next(error);
