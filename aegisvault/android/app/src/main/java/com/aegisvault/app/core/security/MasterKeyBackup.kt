@@ -137,9 +137,13 @@ object MasterKeyBackup {
         return raw to formatRecoveryKey(raw)
     }
 
-    /** Display form: grouped base64url so it survives being written down. */
+    /**
+     * Display form: space-grouped base64url so it survives being written down.
+     * The separator must stay OUTSIDE the base64url alphabet ('-' is a data
+     * character there); parseRecoveryKey strips spaces before decoding.
+     */
     fun formatRecoveryKey(raw: ByteArray): String =
-        VaultCryptoEngine.toBase64(raw).chunked(4).joinToString("-")
+        VaultCryptoEngine.toBase64(raw).chunked(4).joinToString(" ")
 
     /**
      * Parses a user-entered recovery key (grouping/spaces optional).
