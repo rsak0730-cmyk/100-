@@ -14,6 +14,7 @@ import com.aegisvault.app.domain.model.VaultCategory
 import com.aegisvault.app.domain.model.VaultFolder
 import com.aegisvault.app.domain.model.VaultItem
 import com.aegisvault.app.domain.usecase.DeleteOriginalUseCase
+import com.aegisvault.app.domain.usecase.ResumeSession
 import com.aegisvault.app.domain.usecase.UploadFileUseCase
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
@@ -232,6 +233,7 @@ class VaultViewModel(private val container: AppContainer) : ViewModel() {
         // upload finish correctly (the foreground notification stays up);
         // they are released with the requests.
         val items = uris.mapIndexed { index, uri ->
+            val resumeSessions = java.util.concurrent.ConcurrentHashMap<String, ResumeSession>()
             UploadEngine.Item(
                 entryId = entryIds[index],
                 payload = UploadFileUseCase.Request(
@@ -251,6 +253,14 @@ class VaultViewModel(private val container: AppContainer) : ViewModel() {
                     // rule is a product decision and belongs with the other data
                     // rules, not in a ViewModel.
                     isDuplicate = container.repository::isDuplicate,
+                    // Resumable sessions are remembered per request (engine
+                    // retry resumes mid-file) and persisted into the intent
+                    // (process-death resume on the next unlock).
+                    resumeSessions = resumeSessions,
+                    onResumeSession = { partKey, session ->
+                        resumeSessions[partKey] = session
+                        container.updateUploadIntentResume(uri.toString(), partKey, session)
+                    },
                 ),
             )
         }

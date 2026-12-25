@@ -49,6 +49,18 @@ data class ItemResponse(
     @SerializedName("item") val item: VaultItemDto,
 )
 
+/** Init body for a resumable upload session (POST /uploads/sessions). */
+data class UploadSessionInitRequest(
+    @SerializedName("size_bytes") val sizeBytes: Long,
+)
+
+/** Session state returned by init/status/chunk calls on the resumable routes. */
+data class UploadSessionResponse(
+    @SerializedName("upload_id") val uploadId: String,
+    @SerializedName("received_bytes") val receivedBytes: Long = 0,
+    @SerializedName("size_bytes") val sizeBytes: Long = 0,
+)
+
 data class DeleteResponse(
     @SerializedName("deleted") val deleted: Boolean = false,
     @SerializedName("id") val id: String? = null,

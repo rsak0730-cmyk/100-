@@ -15,6 +15,7 @@ import com.aegisvault.app.data.remote.VaultApi
 import com.aegisvault.app.data.repository.VaultRepository
 import com.aegisvault.app.domain.usecase.DeleteOriginalRequest
 import com.aegisvault.app.domain.usecase.DeleteOriginalUseCase
+import com.aegisvault.app.domain.usecase.ResumeSession
 import com.aegisvault.app.domain.usecase.UploadFileUseCase
 import com.aegisvault.app.domain.backup.MasterKeyBackupService
 import com.aegisvault.app.core.network.describeNetworkError
@@ -405,6 +406,7 @@ class AppContainer(context: Context) {
         folderId: String?,
         metasKey: ByteArray,
         aesKey: ByteArray,
+        resumeSessions: Map<String, ResumeSession> = emptyMap(),
     ): UploadFileUseCase.Request = UploadFileUseCase.Request(
         uri = uri,
         metasKey = metasKey.copyOf(),
@@ -412,7 +414,34 @@ class AppContainer(context: Context) {
         folderId = folderId,
         stripExif = settings.stripExif,
         isDuplicate = repository::isDuplicate,
+        resumeSessions = resumeSessions,
+        onResumeSession = { partKey, session ->
+            updateUploadIntentResume(uri.toString(), partKey, session)
+        },
     )
+
+    /**
+     * Merges a freshly started resumable session into the upload intent's
+     * resume_data ("partKey|sessionId|ivHex" lines). On the next unlock the
+     * transfer resumes from the server's spooled byte count instead of
+     * byte zero. Session ids and IVs are not secret; no key material here.
+     */
+    fun updateUploadIntentResume(uriString: String, partKey: String, session: ResumeSession) {
+        appScope.launch {
+            runCatching {
+                val dao = database.vaultDao()
+                val key = TransferDirection.uploadKey(uriString)
+                val current = dao.transferIntents(TransferDirection.UPLOAD)
+                    .firstOrNull { it.intentKey == key }?.resumeData
+                val lines = mutableMapOf<String, String>()
+                current?.split(";")?.filter { it.isNotBlank() }?.forEach { line ->
+                    lines[line.substringBefore("|")] = line
+                }
+                lines[partKey] = "$partKey|${session.sessionId}|${session.ivHex}"
+                dao.setTransferIntentResumeData(key, lines.values.joinToString(";"))
+            }.onFailure { Log.w("AppContainer", "could not persist resume session", it) }
+        }
+    }
 
     /**
      * Runs on each transition into UNLOCKED: rehydrate history into empty
@@ -442,13 +471,19 @@ class AppContainer(context: Context) {
                 if (uploadEngine.isInFlight(uriString)) continue
                 val uri = android.net.Uri.parse(uriString)
                 val entryId = uploadTracker.begin(intent.displayName.ifBlank { "Upload" })
-                val request = buildUploadRequest(uri, intent.folderId, keys.metaKey, keys.aesKey)
+                val sessions = java.util.concurrent.ConcurrentHashMap<String, ResumeSession>()
+                intent.resumeData?.split(";")?.forEach { line ->
+                    val parts = line.split("|")
+                    if (parts.size == 3) sessions[parts[0]] = ResumeSession(parts[1], parts[2])
+                }
+                val request = buildUploadRequest(uri, intent.folderId, keys.metaKey, keys.aesKey, sessions)
                 uploadEngine.enqueueBatch(listOf(UploadEngine.Item(entryId, request)))
             }
             for (intent in dao.transferIntents(TransferDirection.DOWNLOAD)) {
                 val itemId = intent.vaultItemId ?: continue
                 if (downloadEngine.isInFlight(itemId)) continue
-                val item = repository.itemById(itemId) ?: run {
+                val item = repository.itemById(itemId)
+                if (item == null) {
                     dao.deleteTransferIntent(intent.intentKey)
                     continue
                 }

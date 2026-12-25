@@ -8,6 +8,7 @@ import android.util.Log
 import com.aegisvault.app.core.crypto.AesCtrEngine
 import com.aegisvault.app.core.crypto.AudioMetadataReader
 import com.aegisvault.app.core.crypto.ChunkPlanner
+import com.aegisvault.app.core.crypto.FileByteSource
 import com.aegisvault.app.core.crypto.ExifScrubber
 import com.aegisvault.app.core.crypto.MetadataCodec
 import com.aegisvault.app.core.crypto.ThumbnailFactory
@@ -19,15 +20,25 @@ import com.aegisvault.app.core.network.TransferGate
 import com.aegisvault.app.core.network.describeNetworkError
 import com.aegisvault.app.core.network.toApiResult
 import com.aegisvault.app.data.remote.VaultApi
+import com.aegisvault.app.data.remote.dto.UploadSessionInitRequest
 import com.aegisvault.app.domain.model.UploadReceipt
 import com.aegisvault.app.domain.model.VaultCategory
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
 import okhttp3.MultipartBody
 import java.io.File
 import java.security.MessageDigest
 import java.util.UUID
+
+/**
+ * One resumable-upload session: its server id plus the hex IV its
+ * ciphertext is being produced with. IVs are not secret; key material
+ * never appears here (that is what makes persisting this safe).
+ */
+data class ResumeSession(val sessionId: String, val ivHex: String)
 
 /**
  * End-to-end upload for one picked/shared file:
@@ -75,6 +86,22 @@ class UploadFileUseCase(
          * attempt; retry installs a fresh one). Null = ungated one-shot calls.
          */
         val gate: TransferGate? = null,
+        /**
+         * Resumable-upload sessions already started server-side for this
+         * file, keyed by part ("single" or "part-<index>"). Supplied when
+         * restoring after process death; updated live via [onResumeSession]
+         * as sessions start so an engine retry resumes mid-file instead of
+         * restarting. Pass a concurrent map to observe those updates.
+         */
+        val resumeSessions: Map<String, ResumeSession> = emptyMap(),
+        /** Notified whenever a resumable session starts (intent persistence). */
+        val onResumeSession: ((partKey: String, session: ResumeSession) -> Unit)? = null,
+        /**
+         * Prefer the resumable chunked protocol. Bridges predating it
+         * answer 404 on init and the upload falls back to single-shot
+         * POST /upload for that attempt.
+         */
+        val resumableUploads: Boolean = true,
     )
 
     data class Progress(
@@ -149,10 +176,15 @@ class UploadFileUseCase(
             for (part in parts) {
                 val partLabel = ChunkPlanner.label(part, totalParts)
 
+                val partKey = "part-${part.index}"
+                val existingSession = request.resumeSessions[partKey]
+                    ?.takeIf { resumeIv(it) != null }
+
                 // Each part gets its own IV. Reusing one across parts would
                 // repeat the CTR keystream between them, which leaks the XOR of
-                // two plaintext regions.
-                val iv = AesCtrEngine.newIv()
+                // two plaintext regions. A resumed session reuses ITS IV: the
+                // spooled ciphertext was produced with exactly those bytes.
+                val iv = existingSession?.let { resumeIv(it)!! } ?: AesCtrEngine.newIv()
                 val ivHex = VaultCryptoEngine.toHex(iv)
 
                 // The metadata is encrypted once per part because the server
@@ -170,21 +202,102 @@ class UploadFileUseCase(
                     playlistId = request.playlistId,
                     groupId = groupId,
                 )
+                val encryptedName = codec.encryptMetadata(metadata)
+                val encryptedTags = codec.encryptTags(request.tags)
 
-                val filePart = MultipartBody.Part.createFormData(
-                    name = "file",
-                    filename = "payload.bin",
-                    body = EncryptingRequestBody(
+                // Resumable chunks first; bridges without /uploads routes
+                // answer 404 on init and fall back to the legacy part upload.
+                val partResult: ApiResult<UploadReceipt> = if (request.resumableUploads) {
+                    when (
+                        val chunked = uploadRegionResumable(
+                            file = file,
+                            aesKey = request.aesKey,
+                            iv = iv,
+                            regionOffset = part.offset,
+                            regionLength = part.length,
+                            existing = existingSession,
+                            gate = request.gate,
+                            onSession = { sid ->
+                                rememberSession(request, partKey, ResumeSession(sid, ivHex))
+                            },
+                            onProgress = { regionBytes ->
+                                onProgress(
+                                    Progress(
+                                        request.uri,
+                                        displayName,
+                                        part.offset + regionBytes,
+                                        sizeBytes,
+                                        Progress.Stage.ENCRYPTING_UPLOADING,
+                                        partLabel = partLabel,
+                                    ),
+                                )
+                            },
+                        )
+                    ) {
+                        is ChunkOutcome.Done -> completeResumable(
+                            sessionId = chunked.sessionId,
+                            thumbnail = null,
+                            encryptedName = encryptedName,
+                            encryptedTags = encryptedTags,
+                            category = category,
+                            folderId = request.folderId,
+                            mimeType = mimeType,
+                            ivHex = ivHex,
+                            thumbIvHex = null,
+                            partIndex = part.index,
+                            totalParts = totalParts,
+                            expectedSize = part.length,
+                            displayName = displayName,
+                        )
+                        ChunkOutcome.Unsupported -> legacyPartUpload(
+                            file = file,
+                            aesKey = request.aesKey,
+                            iv = iv,
+                            offset = part.offset,
+                            length = part.length,
+                            gate = request.gate,
+                            encryptedName = encryptedName,
+                            encryptedTags = encryptedTags,
+                            category = category,
+                            folderId = request.folderId,
+                            mimeType = mimeType,
+                            ivHex = ivHex,
+                            partIndex = part.index,
+                            totalParts = totalParts,
+                            displayName = displayName,
+                            onProgress = { overall ->
+                                onProgress(
+                                    Progress(
+                                        request.uri,
+                                        displayName,
+                                        overall,
+                                        sizeBytes,
+                                        Progress.Stage.ENCRYPTING_UPLOADING,
+                                        partLabel = partLabel,
+                                    ),
+                                )
+                            },
+                        )
+                        is ChunkOutcome.Failed -> chunked.failure
+                    }
+                } else {
+                    legacyPartUpload(
                         file = file,
                         aesKey = request.aesKey,
                         iv = iv,
                         offset = part.offset,
                         length = part.length,
                         gate = request.gate,
-                        onProgress = { written ->
-                            // Report progress across the whole file, not per
-                            // part, so the bar does not restart five times.
-                            val overall = part.offset + written
+                        encryptedName = encryptedName,
+                        encryptedTags = encryptedTags,
+                        category = category,
+                        folderId = request.folderId,
+                        mimeType = mimeType,
+                        ivHex = ivHex,
+                        partIndex = part.index,
+                        totalParts = totalParts,
+                        displayName = displayName,
+                        onProgress = { overall ->
                             onProgress(
                                 Progress(
                                     request.uri,
@@ -196,44 +309,11 @@ class UploadFileUseCase(
                                 ),
                             )
                         },
-                    ),
-                )
+                    )
+                }
 
-                val response = api.upload(
-                    bearer = bearerProvider(),
-                    file = filePart,
-                    thumbnail = null, // the thumbnail belongs to part 0 only
-                    encryptedName = ByteArrayRequestBody.text(codec.encryptMetadata(metadata)),
-                    category = ByteArrayRequestBody.text(category.name),
-                    folderId = request.folderId?.let { ByteArrayRequestBody.text(it) },
-                    tags = ByteArrayRequestBody.text(codec.encryptTags(request.tags)),
-                    mimeType = ByteArrayRequestBody.text(mimeType),
-                    sizeBytes = ByteArrayRequestBody.text(part.length.toString()),
-                    ivHex = ByteArrayRequestBody.text(ivHex),
-                    thumbIvHex = null,
-                    partIndex = ByteArrayRequestBody.text(part.index.toString()),
-                    totalParts = ByteArrayRequestBody.text(totalParts.toString()),
-                )
-
-                when (val result = response.toApiResult { it.item }) {
-                    is ApiResult.Success -> {
-                        // Integrity: the stored row must match the part just
-                        // encrypted, or the reassembled file would be corrupt
-                        // with no signal anywhere. Fail + roll back instead.
-                        val storedSize = response.body()?.item?.sizeBytes
-                        if (storedSize != null && storedSize != part.length) {
-                            rollbackParts(uploaded)
-                            return ApiResult.Failure(
-                                message = "$partLabel failed: server stored $storedSize bytes, expected ${part.length}",
-                                code = INTEGRITY_CODE,
-                            )
-                        }
-                        uploaded += UploadReceipt(
-                            id = result.value.id,
-                            tgMessageId = result.value.tgMessageId,
-                            displayName = displayName,
-                        )
-                    }
+                when (val result = partResult) {
+                    is ApiResult.Success -> uploaded += result.value
                     is ApiResult.Failure -> {
                         rollbackParts(uploaded)
                         return ApiResult.Failure(
@@ -272,6 +352,364 @@ class UploadFileUseCase(
             // cancellation.
             runCatching { file.delete() }
         }
+    }
+
+
+    // ------------------------------------------------------------------
+    // Resumable chunked transport
+    //
+    // The legacy single-shot POST /upload loses everything on a dropped
+    // connection. The resumable protocol spools ciphertext server-side chunk
+    // by chunk under absolute offsets: after any failure the client polls
+    // the session status and continues from the server's byte count. CTR is
+    // seekable (AesCtrEngine.encryptRange), so chunk N encrypts independently
+    // of how the upload reached it. Old bridges 404 on init -> Unsupported
+    // -> the legacy path below, unchanged.
+    // ------------------------------------------------------------------
+
+    private sealed interface ChunkOutcome {
+        data class Done(val sessionId: String) : ChunkOutcome
+
+        /** Bridge predates /uploads routes; caller falls back to legacy. */
+        data object Unsupported : ChunkOutcome
+
+        data class Failed(val failure: ApiResult.Failure) : ChunkOutcome
+    }
+
+    private sealed interface InitOutcome {
+        data class Started(val sessionId: String) : InitOutcome
+        data object Unsupported : InitOutcome
+        data class Failed(val failure: ApiResult.Failure) : InitOutcome
+    }
+
+    private sealed interface Resync {
+        data class Offset(val offset: Long) : Resync
+        data object Gone : Resync
+        data object Unknown : Resync
+    }
+
+    private sealed interface ChunkSend {
+        data class Sent(val received: Long) : ChunkSend
+        data object Gone : ChunkSend
+        data class Retryable(val failure: ApiResult.Failure) : ChunkSend
+    }
+
+    /** The IV bytes of a stored resume session, or null when unusable. */
+    private fun resumeIv(session: ResumeSession): ByteArray? =
+        runCatching { VaultCryptoEngine.fromHex(session.ivHex) }.getOrNull()
+            ?.takeIf { it.size == AesCtrEngine.BLOCK_SIZE }
+
+    /** Records a freshly started session in the request + its persistence hook. */
+    private fun rememberSession(request: Request, partKey: String, session: ResumeSession) {
+        (request.resumeSessions as? MutableMap<String, ResumeSession>)?.put(partKey, session)
+        request.onResumeSession?.invoke(partKey, session)
+    }
+
+    private fun chunkBackoffMs(failures: Int): Long =
+        minOf(30_000L, 1_000L * (1L shl failures.coerceAtMost(5)))
+
+    private suspend fun initResumableSession(bearer: String, regionLength: Long): InitOutcome {
+        val response = try {
+            api.initUploadSession(bearer, UploadSessionInitRequest(regionLength))
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (t: Throwable) {
+            return InitOutcome.Failed(ApiResult.Failure(describeUploadFailure(t), cause = t))
+        }
+        return when (val mapped = response.toApiResult { it.uploadId }) {
+            is ApiResult.Success -> InitOutcome.Started(mapped.value)
+            is ApiResult.Failure ->
+                if (mapped.status == 404) InitOutcome.Unsupported else InitOutcome.Failed(mapped)
+        }
+    }
+
+    private suspend fun resumeOffset(bearer: String, sessionId: String, regionLength: Long): Resync {
+        val response = try {
+            api.uploadSessionStatus(bearer, sessionId)
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (t: Throwable) {
+            return Resync.Unknown
+        }
+        if (!response.isSuccessful) {
+            return if (response.code() == 404) Resync.Gone else Resync.Unknown
+        }
+        val body = response.body() ?: return Resync.Unknown
+        return if (body.sizeBytes == regionLength && body.receivedBytes in 0..regionLength) {
+            Resync.Offset(body.receivedBytes)
+        } else {
+            Resync.Unknown
+        }
+    }
+
+    private suspend fun trySendChunk(
+        bearer: String,
+        sessionId: String,
+        aesKey: ByteArray,
+        iv: ByteArray,
+        source: FileByteSource,
+        fileOffset: Long,
+        chunkLen: Int,
+        regionOffset: Long,
+        regionLength: Long,
+    ): ChunkSend {
+        val ciphertext = try {
+            withContext(Dispatchers.IO) {
+                AesCtrEngine.encryptRange(aesKey, iv, source, fileOffset, chunkLen)
+            }
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (t: Throwable) {
+            return ChunkSend.Retryable(ApiResult.Failure(describeUploadFailure(t), cause = t))
+        }
+        val range = "bytes $regionOffset-${regionOffset + chunkLen - 1}/$regionLength"
+        val response = try {
+            api.uploadChunk(
+                bearer,
+                sessionId,
+                range,
+                ByteArrayRequestBody(ciphertext, ByteArrayRequestBody.OCTET_STREAM),
+            )
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (t: Throwable) {
+            return ChunkSend.Retryable(ApiResult.Failure(describeUploadFailure(t), cause = t))
+        }
+        if (response.isSuccessful) {
+            val received = response.body()?.receivedBytes
+            val advanced = if (received != null && received in regionOffset..regionLength) {
+                received
+            } else {
+                regionOffset + chunkLen
+            }
+            return ChunkSend.Sent(advanced)
+        }
+        if (response.code() == 404) return ChunkSend.Gone
+        val failure = response.toApiResult { it } as ApiResult.Failure
+        return ChunkSend.Retryable(failure)
+    }
+
+    /**
+     * Pushes one file region through resumable sessions under [iv],
+     * resuming [existing] when the bridge still holds it. [onProgress]
+     * reports absolute bytes within the region; [onSession] fires for every
+     * newly started session so the caller can persist the resume pointer.
+     */
+    private suspend fun uploadRegionResumable(
+        file: File,
+        aesKey: ByteArray,
+        iv: ByteArray,
+        regionOffset: Long,
+        regionLength: Long,
+        existing: ResumeSession?,
+        gate: TransferGate?,
+        onSession: (sessionId: String) -> Unit,
+        onProgress: (regionBytes: Long) -> Unit,
+    ): ChunkOutcome {
+        val bearer = bearerProvider()
+        var sessionId: String? = null
+        var offset = 0L
+
+        if (existing != null) {
+            when (val resync = resumeOffset(bearer, existing.sessionId, regionLength)) {
+                is Resync.Offset -> {
+                    sessionId = existing.sessionId
+                    offset = resync.offset
+                    onProgress(offset)
+                }
+                else -> runCatching { api.abortUploadSession(bearer, existing.sessionId) }
+            }
+        }
+
+        suspend fun startSession(): ChunkOutcome? =
+            when (val init = initResumableSession(bearer, regionLength)) {
+                is InitOutcome.Started -> {
+                    sessionId = init.sessionId
+                    offset = 0L
+                    onSession(init.sessionId)
+                    null
+                }
+                InitOutcome.Unsupported -> ChunkOutcome.Unsupported
+                is InitOutcome.Failed -> ChunkOutcome.Failed(init.failure)
+            }
+
+        if (sessionId == null) {
+            startSession()?.let { return it }
+        }
+
+        val source = FileByteSource(file)
+        try {
+            var failures = 0
+            while (offset < regionLength) {
+                // Pause/cancel/policy gate between chunks. A cancelled gate
+                // throws IOException out of the loop (split rollback and the
+                // engine's CANCELLED handling take it from there); a policy
+                // hold simply waits here with the session spooled safely.
+                gate?.awaitOpen()
+                val chunkLen = minOf(RESUMABLE_CHUNK_BYTES.toLong(), regionLength - offset).toInt()
+                when (
+                    val send = trySendChunk(
+                        bearer = bearer,
+                        sessionId = sessionId!!,
+                        aesKey = aesKey,
+                        iv = iv,
+                        source = source,
+                        fileOffset = regionOffset + offset,
+                        chunkLen = chunkLen,
+                        regionOffset = offset,
+                        regionLength = regionLength,
+                    )
+                ) {
+                    is ChunkSend.Sent -> {
+                        offset = send.received
+                        failures = 0
+                        onProgress(offset)
+                    }
+                    ChunkSend.Gone -> {
+                        runCatching { api.abortUploadSession(bearer, sessionId!!) }
+                        startSession()?.let { return it }
+                    }
+                    is ChunkSend.Retryable -> {
+                        failures++
+                        if (failures > MAX_CHUNK_FAILURES) return ChunkOutcome.Failed(send.failure)
+                        delay(chunkBackoffMs(failures))
+                        when (val resync = resumeOffset(bearer, sessionId!!, regionLength)) {
+                            is Resync.Offset -> offset = resync.offset
+                            Resync.Gone -> {
+                                startSession()?.let { return it }
+                            }
+                            Resync.Unknown -> Unit // keep offset; retry the chunk
+                        }
+                    }
+                }
+            }
+            return ChunkOutcome.Done(sessionId!!)
+        } finally {
+            source.close()
+        }
+    }
+
+    /**
+     * Finalizes one resumable region. Integrity-checked exactly like the
+     * legacy path: the stored row's size must equal [expectedSize].
+     */
+    private suspend fun completeResumable(
+        sessionId: String,
+        thumbnail: MultipartBody.Part?,
+        encryptedName: String,
+        encryptedTags: String,
+        category: VaultCategory,
+        folderId: String?,
+        mimeType: String,
+        ivHex: String,
+        thumbIvHex: String?,
+        partIndex: Int?,
+        totalParts: Int?,
+        expectedSize: Long,
+        displayName: String,
+    ): ApiResult<UploadReceipt> {
+        val response = api.completeUploadSession(
+            bearer = bearerProvider(),
+            id = sessionId,
+            thumbnail = thumbnail,
+            encryptedName = ByteArrayRequestBody.text(encryptedName),
+            category = ByteArrayRequestBody.text(category.name),
+            folderId = folderId?.let { ByteArrayRequestBody.text(it) },
+            tags = ByteArrayRequestBody.text(encryptedTags),
+            mimeType = ByteArrayRequestBody.text(mimeType),
+            sizeBytes = ByteArrayRequestBody.text(expectedSize.toString()),
+            ivHex = ByteArrayRequestBody.text(ivHex),
+            thumbIvHex = thumbIvHex?.let { ByteArrayRequestBody.text(it) },
+            partIndex = partIndex?.let { ByteArrayRequestBody.text(it.toString()) },
+            totalParts = totalParts?.let { ByteArrayRequestBody.text(it.toString()) },
+        )
+        val mapped = response.toApiResult { body ->
+            UploadReceipt(
+                id = body.item.id,
+                tgMessageId = body.item.tgMessageId,
+                displayName = displayName,
+            )
+        }
+        if (mapped is ApiResult.Success) {
+            val storedSize = response.body()?.item?.sizeBytes
+            if (storedSize != null && storedSize != expectedSize) {
+                return ApiResult.Failure(
+                    message = "Server stored $storedSize bytes but $expectedSize were sent",
+                    code = INTEGRITY_CODE,
+                )
+            }
+        }
+        return mapped
+    }
+
+    /**
+     * Single-shot POST /upload for one split part: the transport the
+     * resumable protocol replaces, kept as fallback for bridges without
+     * /uploads routes. [onProgress] reports whole-file bytes.
+     */
+    private suspend fun legacyPartUpload(
+        file: File,
+        aesKey: ByteArray,
+        iv: ByteArray,
+        offset: Long,
+        length: Long,
+        gate: TransferGate?,
+        encryptedName: String,
+        encryptedTags: String,
+        category: VaultCategory,
+        folderId: String?,
+        mimeType: String,
+        ivHex: String,
+        partIndex: Int,
+        totalParts: Int,
+        displayName: String,
+        onProgress: (overallBytes: Long) -> Unit,
+    ): ApiResult<UploadReceipt> {
+        val filePart = MultipartBody.Part.createFormData(
+            name = "file",
+            filename = "payload.bin",
+            body = EncryptingRequestBody(
+                file = file,
+                aesKey = aesKey,
+                iv = iv,
+                offset = offset,
+                length = length,
+                gate = gate,
+                onProgress = { written -> onProgress(offset + written) },
+            ),
+        )
+        val response = api.upload(
+            bearer = bearerProvider(),
+            file = filePart,
+            thumbnail = null, // the thumbnail belongs to part 0 only
+            encryptedName = ByteArrayRequestBody.text(encryptedName),
+            category = ByteArrayRequestBody.text(category.name),
+            folderId = folderId?.let { ByteArrayRequestBody.text(it) },
+            tags = ByteArrayRequestBody.text(encryptedTags),
+            mimeType = ByteArrayRequestBody.text(mimeType),
+            sizeBytes = ByteArrayRequestBody.text(length.toString()),
+            ivHex = ByteArrayRequestBody.text(ivHex),
+            thumbIvHex = null,
+            partIndex = ByteArrayRequestBody.text(partIndex.toString()),
+            totalParts = ByteArrayRequestBody.text(totalParts.toString()),
+        )
+        val mapped = response.toApiResult { body ->
+            UploadReceipt(
+                id = body.item.id,
+                tgMessageId = body.item.tgMessageId,
+                displayName = displayName,
+            )
+        }
+        if (mapped is ApiResult.Success) {
+            val storedSize = response.body()?.item?.sizeBytes
+            if (storedSize != null && storedSize != length) {
+                return ApiResult.Failure(
+                    message = "Server stored $storedSize bytes but $length were sent",
+                    code = INTEGRITY_CODE,
+                )
+            }
+        }
+        return mapped
     }
 
     /**
@@ -481,6 +919,77 @@ class UploadFileUseCase(
                 Progress(request.uri, displayName, plaintextSize, plaintextSize, Progress.Stage.FINALISING),
             )
 
+            // Resumable chunked transport first; a bridge predating /uploads
+            // answers 404 on init and this attempt falls back to the legacy
+            // single-shot upload below, byte-for-byte the old behavior.
+            val resumableResult: ApiResult<UploadReceipt>? = if (request.resumableUploads) {
+                val existingSession = request.resumeSessions[SINGLE_PART_KEY]
+                    ?.takeIf { resumeIv(it) != null }
+                val sessionIv = existingSession?.let { resumeIv(it)!! }
+                when (
+                    val chunked = uploadRegionResumable(
+                        file = uploadFile,
+                        aesKey = request.aesKey,
+                        iv = sessionIv ?: iv,
+                        regionOffset = 0,
+                        regionLength = plaintextSize,
+                        existing = existingSession,
+                        gate = request.gate,
+                        onSession = { sid ->
+                            rememberSession(
+                                request,
+                                SINGLE_PART_KEY,
+                                ResumeSession(sid, VaultCryptoEngine.toHex(sessionIv ?: iv)),
+                            )
+                        },
+                        onProgress = { regionBytes ->
+                            onProgress(
+                                Progress(
+                                    request.uri,
+                                    displayName,
+                                    regionBytes,
+                                    plaintextSize,
+                                    Progress.Stage.ENCRYPTING_UPLOADING,
+                                ),
+                            )
+                        },
+                    )
+                ) {
+                    is ChunkOutcome.Done -> {
+                        val completed = completeResumable(
+                            sessionId = chunked.sessionId,
+                            thumbnail = thumbPart,
+                            encryptedName = encryptedName,
+                            encryptedTags = encryptedTags,
+                            category = category,
+                            folderId = request.folderId,
+                            mimeType = mimeType,
+                            ivHex = ivHex,
+                            thumbIvHex = encryptedThumb?.ivHex,
+                            partIndex = null,
+                            totalParts = null,
+                            expectedSize = plaintextSize,
+                            displayName = displayName,
+                        )
+                        onProgress(
+                            Progress(
+                                request.uri,
+                                displayName,
+                                plaintextSize,
+                                plaintextSize,
+                                if (completed.isSuccess) Progress.Stage.DONE else Progress.Stage.FAILED,
+                            ),
+                        )
+                        completed
+                    }
+                    ChunkOutcome.Unsupported -> null
+                    is ChunkOutcome.Failed -> chunked.failure
+                }
+            } else {
+                null
+            }
+
+            val result: ApiResult<UploadReceipt> = resumableResult ?: run {
             val response = api.upload(
                 bearer = bearerProvider(),
                 file = filePart,
@@ -512,7 +1021,7 @@ class UploadFileUseCase(
             // instead of filing a corrupt copy as success. (The row does
             // exist server-side; a retry is caught by duplicate detection
             // rather than double-storing.)
-            val result = if (mapped is ApiResult.Success) {
+            val legacyResult = if (mapped is ApiResult.Success) {
                 val storedSize = response.body()?.item?.sizeBytes
                 if (storedSize != null && storedSize != plaintextSize) {
                     ApiResult.Failure(
@@ -525,9 +1034,11 @@ class UploadFileUseCase(
             } else {
                 mapped
             }
-            result.also { res ->
+            legacyResult.also { res ->
                 val stage = if (res.isSuccess) Progress.Stage.DONE else Progress.Stage.FAILED
                 onProgress(Progress(request.uri, displayName, sizeBytes, sizeBytes, stage))
+            }
+            legacyResult
             }
         } catch (t: Throwable) {
             if (t is kotlinx.coroutines.CancellationException) throw t
@@ -589,6 +1100,15 @@ class UploadFileUseCase(
 
         /** ApiResult code for a stored-size mismatch (see integrity checks). */
         const val INTEGRITY_CODE = "INTEGRITY_MISMATCH"
+
+        /** Part key for whole-file resumable sessions in [Request.resumeSessions]. */
+        const val SINGLE_PART_KEY = "single"
+
+        /** Ciphertext chunk pushed per resumable request (4 MiB). */
+        const val RESUMABLE_CHUNK_BYTES: Int = 4 * 1024 * 1024
+
+        /** Consecutive chunk failures tolerated before the upload fails. */
+        const val MAX_CHUNK_FAILURES: Int = 5
         private const val DEFAULT_BUFFER = 128 * 1024
 
         /**

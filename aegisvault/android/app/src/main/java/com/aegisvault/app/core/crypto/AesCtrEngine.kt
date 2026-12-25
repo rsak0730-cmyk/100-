@@ -64,8 +64,26 @@ object AesCtrEngine {
         bufferSize: Int = DEFAULT_BUFFER,
     ): Long = pump(cipher(Cipher.DECRYPT_MODE, key, iv), input, output, bufferSize)
 
+    /** Encrypts a `[offset, offset + length)` slice of [source] (random access). */
+    fun encryptRange(
+        key: ByteArray,
+        iv: ByteArray,
+        source: ByteSource,
+        offset: Long,
+        length: Int,
+    ): ByteArray = cryptRange(Cipher.ENCRYPT_MODE, key, iv, source, offset, length)
+
     /** Decrypts a `[offset, offset + length)` slice of [source] (random access). */
     fun decryptRange(
+        key: ByteArray,
+        iv: ByteArray,
+        source: ByteSource,
+        offset: Long,
+        length: Int,
+    ): ByteArray = cryptRange(Cipher.DECRYPT_MODE, key, iv, source, offset, length)
+
+    private fun cryptRange(
+        mode: Int,
         key: ByteArray,
         iv: ByteArray,
         source: ByteSource,
@@ -86,7 +104,7 @@ object AesCtrEngine {
         if (available <= inBlockSkip) return ByteArray(0)
         val wanted = available - inBlockSkip
 
-        val cipher = cipher(Cipher.DECRYPT_MODE, key, ivForBlock(iv, blockIndex))
+        val cipher = cipher(mode, key, ivForBlock(iv, blockIndex))
 
         var plain = ByteArray(0)
         val buffer = ByteArray(DEFAULT_BUFFER)

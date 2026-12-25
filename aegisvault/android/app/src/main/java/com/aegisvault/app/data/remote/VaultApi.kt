@@ -10,6 +10,8 @@ import com.aegisvault.app.data.remote.dto.PatchItemRequest
 import com.aegisvault.app.data.remote.dto.PingResponse
 import com.aegisvault.app.data.remote.dto.ReconcileResponse
 import com.aegisvault.app.data.remote.dto.TrashPurgeResponse
+import com.aegisvault.app.data.remote.dto.UploadSessionInitRequest
+import com.aegisvault.app.data.remote.dto.UploadSessionResponse
 import okhttp3.MultipartBody
 import okhttp3.RequestBody
 import okhttp3.ResponseBody
@@ -21,6 +23,7 @@ import retrofit2.http.Header
 import retrofit2.http.Multipart
 import retrofit2.http.PATCH
 import retrofit2.http.POST
+import retrofit2.http.PUT
 import retrofit2.http.Part
 import retrofit2.http.Path
 import retrofit2.http.Query
@@ -127,6 +130,56 @@ interface VaultApi {
         /** Total parts of a split upload; null when sent whole. Pair with [partIndex]. */
         @Part("total_parts") totalParts: RequestBody?,
     ): Response<ItemResponse>
+
+    // --- resumable chunked uploads -------------------------------------
+    // Ciphertext spools server-side chunk by chunk under absolute
+    // Content-Range offsets; status reports the spooled byte count so a
+    // restarted upload resumes instead of restarting. Bridges older than
+    // this protocol answer 404 on init and the client falls back to /upload.
+
+    @POST("uploads/sessions")
+    suspend fun initUploadSession(
+        @Header("Authorization") bearer: String,
+        @Body body: UploadSessionInitRequest,
+    ): Response<UploadSessionResponse>
+
+    @GET("uploads/sessions/{id}")
+    suspend fun uploadSessionStatus(
+        @Header("Authorization") bearer: String,
+        @Path("id") id: String,
+    ): Response<UploadSessionResponse>
+
+    @PUT("uploads/sessions/{id}/chunks")
+    suspend fun uploadChunk(
+        @Header("Authorization") bearer: String,
+        @Path("id") id: String,
+        @Header("Content-Range") contentRange: String,
+        @Body body: RequestBody,
+    ): Response<UploadSessionResponse>
+
+    @Multipart
+    @POST("uploads/sessions/{id}/complete")
+    suspend fun completeUploadSession(
+        @Header("Authorization") bearer: String,
+        @Path("id") id: String,
+        @Part thumbnail: MultipartBody.Part?,
+        @Part("encrypted_name") encryptedName: RequestBody,
+        @Part("category") category: RequestBody,
+        @Part("folder_id") folderId: RequestBody?,
+        @Part("tags") tags: RequestBody,
+        @Part("mime_type") mimeType: RequestBody,
+        @Part("size_bytes") sizeBytes: RequestBody,
+        @Part("iv_hex") ivHex: RequestBody,
+        @Part("thumb_iv_hex") thumbIvHex: RequestBody?,
+        @Part("part_index") partIndex: RequestBody?,
+        @Part("total_parts") totalParts: RequestBody?,
+    ): Response<ItemResponse>
+
+    @DELETE("uploads/sessions/{id}")
+    suspend fun abortUploadSession(
+        @Header("Authorization") bearer: String,
+        @Path("id") id: String,
+    ): Response<ResponseBody>
 
     /** Range-capable ciphertext stream; used by the custom ExoPlayer source. */
     @Streaming
