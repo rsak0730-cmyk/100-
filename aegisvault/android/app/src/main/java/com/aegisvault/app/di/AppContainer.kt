@@ -25,6 +25,7 @@ import com.aegisvault.app.core.upload.UploadService
 import com.aegisvault.app.core.upload.UploadTracker
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -61,7 +62,18 @@ class AppContainer(context: Context) {
      * Uploads were started in a ViewModel scope, so leaving or re-creating the
      * Vault destination cancelled them mid-flight and nothing was recorded.
      */
-    val appScope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    val appScope: CoroutineScope = CoroutineScope(
+        SupervisorJob() +
+            Dispatchers.Main.immediate +
+            // Safety net only — upload batches handle their own failures per
+            // file. Without a handler, an uncaught exception in any app-scope
+            // launch reaches the process default handler and kills the app,
+            // which is how one unreadable content URI used to crash the whole
+            // vault on upload.
+            CoroutineExceptionHandler { _, error ->
+                Log.e("AppContainer", "unhandled error in app coroutine", error)
+            },
+    )
 
     /** Live record of every upload; drives the Uploads tab. */
     val uploadTracker: UploadTracker = UploadTracker()

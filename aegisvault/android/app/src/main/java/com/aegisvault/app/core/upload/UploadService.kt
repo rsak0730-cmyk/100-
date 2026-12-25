@@ -52,12 +52,28 @@ class UploadService : Service() {
         // Must be promoted within seconds of startForegroundService(), so do it
         // before anything else. dataSync is the type Android 14+ requires for this
         // kind of work; older versions ignore the argument.
-        ServiceCompat.startForeground(
-            this,
-            NOTIFICATION_ID,
-            build(activeCount = 1, fraction = 0f),
-            ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC,
-        )
+        try {
+            ServiceCompat.startForeground(
+                this,
+                NOTIFICATION_ID,
+                build(activeCount = 1, fraction = 0f),
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC,
+            )
+        } catch (t: Throwable) {
+            // A crash here takes the whole process with it (the service is
+            // created inside the app process). Some Android versions/OEMs reject
+            // the typed start (e.g. the Android 15 data-sync quota); retry
+            // untyped, and if even that fails, stop quietly — uploads continue
+            // in-process, they just lose the keep-alive.
+            Log.e(TAG, "typed startForeground failed; retrying untyped", t)
+            try {
+                startForeground(NOTIFICATION_ID, build(activeCount = 1, fraction = 0f))
+            } catch (t2: Throwable) {
+                Log.e(TAG, "could not start as foreground service; giving up", t2)
+                stopSelf()
+                return
+            }
+        }
 
         watcher = container.appScope.launch {
             // collectLatest: a new upload arriving during the stop grace period

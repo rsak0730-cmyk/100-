@@ -1,6 +1,7 @@
 package com.aegisvault.app.domain.usecase
 
 import android.content.Context
+import android.content.Intent
 import android.net.Uri
 import android.provider.OpenableColumns
 import android.util.Log
@@ -257,16 +258,38 @@ class UploadFileUseCase(
         request: Request,
         onProgress: (Progress) -> Unit,
     ): ApiResult<UploadReceipt> {
-        val resolver = context.contentResolver
-        val displayName = queryDisplayName(request.uri) ?: "encrypted-${System.currentTimeMillis()}.bin"
-        val mimeType = resolver.getType(request.uri) ?: guessMime(displayName)
-        val category = VaultCategory.classify(mimeType, displayName)
-
-        onProgress(Progress(request.uri, displayName, 0, 0, Progress.Stage.PREPARING))
-
         val localCopy: File? = null
         var workingFile: File? = null
+        var displayName = "file"
+        // Everything that can fail is inside the try — including the
+        // content-resolver metadata queries that used to sit above it.
+        // getType() threw SecurityException for an expired URI grant, which
+        // escaped execute() and killed the process from the Vault screen's
+        // unguarded app-scope launch ("crash on upload"). The other two
+        // callers happened to guard their calls, which is why only the main
+        // upload path crashed.
         return try {
+            val resolver = context.contentResolver
+            displayName = queryDisplayName(request.uri) ?: "encrypted-${System.currentTimeMillis()}.bin"
+            // Retain read access for the whole upload where the provider allows
+            // it. Picker grants are temporary by default and lapse when the
+            // granting activity goes away; a queued batch must outlive that.
+            // Providers without persistable grants throw here instead — expected,
+            // ignored: the copy below still runs under the temporary grant.
+            if (request.uri.scheme == "content") {
+                runCatching {
+                    resolver.takePersistableUriPermission(
+                        request.uri,
+                        Intent.FLAG_GRANT_READ_URI_PERMISSION,
+                    )
+                }
+            }
+            // Guarded: SecurityException (expired grant) and provider
+            // misbehaviour degrade to the extension guess, never propagate.
+            val mimeType = resolveMimeType({ resolver.getType(request.uri) }, displayName)
+            val category = VaultCategory.classify(mimeType, displayName)
+
+            onProgress(Progress(request.uri, displayName, 0, 0, Progress.Stage.PREPARING))
             // Stream the content URI into app cache so a RequestBody can read it
             // with random access and report an exact content length.
             val file = copyToCache(request.uri, displayName)
@@ -449,7 +472,7 @@ class UploadFileUseCase(
             if (t is kotlinx.coroutines.CancellationException) throw t
             Log.e(TAG, "upload failed for $displayName", t)
             ApiResult.Failure(
-                message = if (t is java.io.IOException) describeNetworkError(t) else (t.message ?: "Upload failed"),
+                message = describeUploadFailure(t),
                 cause = t,
             )
         } finally {
@@ -500,7 +523,32 @@ class UploadFileUseCase(
         }.getOrNull()
     }
 
-    private fun guessMime(name: String): String = when (name.substringAfterLast('.', "").lowercase()) {
+    companion object {
+        private const val TAG = "UploadFileUseCase"
+        private const val DEFAULT_BUFFER = 128 * 1024
+
+        /**
+         * Resolves a MIME type from the provider, falling back to the file
+         * extension when the provider has none — or throws. [getType] goes
+         * through a content provider: SecurityException when the read grant
+         * has expired, IllegalArgumentException/RemoteException from
+         * misbehaving providers. Either must degrade to the extension guess
+         * rather than escape and crash the caller.
+         */
+        internal fun resolveMimeType(getType: () -> String?, displayName: String): String =
+            runCatching { getType() }.getOrNull()
+                ?.takeIf { it.isNotBlank() }
+                ?: guessMimeType(displayName)
+
+        /** Plain-language upload failure text; expired grants say to re-pick. */
+        internal fun describeUploadFailure(t: Throwable): String = when (t) {
+            is SecurityException ->
+                "Couldn't read that file - the app's permission to it has expired. Please pick the file again."
+            is java.io.IOException -> describeNetworkError(t)
+            else -> t.message ?: "Upload failed"
+        }
+
+    internal fun guessMimeType(name: String): String = when (name.substringAfterLast('.', "").lowercase()) {
         "jpg", "jpeg" -> "image/jpeg"
         "png" -> "image/png"
         "webp" -> "image/webp"
@@ -530,8 +578,5 @@ class UploadFileUseCase(
         else -> "application/octet-stream"
     }
 
-    companion object {
-        private const val TAG = "UploadFileUseCase"
-        private const val DEFAULT_BUFFER = 128 * 1024
     }
 }

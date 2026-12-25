@@ -1,6 +1,7 @@
 package com.aegisvault.app.ui.screens.vault
 
 import android.net.Uri
+import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.aegisvault.app.core.network.ApiResult
@@ -189,6 +190,22 @@ class VaultViewModel(private val container: AppContainer) : ViewModel() {
         // Register EVERY file now, before any work starts, so the Uploads page lists
         // the whole batch immediately with the real file names. They used to appear
         // one at a time as each file's turn came, so a batch of ten looked like one.
+        // Retain read access for the whole batch where providers allow it:
+        // picker grants are temporary and can lapse while an earlier batch is
+        // still uploading ahead of this one in the queue below. Grants that are
+        // not persistable (photo picker, most share intents) throw here and are
+        // ignored — the upload still runs under the temporary grant while it
+        // lasts, and a lapse now surfaces as a per-file failure, not a crash.
+        uris.forEach { uri ->
+            if (uri.scheme == "content") {
+                runCatching {
+                    container.appContext.contentResolver.takePersistableUriPermission(
+                        uri,
+                        android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION,
+                    )
+                }
+            }
+        }
         val entryIds = uris.mapIndexed { index, uri ->
             container.uploadTracker.begin(displayNameOf(uri) ?: "File ${index + 1} of ${uris.size}")
         }
@@ -200,6 +217,8 @@ class VaultViewModel(private val container: AppContainer) : ViewModel() {
         // (which picking files used to do) cleared this ViewModel and cancelled the
         // upload before it sent a byte.
         uploadJob = container.appScope.launch {
+            var currentEntryId: Long? = null
+            try {
             previous?.join()
             _upload.value = UploadState(active = true, total = uris.size)
             var failures = 0
@@ -215,6 +234,7 @@ class VaultViewModel(private val container: AppContainer) : ViewModel() {
                 // without a second content-resolver query.
                 var lastName = ""
                 val entryId = entryIds[index]
+                currentEntryId = entryId
                 val request = UploadFileUseCase.Request(
                     uri = uri,
                     metasKey = keys.metaKey,
@@ -254,23 +274,51 @@ class VaultViewModel(private val container: AppContainer) : ViewModel() {
                         total = uris.size,
                     )
                 }
-                var result = container.uploadUseCase.execute(request, onProgress)
+                var result = try {
+                    container.uploadUseCase.execute(request, onProgress)
+                } catch (t: Throwable) {
+                    if (t is kotlinx.coroutines.CancellationException) throw t
+                    Log.e("VaultViewModel", "upload threw unexpectedly for $lastName", t)
+                    ApiResult.Failure(
+                        UploadFileUseCase.describeUploadFailure(t),
+                        cause = t,
+                    )
+                }
                 // A sleeping free-tier server refuses the first connection. When the
                 // request provably never reached the bridge, wake it and try once
                 // more instead of failing the file.
                 if (result is ApiResult.Failure && neverReachedServer(result)) {
                     _upload.value = _upload.value.copy(fileName = "Waking the server…")
                     container.uploadTracker.note(entryId, "Server was asleep; waking it and retrying")
-                    repository.ping()
+                    try {
+                        repository.ping()
+                    } catch (t: Throwable) {
+                        if (t is kotlinx.coroutines.CancellationException) throw t
+                        Log.w("VaultViewModel", "wake-up ping failed before retry", t)
+                    }
                     kotlinx.coroutines.delay(4_000)
-                    result = container.uploadUseCase.execute(request, onProgress)
+                    result = try {
+                        container.uploadUseCase.execute(request, onProgress)
+                    } catch (t: Throwable) {
+                        if (t is kotlinx.coroutines.CancellationException) throw t
+                        Log.e("VaultViewModel", "upload retry threw unexpectedly for $lastName", t)
+                        ApiResult.Failure(
+                            UploadFileUseCase.describeUploadFailure(t),
+                            cause = t,
+                        )
+                    }
                 }
                 when (result) {
                     is ApiResult.Success -> {
                         uploaded += uri
                         container.uploadTracker.succeed(entryId)
                         _upload.value = _upload.value.copy(completed = index + 1)
-                        repository.sync()
+                        try {
+                            repository.sync()
+                        } catch (t: Throwable) {
+                            if (t is kotlinx.coroutines.CancellationException) throw t
+                            Log.w("VaultViewModel", "post-upload sync failed; library will refresh later", t)
+                        }
                     }
 
                     is ApiResult.Failure -> {
@@ -317,6 +365,23 @@ class VaultViewModel(private val container: AppContainer) : ViewModel() {
             if (uploaded.isNotEmpty() && container.settings.deleteOriginalsAfterUpload) {
                 requestOriginalDeletion(uploaded)
             }
+            } catch (t: Throwable) {
+                // Last-resort guard for the batch coroutine: per-file failures are
+                // handled inside the loop; anything escaping it must fail the
+                // in-flight entry and reset the UI state, never kill the process.
+                if (t is kotlinx.coroutines.CancellationException) throw t
+                Log.e("VaultViewModel", "upload batch failed unexpectedly", t)
+                val message = UploadFileUseCase.describeUploadFailure(t)
+                val entryId = currentEntryId
+                if (entryId != null &&
+                    container.uploadTracker.entries.value.firstOrNull { it.id == entryId }?.isActive == true
+                ) {
+                    container.uploadTracker.fail(entryId, message)
+                }
+                _events.trySend("Upload failed: $message")
+            } finally {
+                _upload.value = _upload.value.copy(active = false)
+            }
         }
     }
 
@@ -351,15 +416,21 @@ class VaultViewModel(private val container: AppContainer) : ViewModel() {
      */
     private fun requestOriginalDeletion(uris: List<Uri>) {
         container.appScope.launch {
-            val plan = withContext(Dispatchers.IO) {
-                container.deleteOriginalUseCase.prepare(uris)
-            }
-            val request = DeleteOriginalUseCase.toRequest(plan)
-            if (request == null) {
+            try {
+                val plan = withContext(Dispatchers.IO) {
+                    container.deleteOriginalUseCase.prepare(uris)
+                }
+                val request = DeleteOriginalUseCase.toRequest(plan)
+                if (request == null) {
+                    _events.trySend("Uploaded, but the originals could not be removed automatically")
+                    return@launch
+                }
+                container.pendingOriginalDeletion.value = request
+            } catch (t: Throwable) {
+                if (t is kotlinx.coroutines.CancellationException) throw t
+                Log.w("VaultViewModel", "could not prepare original deletion", t)
                 _events.trySend("Uploaded, but the originals could not be removed automatically")
-                return@launch
             }
-            container.pendingOriginalDeletion.value = request
         }
     }
 
