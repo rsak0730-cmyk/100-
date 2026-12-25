@@ -450,6 +450,21 @@ fun VaultScreen(
             onOpenItem = onOpenItem,
         )
 
+        val openedEntries = remember(allItems, positionsRefresh) {
+            val settings = container?.settings
+            if (settings == null) {
+                emptyList()
+            } else {
+                val byId = allItems.associateBy { it.id }
+                settings.recentlyOpened().mapNotNull { (id, _) -> byId[id] }
+            }
+        }
+        RecentlyOpenedRow(
+            entries = openedEntries,
+            excludeIds = continueEntries.mapTo(mutableSetOf()) { it.second.id },
+            onOpenItem = onOpenItem,
+        )
+
         // --- folder + layout row ------------------------------------------
         Row(
             modifier = Modifier
@@ -917,6 +932,67 @@ private fun ContinueWatchingRow(
                     Text(
                         text = "${(pos.fraction * 100).toInt()}% \u00b7 " +
                             VaultItem.formatDuration(remaining) + " left",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = palette.textTertiary,
+                    )
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Recently opened row: the last handful of items the viewer opened,
+ * newest first, minus anything already shown in Continue (which carries
+ * the stronger resume affordance for playable items).
+ */
+@Composable
+private fun RecentlyOpenedRow(
+    entries: List<VaultItem>,
+    excludeIds: Set<String>,
+    onOpenItem: (String) -> Unit,
+) {
+    val visible = entries.filter { it.id !in excludeIds }
+    if (visible.isEmpty()) return
+    val palette = NeumTheme.colors
+    Spacer(Modifier.height(12.dp))
+    Text(
+        text = "Recently opened",
+        style = MaterialTheme.typography.titleSmall,
+        fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold,
+        color = palette.textPrimary,
+        modifier = Modifier.padding(horizontal = 18.dp),
+    )
+    Spacer(Modifier.height(8.dp))
+    LazyRow(
+        contentPadding = PaddingValues(horizontal = 18.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        items(visible, key = { it.id }) { item ->
+            NeumSurface(
+                modifier = Modifier.width(168.dp),
+                shape = RoundedCornerShape(16.dp),
+                elevation = 6.dp,
+                onClick = { onOpenItem(item.id) },
+            ) {
+                Column(Modifier.padding(12.dp)) {
+                    Icon(
+                        imageVector = iconFor(item.category),
+                        contentDescription = null,
+                        tint = palette.accent,
+                        modifier = Modifier.size(20.dp),
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        text = item.displayName,
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold,
+                        color = palette.textPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = item.category.label,
                         style = MaterialTheme.typography.labelSmall,
                         color = palette.textTertiary,
                     )

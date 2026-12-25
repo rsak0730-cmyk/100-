@@ -258,6 +258,36 @@ class SecureSettings(context: Context) {
             .apply()
     }
 
+    // ------------------------------------------------------------------
+    // Recently opened (Home dashboard): `itemId|updatedAtMs;...` newest
+    // first, capped. Ids only — titles live in the encrypted index.
+    // ------------------------------------------------------------------
+
+    fun recordOpened(itemId: String) {
+        if (itemId.isBlank()) return
+        val now = System.currentTimeMillis()
+        val merged = (listOf(itemId to now) +
+            recentlyOpened().filter { it.first != itemId })
+            .take(MAX_RECENTLY_OPENED)
+        prefs.edit()
+            .putString(
+                KEY_RECENTLY_OPENED,
+                merged.joinToString(";") { "${it.first}|${it.second}" },
+            )
+            .apply()
+    }
+
+    fun recentlyOpened(): List<Pair<String, Long>> {
+        val raw = prefs.getString(KEY_RECENTLY_OPENED, "") ?: ""
+        if (raw.isBlank()) return emptyList()
+        return raw.split(';').mapNotNull { entry ->
+            val parts = entry.split('|')
+            if (parts.size != 2 || parts[0].isBlank()) return@mapNotNull null
+            val updated = parts[1].toLongOrNull() ?: return@mapNotNull null
+            parts[0] to updated
+        }.sortedByDescending { it.second }
+    }
+
     fun setVerboseLogging(enabled: Boolean) {
         prefs.edit().putBoolean(KEY_VERBOSE, enabled).apply()
         _state.value = _state.value.copy(verboseLogging = enabled)
@@ -323,6 +353,8 @@ class SecureSettings(context: Context) {
         private const val KEY_DOWNLOAD_TREE_URI = "download_tree_uri"
         private const val KEY_TRANSFER_CONCURRENCY = "transfer_concurrency"
         private const val KEY_PLAYBACK_POSITIONS = "playback_positions_v1"
+        private const val KEY_RECENTLY_OPENED = "recently_opened_v1"
+        private const val MAX_RECENTLY_OPENED = 20
         private const val MAX_PLAYBACK_POSITIONS = 100
 
         /**

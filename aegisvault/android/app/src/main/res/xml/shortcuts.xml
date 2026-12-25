@@ -4,8 +4,8 @@
         android:shortcutId="tab_upload"
         android:enabled="true"
         android:icon="@drawable/ic_shortcut_upload"
-        android:shortcutShortLabel="Upload"
-        android:shortcutLongLabel="Open the Upload center">
+        android:shortcutShortLabel="@string/shortcut_upload_short"
+        android:shortcutLongLabel="@string/shortcut_upload_long">
         <intent
             android:action="android.intent.action.VIEW"
             android:targetPackage="com.aegisvault.app"
@@ -17,8 +17,8 @@
         android:shortcutId="tab_download"
         android:enabled="true"
         android:icon="@drawable/ic_shortcut_download"
-        android:shortcutShortLabel="Download"
-        android:shortcutLongLabel="Open the Download center">
+        android:shortcutShortLabel="@string/shortcut_download_short"
+        android:shortcutLongLabel="@string/shortcut_download_long">
         <intent
             android:action="android.intent.action.VIEW"
             android:targetPackage="com.aegisvault.app"
@@ -30,8 +30,8 @@
         android:shortcutId="tab_home"
         android:enabled="true"
         android:icon="@drawable/ic_shortcut_home"
-        android:shortcutShortLabel="Home"
-        android:shortcutLongLabel="Open Home">
+        android:shortcutShortLabel="@string/shortcut_home_short"
+        android:shortcutLongLabel="@string/shortcut_home_long">
         <intent
             android:action="android.intent.action.VIEW"
             android:targetPackage="com.aegisvault.app"

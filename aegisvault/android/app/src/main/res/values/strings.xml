@@ -77,4 +77,10 @@
     <string name="settings_server_default">https://your-service.onrender.com</string>
     <string name="settings_saved">Saved</string>
     <string name="settings_invalid_url">Enter a valid https:// URL</string>
+    <string name="shortcut_upload_short">Upload</string>
+    <string name="shortcut_upload_long">Open the Upload center</string>
+    <string name="shortcut_download_short">Download</string>
+    <string name="shortcut_download_long">Open the Download center</string>
+    <string name="shortcut_home_short">Home</string>
+    <string name="shortcut_home_long">Open Home</string>
 </resources>

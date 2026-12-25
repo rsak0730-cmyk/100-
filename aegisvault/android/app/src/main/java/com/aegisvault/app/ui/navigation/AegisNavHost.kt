@@ -544,6 +544,7 @@ fun AegisNavHost(
                 val item: VaultItem? = rememberItemById(container, itemId)
 
                 if (item != null) {
+                    LaunchedEffect(itemId) { container.settings.recordOpened(itemId) }
                     val viewerViewModel: ViewerViewModel = viewModel(factory = containerFactory(container) { ViewerViewModel(it) })
                     val downloads: DownloadViewModel = viewModel(factory = containerFactory(container) { DownloadViewModel(it) })
                     val photoSiblings = remember(itemId, items) {
