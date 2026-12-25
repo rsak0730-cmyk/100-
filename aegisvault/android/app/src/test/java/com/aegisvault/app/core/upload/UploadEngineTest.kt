@@ -151,9 +151,14 @@ class UploadEngineTest {
 
     @Test
     fun pauseBlocksThenResumeCompletes() {
-        val entered = CompletableDeferred<Unit>()
+        // The executor signals BEFORE the gate, then waits for the test to
+        // apply the pause — so the executor cannot sail through an open
+        // gate before the test thread acts (the flake this replaces).
+        val atGate = CompletableDeferred<Unit>()
+        val proceed = CompletableDeferred<Unit>()
         val engine = engine { job, gate, emit ->
-            entered.complete(Unit)
+            atGate.complete(Unit)
+            proceed.await()
             gate.awaitOpen()
             emit(EngineProgress(job.key, 1f, UploadFileUseCase.Progress.Stage.ENCRYPTING_UPLOADING))
             success(job)
@@ -165,10 +170,13 @@ class UploadEngineTest {
             listOf(UploadEngine.Item(id, FakeJob("k", 100L))),
             onComplete = { done.complete(it) },
         )
-        runBlocking { withTimeout(10_000) { entered.await() } }
+        runBlocking { withTimeout(10_000) { atGate.await() } }
 
         assertTrue(engine.pause(id))
         assertEquals(UploadStage.PAUSED, stageOf(id))
+
+        proceed.complete(Unit)
+        Thread.sleep(250)
         assertFalse("batch must not complete while paused", done.isCompleted)
 
         assertTrue(engine.resume(id))
@@ -179,9 +187,13 @@ class UploadEngineTest {
 
     @Test
     fun cancelEndsCancelledAndStaysRetryable() {
-        val entered = CompletableDeferred<Unit>()
+        // Same deterministic handshake as the pause test: cancel lands
+        // BEFORE the executor reaches the gate, via the proceed latch.
+        val atGate = CompletableDeferred<Unit>()
+        val proceed = CompletableDeferred<Unit>()
         val engine = engine { job, gate, _ ->
-            entered.complete(Unit)
+            atGate.complete(Unit)
+            proceed.await()
             gate.awaitOpen()
             success(job)
         }
@@ -192,9 +204,10 @@ class UploadEngineTest {
             listOf(UploadEngine.Item(id, FakeJob("k", 100L))),
             onComplete = { done.complete(it) },
         )
-        runBlocking { withTimeout(10_000) { entered.await() } }
+        runBlocking { withTimeout(10_000) { atGate.await() } }
 
         assertTrue("cancel must find the running entry (${dump(id)})", engine.cancel(id))
+        proceed.complete(Unit)
         val summary = awaitDone(done)
         assertEquals("summary=${summary} entry: ${dump(id)}", 1, summary.cancelledCount)
         assertEquals("summary=${summary} entry: ${dump(id)}", 0, summary.failedCount)
