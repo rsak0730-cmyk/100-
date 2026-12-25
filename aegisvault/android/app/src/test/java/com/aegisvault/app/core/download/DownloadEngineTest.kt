@@ -238,10 +238,18 @@ class DownloadEngineTest {
 
     @Test
     fun batchSummaryCountsOutcomesAndRetryRulesApply() {
+        val retryGate = CompletableDeferred<Unit>()
+        val badAttempts = AtomicInteger(0)
         val engine = engine { job, _, _ ->
             when (job.key) {
                 "ok" -> DownloadAttempt.Success(job.key)
-                else -> DownloadAttempt.Failure("terminal exploded", status = 500)
+                else -> {
+                    // Hold the retry attempt open so the re-queued assertions
+                    // below cannot race the worker flipping the entry
+                    // straight back to FAILED (CI flake).
+                    if (badAttempts.incrementAndGet() > 1) retryGate.await()
+                    DownloadAttempt.Failure("terminal exploded", status = 500)
+                }
             }
         }
         val done = CompletableDeferred<DownloadBatchSummary>()
@@ -266,7 +274,13 @@ class DownloadEngineTest {
 
         assertFalse(engine.retry(okId))
         assertTrue(engine.retry(badId))
-        assertEquals(DownloadStage.QUEUED, stageOf(badId))
+        // Re-queued and running again (stage may already have advanced to
+        // DOWNLOADING); it cannot be FAILED while the gate is shut.
+        assertTrue(
+            "stage=${stageOf(badId)}",
+            stageOf(badId) in setOf(DownloadStage.QUEUED, DownloadStage.DOWNLOADING),
+        )
+        retryGate.complete(Unit)
         awaitCondition { stageOf(badId) == DownloadStage.FAILED }
     }
 

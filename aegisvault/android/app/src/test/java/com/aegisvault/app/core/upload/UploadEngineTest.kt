@@ -276,11 +276,19 @@ class UploadEngineTest {
 
     @Test
     fun batchSummaryCountsOutcomesAndRetryRulesApply() {
+        val retryGate = CompletableDeferred<Unit>()
+        val badAttempts = AtomicInteger(0)
         val engine = engine { job, _, _ ->
             when (job.key) {
                 "ok" -> success(job)
                 "dup" -> ApiResult.Failure(message = "already here", status = 409)
-                else -> ApiResult.Failure(message = "terminal exploded", status = 500)
+                else -> {
+                    // Hold the retry attempt open so the QUEUED/in-flight
+                    // assertions below cannot race the worker flipping the
+                    // entry straight back to FAILED (CI flake).
+                    if (badAttempts.incrementAndGet() > 1) retryGate.await()
+                    ApiResult.Failure(message = "terminal exploded", status = 500)
+                }
             }
         }
         val done = CompletableDeferred<BatchSummary>()
@@ -310,7 +318,15 @@ class UploadEngineTest {
         // Stored entries release their payload; failed ones keep it for retry.
         assertFalse(engine.retry(okId))
         assertTrue(engine.retry(badId))
-        assertEquals(UploadStage.QUEUED, stageOf(badId))
+        // Re-queued and running again (stage may already have advanced to
+        // PREPARING/UPLOADING); it cannot be FAILED while the gate is shut.
+        assertTrue(
+            "stage=${stageOf(badId)}",
+            stageOf(badId) in setOf(
+                UploadStage.QUEUED, UploadStage.PREPARING, UploadStage.UPLOADING,
+            ),
+        )
+        retryGate.complete(Unit)
         awaitCondition { stageOf(badId) == UploadStage.FAILED }
     }
 }
