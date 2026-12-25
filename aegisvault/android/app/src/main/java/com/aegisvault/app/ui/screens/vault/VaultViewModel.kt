@@ -6,6 +6,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.aegisvault.app.core.network.ApiResult
 import com.aegisvault.app.core.upload.UploadStage
+import com.aegisvault.app.core.upload.OutcomeKind
 import com.aegisvault.app.core.upload.UploadEngine
 import com.aegisvault.app.data.repository.VaultRepository
 import com.aegisvault.app.di.AppContainer
@@ -261,8 +262,8 @@ class VaultViewModel(private val container: AppContainer) : ViewModel() {
                 )
             },
             onFileOutcome = { _, outcome, errorMessage ->
-                if (outcome != UploadEngine.OutcomeKind.FAILED) finishedCount++
-                if (outcome == UploadEngine.OutcomeKind.FAILED && errorMessage != null) {
+                if (outcome != OutcomeKind.FAILED) finishedCount++
+                if (outcome == OutcomeKind.FAILED && errorMessage != null) {
                     _upload.value = _upload.value.copy(error = errorMessage)
                 }
             },

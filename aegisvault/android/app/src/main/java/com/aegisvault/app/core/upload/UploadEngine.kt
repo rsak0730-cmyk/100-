@@ -8,6 +8,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
@@ -228,7 +229,7 @@ class UploadEngine<I>(
         val payload = payloadsByEntry[entryId] ?: return false
         if (!activeKeys.add(keyOf(payload))) return false
         tracker.retried(entryId)
-        val batch = Batch({ _, _ -> }, { _, _ -> }, {}, remaining = 1)
+        val batch = Batch({ _, _ -> }, { _, _, _ -> }, {}, remaining = 1)
         launch(batch, Item(entryId, payload))
         return true
     }
