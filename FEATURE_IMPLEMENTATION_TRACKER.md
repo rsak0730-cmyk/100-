@@ -56,9 +56,9 @@ commit's runs complete; do not treat this file as runtime evidence.
 | Feature | Status |
 |---|---|
 | Bottom nav: Home/Upload/Download tabs; Settings+Lock in Home top bar | PLANNED | cloud-first Phase 6 (supersedes Downloads-only tab plan) |
-| Persistent engine ≤10 up / ≤10 down, queue beyond cap | PLANNED |
-| Per-transfer progress %, speed, ETA, cancel, retry, pause/resume | PLANNED |
-| Duplicate-transfer prevention; restart-safe intent (resume post-unlock) | PLANNED |
+| Persistent engine ≤10 up / ≤10 down, queue beyond cap | IN PROGRESS | upload side ✅ (`346369e`, CI `51797035601`): app-scope `UploadEngine`, 3 permits default / 10 cap, large files serialized, queue beyond cap, FGS notifications, in-flight dedup. Download side pending (Phase 4) |
+| Per-transfer progress %, speed, ETA, cancel, retry, pause/resume | IN PROGRESS | progress + pause/resume/cancel/retry ✅ upload side (`TransferGate` mid-transfer hold, CANCELLED ≠ FAILED, powered `UploadTimelineScreen` chips); speed/ETA pending |
+| Duplicate-transfer prevention; restart-safe intent (resume post-unlock) | IN PROGRESS | in-flight dup prevention ✅ (engine key dedup; duplicate SHA = skip at pick); persistent intent pending — keys are memory-only, so process death restarts cleanly post-unlock (Phase 8 decision) |
 | Wi-Fi-only / charging-only / bandwidth preferences | PLANNED |
 | Completed/failed history, empty/error states | PLANNED |
 
