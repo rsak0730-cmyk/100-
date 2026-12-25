@@ -10,6 +10,7 @@ import com.aegisvault.app.data.remote.VaultApi
 import com.aegisvault.app.di.AppContainer
 import com.aegisvault.app.di.ConnectionStatus
 import com.aegisvault.app.domain.backup.IndexBackupService
+import com.aegisvault.app.core.security.MasterKeyBackup
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -54,6 +55,12 @@ class SettingsViewModel(private val container: AppContainer) : ViewModel() {
         val backupFailed: Boolean = false,
         /** Epoch ms of the newest snapshot, once known. */
         val lastBackupAt: Long? = null,
+        // --- master-key recovery -------------------------------------------
+        val recoveryKeyInProgress: Boolean = false,
+        val recoveryKeyStatus: String? = null,
+        val recoveryKeyFailed: Boolean = false,
+        /** One-time recovery key text; cleared on dismiss. Never persisted. */
+        val showRecoveryKeyOnce: String? = null,
     )
 
     private val settings: SecureSettings = container.settings
@@ -510,12 +517,130 @@ class SettingsViewModel(private val container: AppContainer) : ViewModel() {
                     }
                 }.getOrDefault(false)
             }
+            if (ok) {
+                // The PIN changed locally; keep the server key backup in step
+                // so a future reinstall accepts the NEW PIN.
+                rewrapKeyBackup(keys.vaultKey, oldPin, newPin)
+            }
             _state.value = _state.value.copy(
                 busy = false,
                 error = if (ok) null else "Current PIN is incorrect",
                 message = if (ok) "Master PIN updated" else null,
             )
         }
+    }
+
+    /**
+     * Keeps the server-side master-key backup usable after a PIN change: the
+     * password wrap is re-wrapped under the new PIN (the recovery wrap, if
+     * any, is preserved). Best effort — the PIN change itself has already
+     * been applied locally, and any miss is retried by the unlock-time
+     * migration on the next unlock.
+     */
+    private suspend fun rewrapKeyBackup(vaultKey: ByteArray, oldPin: String, newPin: String) {
+        val vaultKeyCopy = vaultKey.copyOf()
+        val oldChars = oldPin.toCharArray()
+        val newChars = newPin.toCharArray()
+        try {
+            val fetched = runCatching {
+                container.masterKeyBackup.fetchLatestEnvelope()
+            }.getOrNull()
+            val uploaded = when (fetched) {
+                is ApiResult.Success -> {
+                    val rewrapped = container.masterKeyBackup.rewrapAndUpload(
+                        fetched.value, oldChars, newChars,
+                    )
+                    if (rewrapped is ApiResult.Success) {
+                        rewrapped
+                    } else {
+                        // The stored envelope is not unwrappable with the old
+                        // PIN (different lineage or corrupted): this device's
+                        // key is authoritative now, so write a fresh envelope.
+                        container.masterKeyBackup.createAndUpload(vaultKeyCopy, newChars, null)
+                    }
+                }
+                else -> container.masterKeyBackup.createAndUpload(vaultKeyCopy, newChars, null)
+            }
+            if (uploaded is ApiResult.Success) {
+                container.keyStore.markKeyBackedUp(MasterKeyBackup.keyId(vaultKeyCopy))
+            }
+        } catch (t: Throwable) {
+            if (t is kotlinx.coroutines.CancellationException) throw t
+            // Offline or server error: the unlock-time migration retries.
+        } finally {
+            oldChars.fill('\u0000')
+            newChars.fill('\u0000')
+            vaultKeyCopy.fill(0)
+        }
+    }
+
+    /**
+     * Mints a fresh recovery key and uploads an envelope carrying its wrap,
+     * preserving the existing password wrap when there is one. The key text
+     * is shown exactly once via [UiState.showRecoveryKeyOnce]; it is never
+     * persisted anywhere. Replaces any previous recovery key.
+     */
+    fun createNewRecoveryKey() {
+        val keys = container.session.keysOrNull() ?: run {
+            _state.value = _state.value.copy(error = "Unlock the vault first")
+            return
+        }
+        if (_state.value.recoveryKeyInProgress) return
+        _state.value = _state.value.copy(
+            recoveryKeyInProgress = true,
+            recoveryKeyStatus = null,
+            recoveryKeyFailed = false,
+            showRecoveryKeyOnce = null,
+        )
+        viewModelScope.launch {
+            val vaultKeyCopy = keys.vaultKey.copyOf()
+            val (raw, text) = MasterKeyBackup.generateRecoveryKey()
+            try {
+                val existing = runCatching {
+                    container.masterKeyBackup.fetchLatestEnvelope()
+                }.getOrNull()
+                val existingJson = (existing as? ApiResult.Success)?.value
+                val result = container.masterKeyBackup.replaceRecoveryAndUpload(
+                    existingJson, vaultKeyCopy, raw,
+                )
+                if (result is ApiResult.Success) {
+                    // Only vouch for "backed up" locally when the stored
+                    // envelope also carries a password wrap; a recovery-only
+                    // envelope is completed by the unlock-time migration.
+                    if (existingJson != null && MasterKeyBackup.hasPasswordWrap(existingJson)) {
+                        container.keyStore.markKeyBackedUp(MasterKeyBackup.keyId(vaultKeyCopy))
+                    }
+                    _state.value = _state.value.copy(
+                        recoveryKeyInProgress = false,
+                        recoveryKeyFailed = false,
+                        recoveryKeyStatus = "Recovery key saved. Write it down somewhere " +
+                            "safe — it is shown only once.",
+                        showRecoveryKeyOnce = text,
+                    )
+                } else {
+                    _state.value = _state.value.copy(
+                        recoveryKeyInProgress = false,
+                        recoveryKeyFailed = true,
+                        recoveryKeyStatus = result.message,
+                    )
+                }
+            } catch (t: Throwable) {
+                if (t is kotlinx.coroutines.CancellationException) throw t
+                _state.value = _state.value.copy(
+                    recoveryKeyInProgress = false,
+                    recoveryKeyFailed = true,
+                    recoveryKeyStatus = t.message ?: "Could not save the recovery key.",
+                )
+            } finally {
+                raw.fill(0)
+                vaultKeyCopy.fill(0)
+            }
+        }
+    }
+
+    /** Hides the one-time recovery key from [createNewRecoveryKey]. */
+    fun dismissRecoveryKeyOnce() {
+        _state.value = _state.value.copy(showRecoveryKeyOnce = null)
     }
 
     /**

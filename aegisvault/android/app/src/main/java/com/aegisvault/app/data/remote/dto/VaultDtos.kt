@@ -90,6 +90,21 @@ data class IndexBackupResponse(
     @SerializedName("backup") val backup: IndexBackupInfo? = null,
 )
 
+/** Response of `POST /key-backup` and `GET /key-backup/latest`. */
+data class KeyBackupResponse(
+    @SerializedName("ok") val ok: Boolean = false,
+    @SerializedName("key_backup") val keyBackup: KeyBackupInfo? = null,
+)
+
+data class KeyBackupInfo(
+    @SerializedName("message_id") val messageId: Long = 0,
+    @SerializedName("size_bytes") val sizeBytes: Long = 0,
+    @SerializedName("sha256") val sha256: String? = null,
+    @SerializedName("version") val version: String? = null,
+    @SerializedName("created_at") val createdAt: String? = null,
+    @SerializedName("channel_id") val channelId: String? = null,
+)
+
 data class IndexBackupInfo(
     @SerializedName("message_id") val messageId: Long = 0,
     @SerializedName("size_bytes") val sizeBytes: Long = 0,

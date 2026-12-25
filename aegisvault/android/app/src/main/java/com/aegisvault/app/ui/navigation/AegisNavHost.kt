@@ -347,6 +347,16 @@ fun AegisNavHost(
                         else unlockViewModel.showError("The two PINs do not match")
                     },
                     onBiometric = onBiometricRequest,
+                    onRestoreWithPassword = { pin, secret ->
+                        unlockViewModel.restoreWithPassword(pin, secret)
+                    },
+                    onRestoreWithRecovery = { recoveryKey, newPin, secret ->
+                        unlockViewModel.restoreWithRecovery(recoveryKey, newPin, secret)
+                    },
+                    onCreateAnyway = { pin ->
+                        unlockViewModel.createVault(pin, forceNewKey = true)
+                    },
+                    onDismissRecoveryKey = unlockViewModel::dismissRecoveryKey,
                 )
                 LaunchedEffect(unlockState.unlocked) {
                     if (unlockState.unlocked) {

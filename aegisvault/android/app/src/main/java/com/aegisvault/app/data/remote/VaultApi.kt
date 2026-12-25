@@ -3,6 +3,7 @@ package com.aegisvault.app.data.remote
 import com.aegisvault.app.data.remote.dto.DeleteResponse
 import com.aegisvault.app.data.remote.dto.HealthResponse
 import com.aegisvault.app.data.remote.dto.IndexBackupResponse
+import com.aegisvault.app.data.remote.dto.KeyBackupResponse
 import com.aegisvault.app.data.remote.dto.ItemResponse
 import com.aegisvault.app.data.remote.dto.ItemsResponse
 import com.aegisvault.app.data.remote.dto.PatchItemRequest
@@ -155,6 +156,34 @@ interface VaultApi {
     @Streaming
     @GET("backup-index/latest/blob")
     suspend fun latestIndexBlob(
+        @Header("Authorization") bearer: String,
+    ): Response<ResponseBody>
+
+    /**
+     * Uploads the encrypted master-key backup envelope.
+     *
+     * The blob is client-encrypted JSON (Argon2id password wrap and/or
+     * recovery-key wrap of the vault master key). The server stores it
+     * opaquely in the primary channel so a reinstall can recover the ORIGINAL
+     * key; it never sees a password, recovery key, or master key.
+     */
+    @Multipart
+    @POST("key-backup")
+    suspend fun uploadKeyBackup(
+        @Header("Authorization") bearer: String,
+        @Part blob: MultipartBody.Part,
+    ): Response<KeyBackupResponse>
+
+    /** Metadata for the newest master-key backup, without downloading it. */
+    @GET("key-backup/latest")
+    suspend fun latestKeyBackup(
+        @Header("Authorization") bearer: String,
+    ): Response<KeyBackupResponse>
+
+    /** The newest master-key envelope itself, as raw bytes to unwrap locally. */
+    @Streaming
+    @GET("key-backup/latest/blob")
+    suspend fun latestKeyBackupBlob(
         @Header("Authorization") bearer: String,
     ): Response<ResponseBody>
 

@@ -88,6 +88,18 @@ class VaultKeyStore(context: Context) {
 
     fun hasBiometricCache(): Boolean = prefs.contains(KEY_BIOMETRIC_CACHE)
 
+    /**
+     * Fingerprint (`MasterKeyBackup.keyId`) of the master key whose remote
+     * backup was last uploaded successfully, or null when this install has
+     * never confirmed one. Non-secret; used to make the first-unlock-after-
+     * update migration idempotent. Cleared by [wipe] with everything else.
+     */
+    fun backedUpKeyId(): String? = prefs.getString(KEY_KEY_BACKUP_ID, null)
+
+    fun markKeyBackedUp(keyId: String) {
+        prefs.edit().putString(KEY_KEY_BACKUP_ID, keyId).apply()
+    }
+
     /** Destroys the vault (wipes wrapped key + salt). Files become unreadable. */
     fun wipe() {
         prefs.edit().clear().apply()
@@ -103,5 +115,6 @@ class VaultKeyStore(context: Context) {
         const val KEY_WRAPPED = "wrapped_key_b64"
         const val KEY_ITERATIONS = "iterations"
         const val KEY_BIOMETRIC_CACHE = "biometric_key_b64"
+        const val KEY_KEY_BACKUP_ID = "key_backup_key_id"
     }
 }

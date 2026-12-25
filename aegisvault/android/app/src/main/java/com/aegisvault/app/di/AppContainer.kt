@@ -16,6 +16,7 @@ import com.aegisvault.app.data.repository.VaultRepository
 import com.aegisvault.app.domain.usecase.DeleteOriginalRequest
 import com.aegisvault.app.domain.usecase.DeleteOriginalUseCase
 import com.aegisvault.app.domain.usecase.UploadFileUseCase
+import com.aegisvault.app.domain.backup.MasterKeyBackupService
 import com.aegisvault.app.core.network.describeNetworkError
 import com.aegisvault.app.core.network.httpFailureMessage
 import android.content.Intent
@@ -139,6 +140,16 @@ class AppContainer(context: Context) {
 
     val uploadUseCase: UploadFileUseCase by lazy {
         UploadFileUseCase(appContext, api) { "Bearer ${settings.apiSecret}" }
+    }
+
+    /**
+     * The encrypted master-key backup carrier (see MasterKeyBackupService).
+     * Used by first-run setup, reinstall restore, PIN-change re-wrapping and
+     * Settings. The bearer lambda reads the CURRENT secret so a secret typed
+     * into the restore form applies immediately.
+     */
+    val masterKeyBackup: MasterKeyBackupService by lazy {
+        MasterKeyBackupService(api) { VaultApi.bearer(settings.apiSecret) }
     }
 
     val deleteOriginalUseCase: DeleteOriginalUseCase by lazy { DeleteOriginalUseCase(appContext) }

@@ -53,6 +53,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -699,6 +701,72 @@ fun SettingsScreen(
                             java.text.DateFormat.SHORT,
                         ).format(java.util.Date(timestamp)),
                     )
+                }
+            }
+        }
+
+        Spacer(Modifier.height(16.dp))
+
+        SectionLabel("RECOVERY KEY")
+        NeumSurface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(16.dp),
+            elevation = 8.dp,
+        ) {
+            Column(Modifier.padding(16.dp)) {
+                Text(
+                    "A recovery key unlocks the master-key backup without your PIN — " +
+                        "the way back in after a reinstall on a new phone. It is shown " +
+                        "once, never stored on this device, and replaces any previous key.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = palette.textTertiary,
+                )
+
+                Spacer(Modifier.height(14.dp))
+
+                NeumButton(
+                    text = "Create a new recovery key",
+                    icon = Icons.Outlined.Key,
+                    onClick = viewModel::createNewRecoveryKey,
+                    enabled = !state.recoveryKeyInProgress && !state.backupInProgress,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+
+                if (state.recoveryKeyInProgress) {
+                    Spacer(Modifier.height(12.dp))
+                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                }
+
+                state.recoveryKeyStatus?.let { message ->
+                    Spacer(Modifier.height(12.dp))
+                    Text(
+                        text = message,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (state.recoveryKeyFailed) palette.danger else palette.textSecondary,
+                    )
+                }
+
+                state.showRecoveryKeyOnce?.let { keyText ->
+                    val clipboard = LocalClipboardManager.current
+                    Spacer(Modifier.height(14.dp))
+                    Text(
+                        text = keyText,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = palette.textPrimary,
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        NeumButton(
+                            text = "Copy",
+                            onClick = { clipboard.setText(AnnotatedString(keyText)) },
+                            modifier = Modifier.weight(1f),
+                        )
+                        NeumButton(
+                            text = "Done",
+                            onClick = viewModel::dismissRecoveryKeyOnce,
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
                 }
             }
         }

@@ -119,6 +119,7 @@ dependencies {
 
     implementation(libs.androidx.biometric)
     implementation(libs.androidx.security.crypto)
+    implementation(libs.bouncycastle)
     implementation(libs.androidx.datastore.preferences)
     implementation(libs.androidx.exifinterface)
 

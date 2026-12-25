@@ -22,8 +22,10 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -34,6 +36,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
@@ -68,6 +72,10 @@ fun UnlockScreen(
     onSubmitPin: (String) -> Unit,
     onConfirmSetup: (String, String) -> Unit,
     onBiometric: () -> Unit,
+    onRestoreWithPassword: (pin: String, serverSecret: String) -> Unit,
+    onRestoreWithRecovery: (recoveryKey: String, newPin: String, serverSecret: String) -> Unit,
+    onCreateAnyway: (pin: String) -> Unit,
+    onDismissRecoveryKey: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val palette = NeumTheme.colors
@@ -75,6 +83,14 @@ fun UnlockScreen(
 
     var pin by remember { mutableStateOf("") }
     var confirmPin by remember { mutableStateOf("") }
+
+    // Restore-an-existing-vault form (the reinstall path).
+    var showRestore by remember { mutableStateOf(false) }
+    var restoreSecret by remember { mutableStateOf("") }
+    var restorePin by remember { mutableStateOf("") }
+    var restoreModeRecovery by remember { mutableStateOf(false) }
+    var restoreRecoveryKey by remember { mutableStateOf("") }
+    var restoreNewPin by remember { mutableStateOf("") }
 
     // One Float drives the whole wobble. The keyframes below specify absolute
     // offsets at absolute times, so `animateTo(0f)` traverses the wobble and lands
@@ -282,6 +298,57 @@ fun UnlockScreen(
             )
         }
 
+        // --- existing vault on the server --------------------------------
+        // Setup pauses here instead of minting a fresh key over a live vault:
+        // a new key would orphan every file the old key encrypted.
+        if (state.existingVaultOnServer) {
+            Spacer(Modifier.height(16.dp))
+            NeumSurface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(16.dp),
+                elevation = 8.dp,
+            ) {
+                Column(Modifier.padding(16.dp)) {
+                    Text(
+                        text = "A vault already exists on this server",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = palette.textPrimary,
+                        modifier = Modifier.fillMaxWidth(),
+                        textAlign = TextAlign.Center,
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        text = if (state.existingVaultHasBackup) {
+                            "A master-key backup is stored, so this phone can restore " +
+                                "your original vault key. Creating a new vault would make " +
+                                "every stored file unreadable."
+                        } else {
+                            "Files are stored on this server, but no master-key backup " +
+                                "was found, so there is nothing to restore from here. " +
+                                "Creating a new vault would orphan those files."
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = palette.textSecondary,
+                        modifier = Modifier.fillMaxWidth(),
+                        textAlign = TextAlign.Center,
+                    )
+                    Spacer(Modifier.height(14.dp))
+                    NeumButton(
+                        text = "Restore my vault",
+                        onClick = { showRestore = true },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    NeumButton(
+                        text = "Create a new vault anyway",
+                        onClick = { onCreateAnyway(pin) },
+                        enabled = pin.length >= 6 && !busy,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+            }
+        }
+
         Spacer(Modifier.height(20.dp))
 
         NeumButton(
@@ -295,6 +362,17 @@ fun UnlockScreen(
             onClick = ::submit,
             modifier = Modifier.fillMaxWidth(),
         )
+
+        state.keyBackupWarning?.let { warning ->
+            Spacer(Modifier.height(12.dp))
+            Text(
+                text = warning,
+                style = MaterialTheme.typography.bodySmall,
+                color = palette.danger,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
 
         Spacer(Modifier.height(22.dp))
 
@@ -316,6 +394,124 @@ fun UnlockScreen(
 
         Spacer(Modifier.height(20.dp))
 
+        // --- restore an existing vault -----------------------------------
+        if (settingUp && !showRestore) {
+            Spacer(Modifier.height(16.dp))
+            TextButton(onClick = { showRestore = true }) {
+                Text(
+                    text = "Restore an existing vault",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = palette.accent,
+                )
+            }
+        }
+
+        if (showRestore) {
+            Spacer(Modifier.height(16.dp))
+            NeumSurface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(16.dp),
+                elevation = 8.dp,
+            ) {
+                Column(Modifier.padding(16.dp)) {
+                    Text(
+                        text = "Restore your vault",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = palette.textPrimary,
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        text = "Download the encrypted master-key backup from your server " +
+                            "and unlock the original key on this phone. Nothing on the " +
+                            "server changes.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = palette.textSecondary,
+                    )
+                    Spacer(Modifier.height(14.dp))
+                    LabeledField(
+                        value = restoreSecret,
+                        onValueChange = { restoreSecret = it },
+                        placeholder = "Server secret (API key)",
+                        enabled = !busy,
+                    )
+                    Spacer(Modifier.height(14.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        NeumButton(
+                            text = "Vault password",
+                            onClick = { restoreModeRecovery = false },
+                            enabled = !restoreModeRecovery && !busy,
+                            modifier = Modifier.weight(1f),
+                        )
+                        NeumButton(
+                            text = "Recovery key",
+                            onClick = { restoreModeRecovery = true },
+                            enabled = restoreModeRecovery && !busy,
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                    Spacer(Modifier.height(14.dp))
+                    if (restoreModeRecovery) {
+                        LabeledField(
+                            value = restoreRecoveryKey,
+                            onValueChange = { restoreRecoveryKey = it },
+                            placeholder = "Recovery key",
+                            enabled = !busy,
+                            singleLine = false,
+                        )
+                        Spacer(Modifier.height(12.dp))
+                        LabeledField(
+                            value = restoreNewPin,
+                            onValueChange = { input ->
+                                if (input.length <= MAX_PIN && input.all(Char::isDigit)) {
+                                    restoreNewPin = input
+                                }
+                            },
+                            placeholder = "New PIN for this phone (6+ digits)",
+                            enabled = !busy,
+                            keyboardType = KeyboardType.NumberPassword,
+                            isPassword = true,
+                        )
+                        Spacer(Modifier.height(14.dp))
+                        NeumButton(
+                            text = "Restore with recovery key",
+                            loading = busy,
+                            enabled = restoreRecoveryKey.isNotBlank() && restoreNewPin.length >= 6,
+                            onClick = {
+                                onRestoreWithRecovery(restoreRecoveryKey, restoreNewPin, restoreSecret)
+                                restoreRecoveryKey = ""
+                                restoreNewPin = ""
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    } else {
+                        LabeledField(
+                            value = restorePin,
+                            onValueChange = { input ->
+                                if (input.length <= MAX_PIN && input.all(Char::isDigit)) {
+                                    restorePin = input
+                                }
+                            },
+                            placeholder = "Vault password (your PIN)",
+                            enabled = !busy,
+                            keyboardType = KeyboardType.NumberPassword,
+                            isPassword = true,
+                        )
+                        Spacer(Modifier.height(14.dp))
+                        NeumButton(
+                            text = "Restore with password",
+                            loading = busy,
+                            enabled = restorePin.length >= 6,
+                            onClick = {
+                                onRestoreWithPassword(restorePin, restoreSecret)
+                                restorePin = ""
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                }
+            }
+        }
+
         // --- key facts ----------------------------------------------------
         NeumSurface(
             modifier = Modifier.fillMaxWidth(),
@@ -328,11 +524,45 @@ fun UnlockScreen(
                 Spacer(Modifier.height(6.dp))
                 KeyFact("Key wrap", "PBKDF2 · 210k rounds")
                 Spacer(Modifier.height(6.dp))
-                KeyFact("Recovery", "None — PIN is the only key")
+                KeyFact("Recovery", "Key backup + recovery key")
             }
         }
 
         Spacer(Modifier.height(36.dp))
+
+        // --- one-time recovery key ---------------------------------------
+        state.recoveryKeyToShow?.let { keyText ->
+            val clipboard = LocalClipboardManager.current
+            AlertDialog(
+                onDismissRequest = onDismissRecoveryKey,
+                title = { Text(text = "Save your recovery key") },
+                text = {
+                    Column {
+                        Text(
+                            text = "This key restores your vault after a reinstall, " +
+                                "even without your PIN. It is shown only once and is " +
+                                "never stored on this phone — write it down somewhere safe.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = palette.textSecondary,
+                        )
+                        Spacer(Modifier.height(14.dp))
+                        Text(
+                            text = keyText,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = palette.textPrimary,
+                        )
+                    }
+                },
+                confirmButton = {
+                    TextButton(onClick = onDismissRecoveryKey) { Text(text = "Done") }
+                },
+                dismissButton = {
+                    TextButton(onClick = { clipboard.setText(AnnotatedString(keyText)) }) {
+                        Text(text = "Copy")
+                    }
+                },
+            )
+        }
     }
 }
 
@@ -353,6 +583,59 @@ private fun KeyFact(label: String, value: String) {
             text = value,
             style = MaterialTheme.typography.labelSmall,
             color = palette.textSecondary,
+        )
+    }
+}
+
+/** A simple inset text well for the restore form (mirrors the PIN well). */
+@Composable
+private fun LabeledField(
+    value: String,
+    onValueChange: (String) -> Unit,
+    placeholder: String,
+    enabled: Boolean = true,
+    keyboardType: KeyboardType = KeyboardType.Text,
+    isPassword: Boolean = false,
+    singleLine: Boolean = true,
+    modifier: Modifier = Modifier,
+) {
+    val palette = NeumTheme.colors
+    NeumInset(
+        modifier = modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(18.dp),
+        elevation = 8.dp,
+    ) {
+        androidx.compose.foundation.text.BasicTextField(
+            value = value,
+            onValueChange = onValueChange,
+            singleLine = singleLine,
+            enabled = enabled,
+            textStyle = MaterialTheme.typography.bodyLarge.copy(color = palette.textPrimary),
+            cursorBrush = androidx.compose.ui.graphics.SolidColor(palette.accent),
+            visualTransformation = if (isPassword) {
+                PasswordVisualTransformation()
+            } else {
+                androidx.compose.ui.text.input.VisualTransformation.None
+            },
+            keyboardOptions = KeyboardOptions(
+                keyboardType = keyboardType,
+                imeAction = ImeAction.Done,
+            ),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 16.dp),
+            decorationBox = { inner ->
+                Box {
+                    if (value.isEmpty()) {
+                        Text(
+                            text = placeholder,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = palette.textTertiary,
+                        )
+                    }
+                    inner()
+                }
+            },
         )
     }
 }

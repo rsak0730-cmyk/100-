@@ -12,6 +12,7 @@ import { createItemsRouter } from './routes/items.js';
 import { createUploadRouter } from './routes/upload.js';
 import { createStreamRouter } from './routes/stream.js';
 import { createBackupRouter } from './routes/backup.js';
+import { createKeyBackupRouter } from './routes/keyBackup.js';
 import { createAuthMiddleware } from './middleware/auth.js';
 import { createRateLimiter } from './middleware/rateLimit.js';
 import { requestLog } from './middleware/requestLog.js';
@@ -114,6 +115,12 @@ export function createApp({ config, store: storeDep, gateway: gatewayDep, tempSt
   // The brief's `GET /latest-index` spelling, as a top-level alias.
   app.use('/latest-index', auth, backupRouter);
 
+  // Encrypted master-key backups: a wrapped copy of the vault master key so a
+  // reinstall can recover the ORIGINAL key instead of minting a new one and
+  // orphaning every stored file. Same opaque-blob contract as /backup-index.
+  const keyBackupRouter = createKeyBackupRouter({ gateway, tempStorage, config });
+  app.use('/key-backup', auth, createRateLimiter({ windowMs: 60_000, max: 10 }), keyBackupRouter);
+
   app.get('/', (req, res) => {
     res.json({
       service: 'aegisvault-bridge',
@@ -127,6 +134,8 @@ export function createApp({ config, store: storeDep, gateway: gatewayDep, tempSt
         'PATCH /items/:id',
         'DELETE /items/:id',
         'POST /backup-index',
+        'POST /key-backup',
+        'GET /key-backup/latest',
         'GET /latest-index',
         'POST /items/:id/trash',
         'POST /items/:id/restore',
