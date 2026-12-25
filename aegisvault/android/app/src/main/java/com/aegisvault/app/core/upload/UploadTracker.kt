@@ -33,6 +33,16 @@ data class UploadEntry(
     val stage: UploadStage,
     /** 0..1 while [stage] is [UploadStage.UPLOADING]. */
     val fraction: Float,
+    /** Plaintext bytes handed to the wire so far (0 until progress reports them). */
+    val bytesWritten: Long = 0,
+    /** Plaintext size being uploaded; 0 while unknown. */
+    val totalBytes: Long = 0,
+    /** Smoothed throughput in bytes/second; 0 while paused or warming up. */
+    val bytesPerSecond: Long = 0,
+    /** Seconds remaining at the current speed; 0 while unknown. */
+    val etaSeconds: Long = 0,
+    /** Vault item id once stored; lets history resolve the file after a restart. */
+    val vaultItemId: String? = null,
     val startedAtMillis: Long,
     val finishedAtMillis: Long? = null,
     val error: String? = null,
@@ -62,7 +72,15 @@ data class UploadEntry(
  * callbacks from the upload thread and the main thread cannot lose each other's
  * writes.
  */
-class UploadTracker(private val clock: () -> Long = System::currentTimeMillis) {
+class UploadTracker(
+    private val clock: () -> Long = System::currentTimeMillis,
+    /**
+     * Receives each entry once it reaches a terminal stage (DONE / DUPLICATE /
+     * FAILED / CANCELLED) — how completed/failed history survives process
+     * death. The container persists it; [restoreHistory] rehydrates it.
+     */
+    private val historySink: (UploadEntry) -> Unit = {},
+) {
 
     private val _entries = MutableStateFlow<List<UploadEntry>>(emptyList())
 
@@ -88,8 +106,47 @@ class UploadTracker(private val clock: () -> Long = System::currentTimeMillis) {
         return id
     }
 
+    /**
+     * Speed samples per entry: last byte count, sample time, smoothed rate.
+     * Rates are computed OUTSIDE the state transform on purpose — transforms
+     * may run more than once under CAS contention, and sampling inside one
+     * would corrupt the window.
+     */
+    private val samples = mutableMapOf<Long, LongArray>()
+
     /** Called from the upload thread for every chunk. */
-    fun progress(id: Long, name: String, stage: UploadStage, fraction: Float, detail: String? = null) {
+    fun progress(
+        id: Long,
+        name: String,
+        stage: UploadStage,
+        fraction: Float,
+        detail: String? = null,
+        bytesWritten: Long = -1,
+        totalBytes: Long = -1,
+    ) {
+        val current = _entries.value.firstOrNull { it.id == id } ?: return
+        val written = if (bytesWritten >= 0) bytesWritten else current.bytesWritten
+        val total = if (totalBytes >= 0) totalBytes else current.totalBytes
+        var bps = current.bytesPerSecond
+        if (bytesWritten >= 0) {
+            val now = clock()
+            synchronized(samples) {
+                val sample = samples[id]
+                if (sample == null) {
+                    samples[id] = longArrayOf(bytesWritten, now, bps)
+                } else {
+                    val dt = now - sample[1]
+                    if (dt >= SPEED_SAMPLE_MS) {
+                        val instant = (((bytesWritten - sample[0]) * 1000L) / dt).coerceAtLeast(0L)
+                        bps = if (sample[2] == 0L) instant else (sample[2] * 2 + instant) / 3
+                        sample[0] = bytesWritten
+                        sample[1] = now
+                        sample[2] = bps
+                    }
+                }
+            }
+        }
+        val eta = if (bps > 0 && total > written) (total - written) / bps else 0L
         change(id) { entry ->
             val moved = entry.stage != stage
             entry.copy(
@@ -97,6 +154,10 @@ class UploadTracker(private val clock: () -> Long = System::currentTimeMillis) {
                 stage = stage,
                 fraction = fraction.coerceIn(0f, 1f),
                 detail = detail,
+                bytesWritten = written,
+                totalBytes = total,
+                bytesPerSecond = bps,
+                etaSeconds = eta,
                 steps = if (moved) entry.steps + UploadStep(stage.label, clock()) else entry.steps,
             )
         }
@@ -107,16 +168,20 @@ class UploadTracker(private val clock: () -> Long = System::currentTimeMillis) {
         change(id) { entry -> entry.copy(steps = entry.steps + UploadStep(text, clock())) }
     }
 
-    fun succeed(id: Long) {
+    fun succeed(id: Long, vaultItemId: String? = null) {
         change(id) { entry ->
             val now = clock()
             entry.copy(
                 stage = UploadStage.DONE,
                 fraction = 1f,
+                bytesPerSecond = 0,
+                etaSeconds = 0,
+                vaultItemId = vaultItemId ?: entry.vaultItemId,
                 finishedAtMillis = now,
                 steps = entry.steps + UploadStep("Encrypted and stored", now),
             )
         }
+        sinkTerminal(id)
     }
 
     /** The bytes were already in the vault, so nothing was sent. */
@@ -129,6 +194,7 @@ class UploadTracker(private val clock: () -> Long = System::currentTimeMillis) {
                 steps = entry.steps + UploadStep("Skipped: identical file already stored", now),
             )
         }
+        sinkTerminal(id)
     }
 
     fun fail(id: Long, message: String) {
@@ -141,6 +207,7 @@ class UploadTracker(private val clock: () -> Long = System::currentTimeMillis) {
                 steps = entry.steps + UploadStep(message, now, isError = true),
             )
         }
+        sinkTerminal(id)
     }
 
     /** User paused the transfer (engine gate closed; resumable). */
@@ -149,6 +216,8 @@ class UploadTracker(private val clock: () -> Long = System::currentTimeMillis) {
             val now = clock()
             entry.copy(
                 stage = UploadStage.PAUSED,
+                bytesPerSecond = 0,
+                etaSeconds = 0,
                 steps = entry.steps + UploadStep("Paused", now),
             )
         }
@@ -170,6 +239,8 @@ class UploadTracker(private val clock: () -> Long = System::currentTimeMillis) {
     }
 
     fun cancelled(id: Long) {
+        // A DONE entry keeps its outcome (and its single history record).
+        if (_entries.value.firstOrNull { it.id == id }?.stage == UploadStage.DONE) return
         change(id) { entry ->
             if (entry.stage == UploadStage.DONE) {
                 entry
@@ -182,6 +253,7 @@ class UploadTracker(private val clock: () -> Long = System::currentTimeMillis) {
                 )
             }
         }
+        sinkTerminal(id)
     }
 
     /** Resets a terminal entry for another attempt (engine retry). */
@@ -191,12 +263,35 @@ class UploadTracker(private val clock: () -> Long = System::currentTimeMillis) {
             entry.copy(
                 stage = UploadStage.QUEUED,
                 fraction = 0f,
+                bytesWritten = 0,
+                bytesPerSecond = 0,
+                etaSeconds = 0,
                 finishedAtMillis = null,
                 error = null,
                 detail = null,
                 steps = entry.steps + UploadStep("Retrying", now),
             )
         }
+        synchronized(samples) { samples.remove(id) }
+    }
+
+    /**
+     * Rehydrates persisted terminal entries after a restart (called on
+     * unlock, before the user can queue anything new). Ids are kept, and
+     * the id counter is advanced past them so fresh entries never collide.
+     */
+    @Synchronized
+    fun restoreHistory(restored: List<UploadEntry>) {
+        if (restored.isEmpty()) return
+        _entries.update { current ->
+            (restored + current).distinctBy { it.id }.take(MAX_ENTRIES)
+        }
+        val maxId = _entries.value.maxOfOrNull { it.id } ?: 0L
+        if (maxId >= nextId) nextId = maxId + 1
+    }
+
+    private fun sinkTerminal(id: Long) {
+        _entries.value.firstOrNull { it.id == id }?.let(historySink)
     }
 
     /** Removes everything that is no longer running. */
@@ -212,5 +307,23 @@ class UploadTracker(private val clock: () -> Long = System::currentTimeMillis) {
 
     private companion object {
         const val MAX_ENTRIES = 100
+        /** Minimum window between speed samples (progress fires per 64 KB chunk). */
+        const val SPEED_SAMPLE_MS = 250L
     }
+}
+
+/** "12.4 MB/s" / "850 KB/s" / "512 B/s"; empty while no rate is measurable. */
+fun formatTransferRate(bytesPerSecond: Long): String = when {
+    bytesPerSecond <= 0L -> ""
+    bytesPerSecond < 1024L -> "$bytesPerSecond B/s"
+    bytesPerSecond < 1024L * 1024L -> String.format(java.util.Locale.US, "%.1f KB/s", bytesPerSecond / 1024.0)
+    else -> String.format(java.util.Locale.US, "%.1f MB/s", bytesPerSecond / (1024.0 * 1024.0))
+}
+
+/** "~3 min left" / "45s left" / "1 h 5 min left"; empty while unknown. */
+fun formatEta(etaSeconds: Long): String = when {
+    etaSeconds <= 0L -> ""
+    etaSeconds < 60L -> "~${etaSeconds}s left"
+    etaSeconds < 3600L -> "~${etaSeconds / 60} min left"
+    else -> "~${etaSeconds / 3600} h ${(etaSeconds % 3600) / 60} min left"
 }

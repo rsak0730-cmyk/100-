@@ -73,6 +73,8 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.aegisvault.app.core.upload.UploadEntry
 import com.aegisvault.app.core.upload.UploadStage
+import com.aegisvault.app.core.upload.formatEta
+import com.aegisvault.app.core.upload.formatTransferRate
 import com.aegisvault.app.core.upload.UploadStep
 import com.aegisvault.app.core.upload.UploadTracker
 import com.aegisvault.app.ui.components.LoadingDots
@@ -421,6 +423,20 @@ private fun EntryCard(
             if (entry.stage == UploadStage.UPLOADING || entry.stage == UploadStage.PAUSED) {
                 Spacer(Modifier.height(10.dp))
                 ProgressBar(fraction = entry.fraction)
+            }
+
+            // Live speed/ETA readout (tracker-smoothed; hidden until the
+            // first sample lands and while paused, when both are zeroed).
+            if (entry.stage == UploadStage.UPLOADING && entry.bytesPerSecond > 0) {
+                val rate = formatTransferRate(entry.bytesPerSecond)
+                val eta = formatEta(entry.etaSeconds)
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    text = "${(entry.fraction * 100).toInt()}% · $rate" +
+                        if (eta.isNotEmpty()) " · $eta" else "",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = palette.textTertiary,
+                )
             }
 
             // Engine-backed controls: pause/resume holds the transfer in

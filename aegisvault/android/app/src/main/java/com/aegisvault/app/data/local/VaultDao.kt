@@ -239,4 +239,39 @@ interface VaultDao {
     suspend fun setDisplayNames(updates: List<Pair<String, String>>) {
         for ((id, name) in updates) setDisplayName(id, name)
     }
+
+    // ------------------------------------------------------------------
+    // Transfer history & restart-safe intents (v6)
+    // ------------------------------------------------------------------
+
+    @Insert
+    suspend fun insertTransferHistory(row: TransferHistoryEntity): Long
+
+    /** Newest first. */
+    @Query("SELECT * FROM transfer_history ORDER BY id DESC LIMIT :limit")
+    suspend fun transferHistory(limit: Int): List<TransferHistoryEntity>
+
+    /** Keeps only the newest [keep] history rows. */
+    @Query("DELETE FROM transfer_history WHERE id NOT IN (SELECT id FROM transfer_history ORDER BY id DESC LIMIT :keep)")
+    suspend fun pruneTransferHistory(keep: Int)
+
+    /** Lock purge for the decrypted history projection (names + errors). */
+    @Query("UPDATE transfer_history SET display_name = '', error = NULL")
+    suspend fun purgeTransferHistoryNames()
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertTransferIntent(row: TransferIntentEntity)
+
+    @Query("SELECT * FROM transfer_intents WHERE direction = :direction ORDER BY enqueued_at")
+    suspend fun transferIntents(direction: String): List<TransferIntentEntity>
+
+    @Query("DELETE FROM transfer_intents WHERE intent_key = :intentKey")
+    suspend fun deleteTransferIntent(intentKey: String)
+
+    /** Lock purge for intent display names (rows themselves must survive lock). */
+    @Query("UPDATE transfer_intents SET display_name = ''")
+    suspend fun purgeTransferIntentNames()
+
+    @Query("UPDATE transfer_intents SET resume_data = :resumeData WHERE intent_key = :intentKey")
+    suspend fun setTransferIntentResumeData(intentKey: String, resumeData: String?)
 }

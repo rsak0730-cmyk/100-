@@ -17,6 +17,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
  *        on items, plus the `vault_playlists` table
  *  - v4: duplicate detection (`content_sha256`) and the 30-day trash
  *  - v5: split-upload linkage — `part_index`/`total_parts`/`group_id` on items
+ *  - v6: transfer history + restart-safe transfer intents
  *
  * `exportSchema = true` writes the JSON schema into `app/schemas`, which is what
  * lets the migration tests and future diffs stay honest.
@@ -27,8 +28,10 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         FolderEntity::class,
         CachedBlobEntity::class,
         PlaylistEntity::class,
+        TransferHistoryEntity::class,
+        TransferIntentEntity::class,
     ],
-    version = 5,
+    version = 6,
     exportSchema = true,
 )
 abstract class AegisDatabase : RoomDatabase() {
@@ -131,9 +134,47 @@ abstract class AegisDatabase : RoomDatabase() {
             }
         }
 
+        /** v5 -> v6: transfer history + restart-safe intents (new tables only). */
+        private val MIGRATION_5_6 = object : Migration(5, 6) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `transfer_history` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `direction` TEXT NOT NULL,
+                        `stage` TEXT NOT NULL,
+                        `display_name` TEXT NOT NULL,
+                        `vault_item_id` TEXT,
+                        `size_bytes` INTEGER NOT NULL,
+                        `bytes_written` INTEGER NOT NULL,
+                        `started_at` INTEGER NOT NULL,
+                        `finished_at` INTEGER NOT NULL,
+                        `error` TEXT
+                    )
+                    """.trimIndent(),
+                )
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `transfer_intents` (
+                        `intent_key` TEXT NOT NULL,
+                        `direction` TEXT NOT NULL,
+                        `vault_item_id` TEXT,
+                        `uri_string` TEXT,
+                        `folder_id` TEXT,
+                        `display_name` TEXT NOT NULL,
+                        `size_bytes` INTEGER NOT NULL,
+                        `resume_data` TEXT,
+                        `enqueued_at` INTEGER NOT NULL,
+                        PRIMARY KEY(`intent_key`)
+                    )
+                    """.trimIndent(),
+                )
+            }
+        }
+
         fun build(context: Context): AegisDatabase =
             Room.databaseBuilder(context.applicationContext, AegisDatabase::class.java, NAME)
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
                 .fallbackToDestructiveMigrationOnDowngrade()
                 .build()
     }

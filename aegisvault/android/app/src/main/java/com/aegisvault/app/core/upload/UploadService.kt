@@ -13,11 +13,13 @@ import androidx.core.app.ServiceCompat
 import com.aegisvault.app.AegisVaultApplication
 import com.aegisvault.app.MainActivity
 import com.aegisvault.app.R
+import com.aegisvault.app.core.download.DownloadStage
 import com.aegisvault.app.core.upload.UploadStage
 import com.aegisvault.app.core.work.TransferNotifications
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
@@ -77,19 +79,32 @@ class UploadService : Service() {
         }
 
         watcher = container.appScope.launch {
-            // collectLatest: a new upload arriving during the stop grace period
-            // cancels the pending stop instead of racing it.
-            container.uploadTracker.entries.collectLatest { entries ->
-                val active = entries.filter { it.isActive }
-                if (active.isEmpty()) {
+            // collectLatest: a new transfer arriving during the stop grace period
+            // cancels the pending stop instead of racing it. Downloads share
+            // this service (they run in the same app scope and die with the
+            // process if reclaimed); the notification stays generic either way.
+            combine(container.uploadTracker.entries, container.downloadTracker.entries) { uploads, downloads ->
+                uploads.filter { it.isActive } to downloads.filter { it.isActive }
+            }.collectLatest { (activeUploads, activeDownloads) ->
+                val activeCount = activeUploads.size + activeDownloads.size
+                if (activeCount == 0) {
                     delay(STOP_GRACE_MS)
-                    Log.i(TAG, "uploads finished; stopping foreground service")
+                    Log.i(TAG, "transfers finished; stopping foreground service")
                     stopForeground(STOP_FOREGROUND_REMOVE)
                     stopSelf()
                 } else {
-                    val fraction = active.map { it.fraction }.average().toFloat()
-                    val paused = active.count { it.stage == UploadStage.PAUSED }
-                    notify(build(activeCount = active.size, fraction = fraction, pausedCount = paused))
+                    val fractions = activeUploads.map { it.fraction } + activeDownloads.map { it.fraction }
+                    val fraction = fractions.average().toFloat()
+                    val paused = activeUploads.count { it.stage == UploadStage.PAUSED } +
+                        activeDownloads.count { it.stage == DownloadStage.PAUSED }
+                    notify(
+                        build(
+                            activeCount = activeCount,
+                            fraction = fraction,
+                            pausedCount = paused,
+                            downloadingCount = activeDownloads.size,
+                        ),
+                    )
                 }
             }
         }
@@ -108,7 +123,12 @@ class UploadService : Service() {
         getSystemService(NotificationManager::class.java)?.notify(NOTIFICATION_ID, notification)
     }
 
-    private fun build(activeCount: Int, fraction: Float, pausedCount: Int = 0): Notification {
+    private fun build(
+        activeCount: Int,
+        fraction: Float,
+        pausedCount: Int = 0,
+        downloadingCount: Int = 0,
+    ): Notification {
         val percent = (fraction.coerceIn(0f, 1f) * 100).roundToInt()
         val open = PendingIntent.getActivity(
             this,
@@ -122,6 +142,8 @@ class UploadService : Service() {
         val text = when {
             pausedCount > 0 && pausedCount == activeCount -> "Paused · $activeCount $noun"
             pausedCount > 0 -> "$pausedCount paused · $activeCount $noun… $percent%"
+            downloadingCount == activeCount && activeCount > 0 -> "Downloading $activeCount $noun… $percent%"
+            downloadingCount > 0 -> "Transferring $activeCount $noun… $percent%"
             else -> "Securing $activeCount $noun… $percent%"
         }
         return NotificationCompat.Builder(this, TransferNotifications.CHANNEL_ID)

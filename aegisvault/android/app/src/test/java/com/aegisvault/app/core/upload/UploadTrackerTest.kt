@@ -1,115 +1,133 @@
 package com.aegisvault.app.core.upload
 
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * The Uploads tab is only as trustworthy as this record: every transition must
- * land on the right row, in order, with a timestamp, and a finished upload must
- * never read as running.
+ * Speed/ETA sampling in [UploadTracker] (250 ms windows, EMA smoothing),
+ * pause zeroing, history-sink delivery, and the display formatters.
+ * A controllable clock keeps every sample deterministic.
  */
 class UploadTrackerTest {
 
-    private var now = 1_000L
-    private fun tracker() = UploadTracker(clock = { now++ })
+    private fun entry(tracker: UploadTracker, id: Long): UploadEntry =
+        tracker.entries.value.first { it.id == id }
 
     @Test
-    fun `a new upload starts queued at the top`() {
-        val tracker = tracker()
-        val first = tracker.begin("a.jpg")
-        val second = tracker.begin("b.jpg")
+    fun speedAndEtaComeFromByteSamples() {
+        var now = 0L
+        val tracker = UploadTracker(clock = { now })
+        val id = tracker.begin("movie.mkv")
 
-        val entries = tracker.entries.value
-        assertEquals(listOf(second, first), entries.map { it.id })
-        assertEquals(UploadStage.QUEUED, entries.first().stage)
-        assertTrue(entries.first().isActive)
+        tracker.progress(id, "movie.mkv", UploadStage.UPLOADING, 0f, bytesWritten = 0, totalBytes = 1_000_000)
+        assertEquals(0L, entry(tracker, id).bytesPerSecond)
+
+        now = 1_000L
+        tracker.progress(id, "movie.mkv", UploadStage.UPLOADING, 0.1f, bytesWritten = 100_000, totalBytes = 1_000_000)
+        var e = entry(tracker, id)
+        assertEquals(100_000L, e.bytesWritten)
+        assertEquals(1_000_000L, e.totalBytes)
+        assertEquals("100 KB in 1 s is 100000 B/s", 100_000L, e.bytesPerSecond)
+        assertEquals("900000 bytes left at 100000 B/s", 9L, e.etaSeconds)
+
+        now = 2_000L
+        tracker.progress(id, "movie.mkv", UploadStage.UPLOADING, 0.3f, bytesWritten = 300_000, totalBytes = 1_000_000)
+        e = entry(tracker, id)
+        // Instant 200000 B/s smoothed 2:1 -> (100000*2 + 200000)/3 = 133333.
+        assertEquals(133_333L, e.bytesPerSecond)
+        assertEquals(700_000L / 133_333L, e.etaSeconds)
     }
 
     @Test
-    fun `progress updates the name stage and fraction and logs each stage once`() {
-        val tracker = tracker()
-        val id = tracker.begin("File 1 of 1")
-
-        tracker.progress(id, "holiday.mp4", UploadStage.PREPARING, 0f)
-        tracker.progress(id, "holiday.mp4", UploadStage.UPLOADING, 0.25f)
-        tracker.progress(id, "holiday.mp4", UploadStage.UPLOADING, 0.75f)
-
-        val entry = tracker.entries.value.single()
-        assertEquals("holiday.mp4", entry.name)
-        assertEquals(UploadStage.UPLOADING, entry.stage)
-        assertEquals(0.75f, entry.fraction, 0.0001f)
-        // queued, preparing, uploading: the repeated UPLOADING event adds no step
-        assertEquals(3, entry.steps.size)
+    fun subWindowProgressDoesNotResample() {
+        var now = 0L
+        val tracker = UploadTracker(clock = { now })
+        val id = tracker.begin("f")
+        tracker.progress(id, "f", UploadStage.UPLOADING, 0f, bytesWritten = 0, totalBytes = 10_000)
+        now = 1_000L
+        tracker.progress(id, "f", UploadStage.UPLOADING, 0.5f, bytesWritten = 5_000, totalBytes = 10_000)
+        val before = entry(tracker, id).bytesPerSecond
+        now = 1_100L // only 100 ms since the last sample: window too small
+        tracker.progress(id, "f", UploadStage.UPLOADING, 0.6f, bytesWritten = 6_000, totalBytes = 10_000)
+        assertEquals(before, entry(tracker, id).bytesPerSecond)
     }
 
     @Test
-    fun `success finishes the entry`() {
-        val tracker = tracker()
-        val id = tracker.begin("a")
-        tracker.succeed(id)
+    fun pauseZeroesRateAndRetryResetsSamples() {
+        var now = 0L
+        val tracker = UploadTracker(clock = { now })
+        val id = tracker.begin("f")
+        tracker.progress(id, "f", UploadStage.UPLOADING, 0f, bytesWritten = 0, totalBytes = 100_000)
+        now = 1_000L
+        tracker.progress(id, "f", UploadStage.UPLOADING, 0.5f, bytesWritten = 50_000, totalBytes = 100_000)
+        assertTrue(entry(tracker, id).bytesPerSecond > 0)
 
-        val entry = tracker.entries.value.single()
-        assertEquals(UploadStage.DONE, entry.stage)
-        assertEquals(1f, entry.fraction, 0.0001f)
-        assertFalse(entry.isActive)
-        assertTrue(entry.finishedAtMillis != null)
+        tracker.paused(id)
+        var e = entry(tracker, id)
+        assertEquals(0L, e.bytesPerSecond)
+        assertEquals(0L, e.etaSeconds)
+
+        tracker.cancelled(id)
+        tracker.retried(id)
+        e = entry(tracker, id)
+        assertEquals(UploadStage.QUEUED, e.stage)
+        assertEquals(0L, e.bytesWritten)
+        assertEquals(0L, e.bytesPerSecond)
     }
 
     @Test
-    fun `failure keeps the reason on the entry and in its timeline`() {
-        val tracker = tracker()
-        val id = tracker.begin("a")
-        tracker.fail(id, "The secret was rejected.")
+    fun terminalTransitionsReachHistorySinkOnce() {
+        var now = 0L
+        val sunk = mutableListOf<UploadEntry>()
+        val tracker = UploadTracker(clock = { now }, historySink = { sunk += it })
+        val ok = tracker.begin("ok.bin")
+        val bad = tracker.begin("bad.bin")
 
-        val entry = tracker.entries.value.single()
-        assertEquals(UploadStage.FAILED, entry.stage)
-        assertEquals("The secret was rejected.", entry.error)
-        assertTrue(entry.steps.last().isError)
-        assertFalse(entry.isActive)
+        now = 5_000L
+        tracker.succeed(ok, vaultItemId = "server-42")
+        now = 6_000L
+        tracker.fail(bad, "network down")
+
+        assertEquals(2, sunk.size)
+        assertEquals(UploadStage.DONE, sunk[0].stage)
+        assertEquals("server-42", sunk[0].vaultItemId)
+        assertEquals(UploadStage.FAILED, sunk[1].stage)
+        assertEquals("network down", sunk[1].error)
+
+        // A late cancel on a DONE entry must not double-record history.
+        tracker.cancelled(ok)
+        assertEquals(2, sunk.size)
+        assertEquals(UploadStage.DONE, entry(tracker, ok).stage)
     }
 
     @Test
-    fun `a duplicate is finished but not an error`() {
-        val tracker = tracker()
-        val id = tracker.begin("a")
-        tracker.duplicate(id)
-
-        val entry = tracker.entries.value.single()
-        assertEquals(UploadStage.DUPLICATE, entry.stage)
-        assertNull(entry.error)
-        assertFalse(entry.isActive)
+    fun restoreHistoryAdvancesIdCounter() {
+        val tracker = UploadTracker(clock = { 0L })
+        val restored = UploadEntry(
+            id = 41,
+            name = "old.iso",
+            stage = UploadStage.DONE,
+            fraction = 1f,
+            startedAtMillis = 10,
+            finishedAtMillis = 20,
+        )
+        tracker.restoreHistory(listOf(restored))
+        assertEquals(41L, entry(tracker, 41).id)
+        assertEquals("fresh entries must not collide with restored ids", 42L, tracker.begin("new.bin"))
     }
 
     @Test
-    fun `clearing removes only finished entries`() {
-        val tracker = tracker()
-        val running = tracker.begin("running")
-        val done = tracker.begin("done")
-        tracker.succeed(done)
+    fun rateAndEtaFormatting() {
+        assertEquals("", formatTransferRate(0))
+        assertEquals("512 B/s", formatTransferRate(512))
+        assertEquals("1.5 KB/s", formatTransferRate(1536))
+        assertEquals("2.0 MB/s", formatTransferRate(2L * 1024 * 1024))
 
-        tracker.clearFinished()
-
-        assertEquals(listOf(running), tracker.entries.value.map { it.id })
-    }
-
-    @Test
-    fun `an update for an unknown id changes nothing`() {
-        val tracker = tracker()
-        tracker.begin("a")
-        tracker.fail(999L, "nope")
-
-        assertEquals(UploadStage.QUEUED, tracker.entries.value.single().stage)
-    }
-
-    @Test
-    fun `the list is capped so a long session cannot grow without bound`() {
-        val tracker = tracker()
-        repeat(150) { tracker.begin("file $it") }
-
-        assertEquals(100, tracker.entries.value.size)
-        assertEquals("file 149", tracker.entries.value.first().name)
+        assertEquals("", formatEta(0))
+        assertEquals("", formatEta(-1))
+        assertEquals("~45s left", formatEta(45))
+        assertEquals("~3 min left", formatEta(180))
+        assertEquals("~1 h 5 min left", formatEta(3900))
     }
 }

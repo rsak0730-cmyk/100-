@@ -26,7 +26,25 @@ import com.aegisvault.app.core.upload.UploadService
 import com.aegisvault.app.core.upload.UploadTracker
 import com.aegisvault.app.core.upload.UploadEngine
 import com.aegisvault.app.core.upload.EngineProgress
+import com.aegisvault.app.core.download.DownloadAttempt
+import com.aegisvault.app.core.download.DownloadEngine
+import com.aegisvault.app.core.download.DownloadEntry
+import com.aegisvault.app.core.download.DownloadJob
+import com.aegisvault.app.core.download.DownloadStage
+import com.aegisvault.app.core.download.DownloadStep
+import com.aegisvault.app.core.download.DownloadTracker
+import com.aegisvault.app.core.download.EngineDownloadProgress
+import com.aegisvault.app.core.network.RateLimiter
+import com.aegisvault.app.core.network.TransferConstraints
+import com.aegisvault.app.core.network.TransferGate
+import com.aegisvault.app.core.upload.UploadEntry
+import com.aegisvault.app.core.upload.UploadStage
+import com.aegisvault.app.core.upload.UploadStep
+import com.aegisvault.app.data.local.TransferDirection
+import com.aegisvault.app.data.local.TransferHistoryEntity
+import com.aegisvault.app.data.local.TransferIntentEntity
 import com.aegisvault.app.core.storage.CacheSweeper
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.CoroutineExceptionHandler
@@ -79,8 +97,46 @@ class AppContainer(context: Context) {
             },
     )
 
-    /** Live record of every upload; drives the Uploads tab. */
-    val uploadTracker: UploadTracker = UploadTracker()
+    /**
+     * Live record of every upload; drives the Uploads tab. Terminal entries
+     * are persisted (history) by the sink — see tracker docs.
+     */
+    val uploadTracker: UploadTracker = UploadTracker(
+        historySink = { entry ->
+            persistTransferHistory(
+                TransferHistoryEntity(
+                    direction = TransferDirection.UPLOAD,
+                    stage = entry.stage.name,
+                    displayName = entry.name,
+                    vaultItemId = entry.vaultItemId,
+                    sizeBytes = entry.totalBytes,
+                    bytesWritten = entry.bytesWritten,
+                    startedAt = entry.startedAtMillis,
+                    finishedAt = entry.finishedAtMillis ?: entry.startedAtMillis,
+                    error = entry.error,
+                ),
+            )
+        },
+    )
+
+    /** Live record of every download; drives the vault/download banners. */
+    val downloadTracker: DownloadTracker = DownloadTracker(
+        historySink = { entry ->
+            persistTransferHistory(
+                TransferHistoryEntity(
+                    direction = TransferDirection.DOWNLOAD,
+                    stage = entry.stage.name,
+                    displayName = entry.name,
+                    vaultItemId = entry.itemId,
+                    sizeBytes = entry.totalBytes,
+                    bytesWritten = entry.bytesWritten,
+                    startedAt = entry.startedAtMillis,
+                    finishedAt = entry.finishedAtMillis ?: entry.startedAtMillis,
+                    error = entry.error,
+                ),
+            )
+        },
+    )
 
     init {
         // Uploads must keep going with the screen off or the app closed from
@@ -88,8 +144,9 @@ class AppContainer(context: Context) {
         // the process does, so whenever something starts uploading a foreground
         // service is started to hold the process. It stops itself when idle.
         appScope.launch {
-            uploadTracker.entries
-                .map { entries -> entries.any { it.isActive } }
+            combine(uploadTracker.entries, downloadTracker.entries) { uploads, downloads ->
+                uploads.any { it.isActive } || downloads.any { it.isActive }
+            }
                 .distinctUntilChanged()
                 .collect { active ->
                     if (!active) return@collect
@@ -105,6 +162,20 @@ class AppContainer(context: Context) {
                         Log.w("AppContainer", "could not start the upload service", error)
                     }
                 }
+        }
+
+        // Restart-safe transfers: on every transition into UNLOCKED, rehydrate
+        // persisted history (fresh process only — the trackers no-op when
+        // they already hold this process's entries) and re-queue persisted
+        // intents. Keys exist again at exactly this moment, which is the
+        // only moment a restart can legitimately resume from byte zero.
+        appScope.launch {
+            var wasUnlocked = false
+            session.state.collect { state ->
+                val unlocked = state == VaultSession.State.UNLOCKED
+                if (unlocked && !wasUnlocked) restoreTransfersAfterUnlock()
+                wasUnlocked = unlocked
+            }
         }
     }
 
@@ -164,6 +235,8 @@ class AppContainer(context: Context) {
                             fraction = progress.fraction,
                             stage = progress.stage,
                             detail = progress.partLabel,
+                            bytesWritten = progress.bytesSent,
+                            totalBytes = progress.totalBytes,
                         ),
                     )
                 }
@@ -186,7 +259,251 @@ class AppContainer(context: Context) {
             // A stored file refreshes the library immediately (serialized
             // inside the engine so a finishing batch cannot fan out syncs).
             afterStored = { _, _ -> repository.sync() },
+            gateFactory = { transferGate() },
+            onTerminal = { payload, _, _ ->
+                deleteTransferIntent(TransferDirection.uploadKey(payload.uri.toString()))
+            },
             onError = { message, error -> Log.w("UploadEngine", message, error) },
+        )
+    }
+
+    /**
+     * Gate factory shared by both engines: the Settings Wi-Fi/charging holds
+     * and the per-transfer speed cap, both read live so a preference flip
+     * applies to transfers already running.
+     */
+    private fun transferGate(): TransferGate = TransferGate(
+        allowed = {
+            TransferConstraints.constraintsMet(
+                appContext,
+                settings.wifiOnlyTransfers,
+                settings.chargingOnlyTransfers,
+            )
+        },
+        rateLimiter = RateLimiter(rateProvider = { settings.transferRateLimitBytesPerSecond }),
+    )
+
+    /**
+     * App-scope download scheduler — the mirror of [uploadEngine]: bounded
+     * concurrency (3 permits, 10 hard cap), pause/resume/cancel/retry through
+     * the shared gate, in-flight de-duplication by item id, and the
+     * wake-a-sleeping-server retry. Split items reassemble via
+     * [VaultRepository.splitGroupOf] exactly as the old ViewModel loop did;
+     * an incomplete group fails the entry instead of truncating the file.
+     */
+    val downloadEngine: DownloadEngine<DownloadJob, VaultDownloader.Result> by lazy {
+        DownloadEngine(
+            scope = appScope,
+            tracker = downloadTracker,
+            executor = { job, gate, emit ->
+                try {
+                    val parts = repository.splitGroupOf(job.item)
+                    val result = downloader.downloadParts(
+                        parts = parts.map { part ->
+                            VaultDownloader.PartRef(part.tgMessageId, part.ivHex, part.sizeBytes)
+                        },
+                        aesKey = job.aesKey,
+                        fileName = job.item.displayName,
+                        mimeType = job.mimeType,
+                        bearerProvider = { "Bearer ${settings.apiSecret}" },
+                        baseUrlProvider = { settings.normalizedBaseUrl() },
+                        onProgress = { progress ->
+                            emit(
+                                EngineDownloadProgress(
+                                    displayName = progress.fileName,
+                                    bytesWritten = progress.bytesWritten,
+                                    totalBytes = progress.totalBytes,
+                                    fraction = progress.fraction,
+                                    bytesPerSecond = progress.bytesPerSecond,
+                                    etaSeconds = progress.etaSeconds,
+                                ),
+                            )
+                        },
+                        gate = gate,
+                    )
+                    DownloadAttempt.Success(result)
+                } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                    throw cancelled
+                } catch (t: Throwable) {
+                    DownloadAttempt.Failure(t.message ?: "Download failed", cause = t)
+                }
+            },
+            keyOf = { it.item.id },
+            wakeServer = { repository.ping() },
+            gateFactory = { transferGate() },
+            resultUriOf = { it.uri.toString() },
+            onTerminal = { job, _, _ ->
+                deleteTransferIntent(TransferDirection.downloadKey(job.item.id))
+            },
+            onError = { message, error -> Log.w("DownloadEngine", message, error) },
+        )
+    }
+
+    // ------------------------------------------------------------------
+    // Transfer history + restart-safe intents
+    // ------------------------------------------------------------------
+
+    private fun persistTransferHistory(row: TransferHistoryEntity) {
+        appScope.launch {
+            runCatching {
+                val dao = database.vaultDao()
+                dao.insertTransferHistory(row)
+                dao.pruneTransferHistory(HISTORY_KEEP)
+            }.onFailure { Log.w("AppContainer", "could not persist transfer history", it) }
+        }
+    }
+
+    /** Records restart-safe intent for one upload source. Deleted on any terminal outcome. */
+    fun persistUploadIntent(uri: android.net.Uri, folderId: String?, displayName: String) {
+        appScope.launch {
+            runCatching {
+                database.vaultDao().upsertTransferIntent(
+                    TransferIntentEntity(
+                        intentKey = TransferDirection.uploadKey(uri.toString()),
+                        direction = TransferDirection.UPLOAD,
+                        uriString = uri.toString(),
+                        folderId = folderId,
+                        displayName = displayName,
+                        enqueuedAt = System.currentTimeMillis(),
+                    ),
+                )
+            }.onFailure { Log.w("AppContainer", "could not persist upload intent", it) }
+        }
+    }
+
+    /** Records restart-safe intent for one download. Deleted on any terminal outcome. */
+    fun persistDownloadIntent(itemId: String, displayName: String) {
+        appScope.launch {
+            runCatching {
+                database.vaultDao().upsertTransferIntent(
+                    TransferIntentEntity(
+                        intentKey = TransferDirection.downloadKey(itemId),
+                        direction = TransferDirection.DOWNLOAD,
+                        vaultItemId = itemId,
+                        displayName = displayName,
+                        enqueuedAt = System.currentTimeMillis(),
+                    ),
+                )
+            }.onFailure { Log.w("AppContainer", "could not persist download intent", it) }
+        }
+    }
+
+    private fun deleteTransferIntent(intentKey: String) {
+        appScope.launch {
+            runCatching { database.vaultDao().deleteTransferIntent(intentKey) }
+                .onFailure { Log.w("AppContainer", "could not retire transfer intent", it) }
+        }
+    }
+
+    /**
+     * Builds an upload request with fresh key copies (lock() zeroes the
+     * session arrays in place; copies let a restored upload finish even if
+     * the user locks again mid-flight — same rule as the picker path).
+     */
+    private fun buildUploadRequest(
+        uri: android.net.Uri,
+        folderId: String?,
+        metasKey: ByteArray,
+        aesKey: ByteArray,
+    ): UploadFileUseCase.Request = UploadFileUseCase.Request(
+        uri = uri,
+        metasKey = metasKey.copyOf(),
+        aesKey = aesKey.copyOf(),
+        folderId = folderId,
+        stripExif = settings.stripExif,
+        isDuplicate = repository::isDuplicate,
+    )
+
+    /**
+     * Runs on each transition into UNLOCKED: rehydrate history into empty
+     * trackers (process restart), then re-queue every persisted intent.
+     * Uploads whose source grant died fail visibly in the timeline (the
+     * executor's SecurityException path) instead of vanishing; downloads
+     * whose item left the vault retire their intent quietly.
+     */
+    private suspend fun restoreTransfersAfterUnlock() {
+        val keys = session.keysOrNull() ?: return
+        val dao = database.vaultDao()
+        runCatching {
+            if (uploadTracker.entries.value.isEmpty()) {
+                val restored = dao.transferHistory(HISTORY_KEEP)
+                    .filter { it.direction == TransferDirection.UPLOAD }
+                    .map { it.toUploadEntry() }
+                uploadTracker.restoreHistory(restored)
+            }
+            if (downloadTracker.entries.value.isEmpty()) {
+                val restored = dao.transferHistory(HISTORY_KEEP)
+                    .filter { it.direction == TransferDirection.DOWNLOAD }
+                    .map { it.toDownloadEntry() }
+                downloadTracker.restoreHistory(restored)
+            }
+            for (intent in dao.transferIntents(TransferDirection.UPLOAD)) {
+                val uriString = intent.uriString ?: continue
+                if (uploadEngine.isInFlight(uriString)) continue
+                val uri = android.net.Uri.parse(uriString)
+                val entryId = uploadTracker.begin(intent.displayName.ifBlank { "Upload" })
+                val request = buildUploadRequest(uri, intent.folderId, keys.metaKey, keys.aesKey)
+                uploadEngine.enqueueBatch(listOf(UploadEngine.Item(entryId, request)))
+            }
+            for (intent in dao.transferIntents(TransferDirection.DOWNLOAD)) {
+                val itemId = intent.vaultItemId ?: continue
+                if (downloadEngine.isInFlight(itemId)) continue
+                val item = repository.itemById(itemId) ?: run {
+                    dao.deleteTransferIntent(intent.intentKey)
+                    continue
+                }
+                val entryId = downloadTracker.begin(itemId, item.displayName)
+                val job = DownloadJob(
+                    item = item,
+                    aesKey = keys.aesKey.copyOf(),
+                    mimeType = downloader.mimeFor(item.displayName, item.mimeType),
+                )
+                downloadEngine.enqueueBatch(listOf(DownloadEngine.Item(entryId, job)))
+            }
+        }.onFailure { Log.w("AppContainer", "transfer restore after unlock failed", it) }
+    }
+
+    private fun TransferHistoryEntity.toUploadEntry(): UploadEntry {
+        val stage = runCatching { UploadStage.valueOf(stage) }.getOrDefault(UploadStage.FAILED)
+        val fraction = when {
+            stage == UploadStage.DONE || stage == UploadStage.DUPLICATE -> 1f
+            sizeBytes > 0 -> (bytesWritten.toFloat() / sizeBytes).coerceIn(0f, 1f)
+            else -> 0f
+        }
+        return UploadEntry(
+            id = id,
+            name = displayName.ifBlank { "Upload" },
+            stage = stage,
+            fraction = fraction,
+            bytesWritten = bytesWritten,
+            totalBytes = sizeBytes,
+            vaultItemId = vaultItemId,
+            startedAtMillis = startedAt,
+            finishedAtMillis = finishedAt,
+            error = error,
+            steps = listOf(UploadStep(stage.label, finishedAt)),
+        )
+    }
+
+    private fun TransferHistoryEntity.toDownloadEntry(): DownloadEntry {
+        val stage = runCatching { DownloadStage.valueOf(stage) }.getOrDefault(DownloadStage.FAILED)
+        val fraction = when {
+            stage == DownloadStage.DONE || stage == DownloadStage.DUPLICATE -> 1f
+            sizeBytes > 0 -> (bytesWritten.toFloat() / sizeBytes).coerceIn(0f, 1f)
+            else -> 0f
+        }
+        return DownloadEntry(
+            id = id,
+            itemId = vaultItemId.orEmpty(),
+            name = displayName.ifBlank { "Download" },
+            stage = stage,
+            fraction = fraction,
+            bytesWritten = bytesWritten,
+            totalBytes = sizeBytes,
+            startedAtMillis = startedAt,
+            finishedAtMillis = finishedAt,
+            error = error,
+            steps = listOf(DownloadStep(stage.label, finishedAt)),
         )
     }
 
@@ -343,6 +660,11 @@ class AppContainer(context: Context) {
     fun refreshNetwork(): VaultApi {
         network.invalidate()
         return network.api()
+    }
+
+    private companion object {
+        /** Transfer-history rows kept (tracker cap mirrors this). */
+        const val HISTORY_KEEP = 100
     }
 }
 

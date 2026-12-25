@@ -72,6 +72,73 @@ data class VaultItemEntity(
     @ColumnInfo(name = "group_id") val groupId: String? = null,
 )
 
+/**
+ * One finished transfer (upload or download), persisted so the transfer
+ * timeline survives process death.
+ *
+ * `display_name`/`error` are the decrypted projection, exactly like
+ * `vault_items.display_name`: plaintext on disk only while unlocked, wiped
+ * by the same lock purge (see VaultDao.purgeTransferHistoryNames). The row
+ * itself (stage, sizes, times) is not secret and stays.
+ */
+@Entity(tableName = "transfer_history")
+data class TransferHistoryEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0L,
+    /** [TransferDirection.UPLOAD] or [TransferDirection.DOWNLOAD]. */
+    @ColumnInfo(name = "direction") val direction: String,
+    /** Tracker stage name at termination (DONE / FAILED / DUPLICATE / CANCELLED). */
+    @ColumnInfo(name = "stage") val stage: String,
+    @ColumnInfo(name = "display_name") val displayName: String,
+    /** Vault item id: uploads after storing, downloads always. Resolves names post-restart. */
+    @ColumnInfo(name = "vault_item_id") val vaultItemId: String? = null,
+    @ColumnInfo(name = "size_bytes") val sizeBytes: Long = 0,
+    @ColumnInfo(name = "bytes_written") val bytesWritten: Long = 0,
+    @ColumnInfo(name = "started_at") val startedAt: Long,
+    @ColumnInfo(name = "finished_at") val finishedAt: Long,
+    @ColumnInfo(name = "error") val error: String? = null,
+)
+
+/**
+ * Restart-safe transfer intent (Room v6).
+ *
+ * One row per queued-but-unfinished transfer. Written when the transfer is
+ * enqueued, deleted when it reaches any terminal outcome, and read back on
+ * unlock: uploads re-queue from their source URI, downloads from their
+ * vault item id. No keys are ever stored — a killed process simply
+ * restarts the transfer cleanly after the next unlock, or fails visibly
+ * (e.g. an expired URI grant) instead of vanishing silently.
+ *
+ * `display_name` is purged on lock like other decrypted projections; the
+ * upload path re-resolves it from the provider when it runs.
+ * `resume_data` carries resumable-upload session pointers (ciphertext-side
+ * ids and IVs only — never key material).
+ */
+@Entity(tableName = "transfer_intents")
+data class TransferIntentEntity(
+    /** "UP:<uri>" or "DL:<vault item id>" — unique per source. */
+    @PrimaryKey @ColumnInfo(name = "intent_key") val intentKey: String,
+    @ColumnInfo(name = "direction") val direction: String,
+    @ColumnInfo(name = "vault_item_id") val vaultItemId: String? = null,
+    @ColumnInfo(name = "uri_string") val uriString: String? = null,
+    @ColumnInfo(name = "folder_id") val folderId: String? = null,
+    @ColumnInfo(name = "display_name") val displayName: String = "",
+    @ColumnInfo(name = "size_bytes") val sizeBytes: Long = 0,
+    @ColumnInfo(name = "resume_data") val resumeData: String? = null,
+    @ColumnInfo(name = "enqueued_at") val enqueuedAt: Long,
+)
+
+/** Discriminator for history/intent rows. */
+object TransferDirection {
+    const val UPLOAD = "UPLOAD"
+    const val DOWNLOAD = "DOWNLOAD"
+
+    /** Intent primary key for an upload source URI. */
+    fun uploadKey(uriString: String): String = "UP:$uriString"
+
+    /** Intent primary key for a download vault item id. */
+    fun downloadKey(itemId: String): String = "DL:$itemId"
+}
+
 object SyncState {
     const val SYNCED = "SYNCED"
     const val PENDING_UPLOAD = "PENDING_UPLOAD"

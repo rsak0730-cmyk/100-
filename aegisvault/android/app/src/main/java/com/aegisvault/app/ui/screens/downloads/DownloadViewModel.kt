@@ -2,25 +2,33 @@ package com.aegisvault.app.ui.screens.downloads
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.aegisvault.app.core.download.DownloadEngine
+import com.aegisvault.app.core.download.DownloadJob
+import com.aegisvault.app.core.download.DownloadEntry
+import com.aegisvault.app.core.download.DownloadStage
 import com.aegisvault.app.core.download.VaultDownloader
 import com.aegisvault.app.di.AppContainer
 import com.aegisvault.app.domain.model.VaultItem
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
-import java.util.concurrent.ConcurrentHashMap
 
 /**
- * Owns the download jobs.
+ * Download state for the vault grid, viewer and now-playing screens.
  *
- * Downloads are independent of any one screen: a batch can be started from the
- * vault grid, the viewer or the now-playing screen, and it should survive a
- * navigation. So this lives in a ViewModel scoped to the activity, keyed per item
- * id, and every screen observes the same map.
+ * Execution lives in the container's app-scope [DownloadEngine] now:
+ * downloads survive navigation and ViewModel recreation, run with bounded
+ * concurrency (3 permits, 10 hard cap) instead of strictly sequentially,
+ * and support pause/resume/cancel/retry through the shared transfer gate.
+ *
+ * This ViewModel keeps only the screen-facing projections: per-item
+ * [Status] (derived live from the download tracker) and the batch banner
+ * rollup. Keys are copied per job — `VaultSession.lock()` zeroes the
+ * session arrays in place, and a job holding the live array would decrypt
+ * with a zeroed key after a mid-download lock.
  */
 class DownloadViewModel(private val container: AppContainer) : ViewModel() {
 
@@ -28,12 +36,11 @@ class DownloadViewModel(private val container: AppContainer) : ViewModel() {
     sealed interface Status {
         data object Idle : Status
         data class Running(val progress: VaultDownloader.Progress) : Status
+        /** Held in place by the user (or a transfer constraint); resumable. */
+        data class Paused(val progress: VaultDownloader.Progress) : Status
         data class Done(val fileName: String, val uri: String) : Status
         data class Failed(val message: String) : Status
     }
-
-    private val _statuses = MutableStateFlow<Map<String, Status>>(emptyMap())
-    val statuses: StateFlow<Map<String, Status>> = _statuses.asStateFlow()
 
     /** Batch-level rollup shown by the vault banner. */
     data class BatchState(
@@ -43,7 +50,13 @@ class DownloadViewModel(private val container: AppContainer) : ViewModel() {
         val currentName: String = "",
         val fraction: Float = 0f,
         val megabytesPerSecond: Double = 0.0,
+        val pausedCount: Int = 0,
+        /** Seconds left for the whole batch at the summed speed; -1 when unknown. */
+        val etaSeconds: Long = -1,
     )
+
+    private val _statuses = MutableStateFlow<Map<String, Status>>(emptyMap())
+    val statuses: StateFlow<Map<String, Status>> = _statuses.asStateFlow()
 
     private val _batch = MutableStateFlow(BatchState())
     val batch: StateFlow<BatchState> = _batch.asStateFlow()
@@ -51,17 +64,22 @@ class DownloadViewModel(private val container: AppContainer) : ViewModel() {
     private val _messages = Channel<String>(Channel.BUFFERED)
     val messages = _messages.receiveAsFlow()
 
-    private val jobs = ConcurrentHashMap<String, Job>()
+    /** Item ids of the current multi-file batch (drives the banner rollup). */
+    @Volatile
+    private var batchItemIds: List<String> = emptyList()
 
-    /**
-     * The running batch loop.
-     *
-     * `jobs` is keyed per item and cannot express the loop itself, so a batch
-     * needs its own handle: without one, "Download Selected" twice would run two
-     * loops writing the same batch banner, and Cancel would leave the loop
-     * marching through the remaining items.
-     */
-    private var batchJob: Job? = null
+    init {
+        // One derivation for every screen: tracker entries -> statuses/batch.
+        // The tracker is the container's, so this stays correct across
+        // navigation, recreation, and even process restart (restored
+        // history/intents reappear here after unlock).
+        viewModelScope.launch {
+            container.downloadTracker.entries.collect { entries ->
+                deriveStatuses(entries)
+                deriveBatch(entries)
+            }
+        }
+    }
 
     /** Starts one download. Re-downloading a finished item re-runs it. */
     fun download(item: VaultItem) {
@@ -70,169 +88,178 @@ class DownloadViewModel(private val container: AppContainer) : ViewModel() {
             _messages.trySend("Unlock the vault first")
             return
         }
-        if (jobs[item.id]?.isActive == true) return
+        if (container.downloadTracker.forItem(item.id)?.isActive == true) return
+        batchItemIds = emptyList()
 
-        val mime = container.downloader.mimeFor(item.displayName, item.mimeType)
-        update(item.id, Status.Running(initialProgress(item)))
-
-        jobs[item.id] = viewModelScope.launch {
-            try {
-                // Split uploads reassemble here: every part is fetched and
-                // decrypted in order into the one plaintext file. An
-                // incomplete group throws and lands in Failed below instead
-                // of producing a truncated download.
-                val parts = container.repository.splitGroupOf(item)
-                update(
-                    item.id,
-                    Status.Running(initialProgress(item, parts.sumOf { it.sizeBytes })),
-                )
-                val result = container.downloader.downloadParts(
-                    parts = parts.map { part ->
-                        VaultDownloader.PartRef(part.tgMessageId, part.ivHex, part.sizeBytes)
-                    },
-                    aesKey = keys.aesKey,
-                    fileName = item.displayName,
-                    mimeType = mime,
-                    bearerProvider = { "Bearer ${container.settings.apiSecret}" },
-                    baseUrlProvider = { container.settings.normalizedBaseUrl() },
-                    onProgress = { progress ->
-                        update(item.id, Status.Running(progress))
-                    },
-                )
-                update(item.id, Status.Done(result.fileName, result.uri.toString()))
-                _messages.trySend("Saved ${result.fileName} to Downloads/AegisVault")
-            } catch (cancelled: kotlinx.coroutines.CancellationException) {
-                update(item.id, Status.Idle)
-                _messages.trySend("Download cancelled")
-                throw cancelled
-            } catch (t: Throwable) {
-                update(item.id, Status.Failed(t.message ?: "Download failed"))
-                _messages.trySend("${item.displayName}: ${t.message ?: "download failed"}")
-            } finally {
-                jobs.remove(item.id)
-            }
-        }
+        val entryId = container.downloadTracker.begin(item.id, item.displayName)
+        container.persistDownloadIntent(item.id, item.displayName)
+        val job = DownloadJob(
+            item = item,
+            aesKey = keys.aesKey.copyOf(),
+            mimeType = container.downloader.mimeFor(item.displayName, item.mimeType),
+        )
+        container.downloadEngine.enqueueBatch(
+            items = listOf(DownloadEngine.Item(entryId, job)),
+            onComplete = { summary ->
+                when {
+                    entryId in summary.completedEntryIds ->
+                        _messages.trySend("Saved ${item.displayName} to Downloads/AegisVault")
+                    summary.failedCount > 0 ->
+                        _messages.trySend("${item.displayName}: ${summary.lastError ?: "download failed"}")
+                }
+            },
+        )
     }
 
-    /** Downloads several items sequentially; the bridge is single-tenant. */
+    /**
+     * Downloads several items through the engine (bounded concurrency,
+     * queue beyond the cap). Items already in flight are skipped rather
+     * than duplicated; a locked vault refuses up front instead of stopping
+     * halfway through the batch.
+     */
     fun downloadAll(items: List<VaultItem>) {
         if (items.isEmpty()) return
-        if (batchJob?.isActive == true) {
-            _messages.trySend("A batch download is already running")
-            return
-        }
         if (items.size == 1) {
-            // A one-item "batch" would render a "1 of 1" banner and suppress the
-            // single-file progress readout, so delegate to the normal path.
             download(items.first())
             return
         }
-        batchJob = viewModelScope.launch {
-            _batch.value = BatchState(active = true, total = items.size)
-            var completed = 0
-            items.forEachIndexed { index, item ->
-                val keys = container.session.keysOrNull()
-                if (keys == null) {
-                    _messages.trySend("Vault locked — download stopped")
-                    _batch.value = BatchState(active = false, completed = completed, total = items.size)
-                    return@launch
+        val keys = container.session.keysOrNull()
+        if (keys == null) {
+            _messages.trySend("Unlock the vault first")
+            return
+        }
+        val pending = items.filter {
+            container.downloadTracker.forItem(it.id)?.isActive != true
+        }
+        if (pending.isEmpty()) {
+            _messages.trySend("Those downloads are already running")
+            return
+        }
+        batchItemIds = pending.map { it.id }
+        val engineItems = pending.map { item ->
+            val entryId = container.downloadTracker.begin(item.id, item.displayName)
+            container.persistDownloadIntent(item.id, item.displayName)
+            DownloadEngine.Item(
+                entryId,
+                DownloadJob(
+                    item = item,
+                    aesKey = keys.aesKey.copyOf(),
+                    mimeType = container.downloader.mimeFor(item.displayName, item.mimeType),
+                ),
+            )
+        }
+        container.downloadEngine.enqueueBatch(
+            items = engineItems,
+            onComplete = { summary ->
+                val doneCount = summary.completedEntryIds.size
+                val note = when {
+                    summary.failedCount > 0 -> " (${summary.failedCount} failed)"
+                    summary.cancelledCount > 0 -> " (${summary.cancelledCount} cancelled)"
+                    else -> ""
                 }
-                update(item.id, Status.Running(initialProgress(item)))
-                _batch.value = _batch.value.copy(
-                    active = true,
-                    completed = completed,
-                    total = items.size,
-                    currentName = item.displayName,
-                    fraction = completed.toFloat() / items.size,
-                )
-                try {
-                    val parts = container.repository.splitGroupOf(item)
-                    val result = container.downloader.downloadParts(
-                        parts = parts.map { part ->
-                            VaultDownloader.PartRef(part.tgMessageId, part.ivHex, part.sizeBytes)
-                        },
-                        aesKey = keys.aesKey,
-                        fileName = item.displayName,
-                        mimeType = container.downloader.mimeFor(item.displayName, item.mimeType),
-                        bearerProvider = { "Bearer ${container.settings.apiSecret}" },
-                        baseUrlProvider = { container.settings.normalizedBaseUrl() },
-                        onProgress = { progress ->
-                            update(item.id, Status.Running(progress))
-                            val inItem = if (progress.totalBytes > 0) {
-                                progress.bytesWritten.toFloat() / progress.totalBytes
-                            } else {
-                                0f
-                            }
-                            _batch.value = _batch.value.copy(
-                                active = true,
-                                completed = completed,
-                                total = items.size,
-                                currentName = item.displayName,
-                                fraction = ((completed + inItem) / items.size).coerceIn(0f, 1f),
-                                megabytesPerSecond = progress.megabytesPerSecond,
-                            )
-                        },
-                    )
-                    // Keep the real MediaStore URI: "Open file" after a batch
-                    // download needs it, and an empty string there produced a
-                    // button that did nothing.
-                    update(item.id, Status.Done(result.fileName, result.uri.toString()))
-                    completed++
-                } catch (cancelled: kotlinx.coroutines.CancellationException) {
-                    update(item.id, Status.Idle)
-                    _batch.value = BatchState(active = false, completed = completed, total = items.size)
-                    throw cancelled
-                } catch (t: Throwable) {
-                    update(item.id, Status.Failed(t.message ?: "Download failed"))
-                }
-                _batch.value = _batch.value.copy(completed = completed)
-            }
-            _batch.value = BatchState(active = false, completed = completed, total = items.size)
-            _messages.trySend("Downloaded $completed of ${items.size} files")
+                _messages.trySend("Downloaded $doneCount of ${pending.size} files$note")
+            },
+        )
+    }
+
+    /** Pauses one download in place (gate holds the pump between chunks). */
+    fun pause(itemId: String) {
+        val entryId = container.downloadTracker.forItem(itemId)?.id ?: return
+        container.downloadEngine.pause(entryId)
+    }
+
+    /** Resumes a paused download. */
+    fun resume(itemId: String) {
+        val entryId = container.downloadTracker.forItem(itemId)?.id ?: return
+        container.downloadEngine.resume(entryId)
+    }
+
+    /** Restarts a failed/cancelled download under a fresh gate. */
+    fun retry(itemId: String) {
+        val entry = container.downloadTracker.forItem(itemId) ?: return
+        if (container.downloadEngine.retry(entry.id)) {
+            // The terminal outcome retired the intent; a retry is a new one.
+            container.persistDownloadIntent(entry.itemId, entry.name)
         }
     }
 
     fun cancel(itemId: String) {
-        jobs[itemId]?.cancel()
-        jobs.remove(itemId)
-        update(itemId, Status.Idle)
+        val entryId = container.downloadTracker.forItem(itemId)?.id ?: return
+        container.downloadEngine.cancel(entryId)
     }
 
     fun cancelAll() {
-        batchJob?.cancel()
-        batchJob = null
-        jobs.values.forEach { it.cancel() }
-        jobs.clear()
-        _statuses.value = emptyMap()
-        _batch.value = BatchState()
+        container.downloadEngine.cancelAll()
+        batchItemIds = emptyList()
     }
 
     fun clearFinished() {
-        _statuses.value = _statuses.value.filterValues { it !is Status.Failed }
-            .mapValues { (_, status) -> if (status is Status.Done) status else Status.Idle }
+        container.downloadTracker.clearFinished()
     }
 
     fun statusOf(itemId: String): Status = _statuses.value[itemId] ?: Status.Idle
 
-    private fun update(itemId: String, status: Status) {
-        _statuses.value = _statuses.value.toMutableMap().apply { put(itemId, status) }
+    // ------------------------------------------------------------------
+    // Tracker -> UI derivation
+    // ------------------------------------------------------------------
+
+    private fun deriveStatuses(entries: List<DownloadEntry>) {
+        val map = LinkedHashMap<String, Status>()
+        for (entry in entries) {
+            if (entry.itemId in map) continue // newest entry per item wins
+            map[entry.itemId] = when (entry.stage) {
+                DownloadStage.QUEUED, DownloadStage.DOWNLOADING ->
+                    Status.Running(progressOf(entry))
+                DownloadStage.PAUSED -> Status.Paused(progressOf(entry))
+                DownloadStage.DONE -> Status.Done(entry.name, entry.resultUri.orEmpty())
+                DownloadStage.FAILED -> Status.Failed(entry.error ?: "Download failed")
+                DownloadStage.DUPLICATE, DownloadStage.CANCELLED -> Status.Idle
+            }
+        }
+        _statuses.value = map
     }
 
-    private fun initialProgress(item: VaultItem, totalBytes: Long = item.sizeBytes) =
+    private fun deriveBatch(entries: List<DownloadEntry>) {
+        val ids = batchItemIds
+        if (ids.isEmpty()) {
+            _batch.value = BatchState()
+            return
+        }
+        val batchEntries = ids.mapNotNull { id -> entries.firstOrNull { it.itemId == id } }
+        val completed = batchEntries.count { it.stage == DownloadStage.DONE }
+        val activeEntries = batchEntries.filter { it.isActive }
+        val fraction = if (batchEntries.isEmpty()) {
+            0f
+        } else {
+            batchEntries.sumOf { entry ->
+                if (entry.stage == DownloadStage.DONE) 1.0 else entry.fraction.toDouble()
+            }.toFloat() / batchEntries.size
+        }
+        val summedBps = activeEntries.sumOf { it.bytesPerSecond }
+        val remaining = activeEntries
+            .filter { it.totalBytes > it.bytesWritten }
+            .sumOf { it.totalBytes - it.bytesWritten }
+        _batch.value = BatchState(
+            active = activeEntries.isNotEmpty(),
+            completed = completed,
+            total = ids.size,
+            currentName = activeEntries.firstOrNull()?.name
+                ?: batchEntries.firstOrNull()?.name.orEmpty(),
+            fraction = fraction.coerceIn(0f, 1f),
+            megabytesPerSecond = summedBps / (1024.0 * 1024.0),
+            pausedCount = activeEntries.count { it.stage == DownloadStage.PAUSED },
+            etaSeconds = if (summedBps > 0 && remaining > 0) remaining / summedBps else -1,
+        )
+    }
+
+    private fun progressOf(entry: DownloadEntry) =
         VaultDownloader.Progress(
-        bytesWritten = 0,
-        totalBytes = totalBytes,
-        fraction = 0f,
-        bytesPerSecond = 0,
-        fileName = item.displayName,
-    )
-
-    override fun onCleared() {
-        batchJob?.cancel()
-        batchJob = null
-        jobs.values.forEach { it.cancel() }
-        jobs.clear()
-        super.onCleared()
-    }
+            bytesWritten = entry.bytesWritten,
+            totalBytes = entry.totalBytes,
+            fraction = entry.fraction,
+            bytesPerSecond = entry.bytesPerSecond,
+            fileName = entry.name,
+            etaSeconds = entry.etaSeconds,
+        )
 
 }

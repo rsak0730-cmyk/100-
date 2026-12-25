@@ -25,6 +25,10 @@ data class EngineProgress(
     val fraction: Float,
     val stage: UploadFileUseCase.Progress.Stage,
     val detail: String? = null,
+    /** Plaintext bytes sent so far; feeds the tracker's speed/ETA readout. */
+    val bytesWritten: Long = 0,
+    /** Plaintext size being sent; 0 while unknown. */
+    val totalBytes: Long = 0,
 )
 
 /** How one enqueued file ended. */
@@ -111,6 +115,10 @@ class UploadEngine<I>(
     private val largeFileThresholdBytes: Long = LARGE_FILE_THRESHOLD_BYTES,
     private val wakeServer: suspend () -> Unit = {},
     private val wakeDelayMs: Long = 4_000L,
+    /** Builds each attempt's gate (Settings Wi-Fi/charging holds + speed cap live here). */
+    private val gateFactory: () -> TransferGate = { TransferGate() },
+    /** Fired once per terminal outcome (restart-intent retirement lives here). */
+    private val onTerminal: (payload: I, entryId: Long, outcome: OutcomeKind) -> Unit = { _, _, _ -> },
     private val afterStored: suspend (payload: I, receipt: UploadReceipt) -> Unit = { _, _ -> },
     private val onError: (message: String, error: Throwable) -> Unit = { _, _ -> },
 ) {
@@ -236,10 +244,13 @@ class UploadEngine<I>(
 
     fun isRunning(entryId: Long): Boolean = running.containsKey(entryId)
 
+    /** True while an attempt for this payload key is in flight (restore guard). */
+    fun isInFlight(key: String): Boolean = activeKeys.contains(key)
+
     // ------------------------------------------------------------------
 
     private fun launch(batch: Batch, item: Item<I>) {
-        val gate = TransferGate()
+        val gate = gateFactory()
         val state = Running(item.entryId, item.payload, gate)
         running[item.entryId] = state
         payloadsByEntry[item.entryId] = item.payload
@@ -317,6 +328,8 @@ class UploadEngine<I>(
                     },
                     fraction = progress.fraction,
                     detail = progress.detail,
+                    bytesWritten = progress.bytesWritten,
+                    totalBytes = progress.totalBytes,
                 )
                 batch.onProgress(item.entryId, progress)
             }
@@ -342,7 +355,7 @@ class UploadEngine<I>(
 
         return when (result) {
             is ApiResult.Success -> {
-                tracker.succeed(item.entryId)
+                tracker.succeed(item.entryId, vaultItemId = result.value.id)
                 // Serialized: a concurrent batch finishing together must not
                 // fan out into N simultaneous full syncs.
                 runCatching {
@@ -406,6 +419,10 @@ class UploadEngine<I>(
             }
             --batch.remaining == 0
         }
+        // Intent bookkeeping (container): a terminal outcome retires the
+        // persisted restart intent for this payload.
+        runCatching { onTerminal(item.payload, item.entryId, outcome) }
+            .onFailure { onError("terminal hook failed for ${item.entryId}", it) }
         batch.onFileOutcome(item.entryId, outcome, failMessage)
         if (completed) {
             val summary = synchronized(batch.lock) {

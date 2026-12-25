@@ -99,6 +99,15 @@ class VaultRepository(
      */
     suspend fun purgePlaintext() {
         dao.purgeDecryptedTitles()
+        // Transfer history/intent names are decrypted projections too: the
+        // rows stay (history shape + restart intents), the names go.
+        dao.purgeTransferHistoryNames()
+        dao.purgeTransferIntentNames()
+    }
+
+    /** One vault item by id, or null when it no longer exists locally. */
+    suspend fun itemById(itemId: String): VaultItem? = withContext(Dispatchers.IO) {
+        dao.getById(itemId)?.let(::toDomain)
     }
 
     /**
@@ -502,6 +511,8 @@ class VaultRepository(
      */
     suspend fun purgeDecryptedTitles() = withContext(Dispatchers.IO) {
         dao.purgeDecryptedTitles()
+        dao.purgeTransferHistoryNames()
+        dao.purgeTransferIntentNames()
     }
 
     // ------------------------------------------------------------------

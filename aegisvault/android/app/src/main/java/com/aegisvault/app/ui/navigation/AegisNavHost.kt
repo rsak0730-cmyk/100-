@@ -545,8 +545,11 @@ fun AegisNavHost(
                     state = playbackState,
                     artworkUri = playbackState.artworkUri,
                     isDownloaded = status is DownloadViewModel.Status.Done,
-                    downloadProgress = (status as? DownloadViewModel.Status.Running)
-                        ?.progress?.fraction,
+                    downloadProgress = when (val s = status) {
+                        is DownloadViewModel.Status.Running -> s.progress.fraction
+                        is DownloadViewModel.Status.Paused -> s.progress.fraction
+                        else -> null
+                    },
                     onBack = { navController.popBackStack() },
                     onPlayPause = container.playback::togglePlayPause,
                     onNext = container.playback::next,

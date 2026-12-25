@@ -213,6 +213,18 @@ class VaultViewModel(private val container: AppContainer) : ViewModel() {
             container.uploadTracker.begin(displayNameOf(uri) ?: "File ${index + 1} of ${uris.size}")
         }
 
+        // Restart-safe intent: if the process dies before these finish, the
+        // next unlock re-queues them from their URIs (see AppContainer.
+        // restoreTransfersAfterUnlock). Terminal outcomes retire the rows.
+        uris.forEachIndexed { index, uri ->
+            uploadUrisByEntry[entryIds[index]] = uri
+            container.persistUploadIntent(
+                uri,
+                _filters.value.folderId,
+                displayNameOf(uri).orEmpty(),
+            )
+        }
+
         // Keys are copied per request, deliberately: VaultSession.lock()
         // zeroes the session arrays IN PLACE, and a Request holding the live
         // arrays would keep encrypting with a zeroed key if the user locks
@@ -314,6 +326,9 @@ class VaultViewModel(private val container: AppContainer) : ViewModel() {
         )
     }
 
+    /** Source URIs by tracker entry, so a retry can re-persist its intent. */
+    private val uploadUrisByEntry = mutableMapOf<Long, Uri>()
+
     /** Pause/resume/cancel/retry for one timeline entry (see UploadEngine). */
     fun pauseUpload(entryId: Long) { container.uploadEngine.pause(entryId) }
 
@@ -321,7 +336,14 @@ class VaultViewModel(private val container: AppContainer) : ViewModel() {
 
     fun cancelUpload(entryId: Long) { container.uploadEngine.cancel(entryId) }
 
-    fun retryUpload(entryId: Long) { container.uploadEngine.retry(entryId) }
+    fun retryUpload(entryId: Long) {
+        if (container.uploadEngine.retry(entryId)) {
+            // The terminal outcome retired the intent; a retry is a new one.
+            val uri = uploadUrisByEntry[entryId]
+            val name = container.uploadTracker.entries.value.firstOrNull { it.id == entryId }?.name.orEmpty()
+            if (uri != null) container.persistUploadIntent(uri, _filters.value.folderId, name)
+        }
+    }
 
     /** The file's own name, read cheaply from the provider; null if it will not say. */
     private fun displayNameOf(uri: Uri): String? = runCatching {

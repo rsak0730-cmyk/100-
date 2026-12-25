@@ -130,7 +130,7 @@ class TransferWorker(
                             settings.chargingOnlyTransfers,
                         )
                     },
-                    rateLimiter = RateLimiter { settings.transferRateLimitBytesPerSecond },
+                    rateLimiter = RateLimiter(rateProvider = { settings.transferRateLimitBytesPerSecond }),
                 ),
             )
             Result.success(workDataOf(KEY_URI to result.uri.toString()))

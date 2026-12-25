@@ -35,6 +35,8 @@ import androidx.compose.material.icons.outlined.DownloadDone
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.GridView
 import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material.icons.outlined.Pause
+import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Sort
 import androidx.compose.material.icons.outlined.SelectAll
@@ -77,6 +79,7 @@ import com.aegisvault.app.ui.components.NeumCircleButton
 import com.aegisvault.app.ui.components.NeumInset
 import com.aegisvault.app.ui.components.NeumPill
 import com.aegisvault.app.ui.components.ShimmerText
+import com.aegisvault.app.core.upload.formatEta
 import com.aegisvault.app.ui.screens.downloads.DownloadViewModel
 import com.aegisvault.app.ui.theme.NeumTheme
 
@@ -484,13 +487,25 @@ fun VaultScreen(
             )
         }
 
-        val singleDownload = downloadStatuses.entries
-            .firstOrNull { it.value is DownloadViewModel.Status.Running }
-            ?.value as? DownloadViewModel.Status.Running
-        if (singleDownload != null && !downloadBatch.active) {
+        val singleEntry = downloadStatuses.entries
+            .firstOrNull {
+                it.value is DownloadViewModel.Status.Running ||
+                    it.value is DownloadViewModel.Status.Paused
+            }
+        val singleProgress = when (val status = singleEntry?.value) {
+            is DownloadViewModel.Status.Running -> status.progress
+            is DownloadViewModel.Status.Paused -> status.progress
+            else -> null
+        }
+        if (singleEntry != null && singleProgress != null && !downloadBatch.active) {
+            val paused = singleEntry.value is DownloadViewModel.Status.Paused
             DownloadBanner(
-                progress = singleDownload.progress,
+                progress = singleProgress,
+                paused = paused,
                 onCancelAll = downloads::cancelAll,
+                onTogglePause = {
+                    if (paused) downloads.resume(singleEntry.key) else downloads.pause(singleEntry.key)
+                },
                 modifier = Modifier.padding(horizontal = 18.dp, vertical = 2.dp),
             )
         }
@@ -838,9 +853,10 @@ private fun DownloadBanner(
         batch.total > 0 -> "Downloading ${batch.completed + 1} of ${batch.total}"
         else -> "Downloading"
     }
+    val eta = formatEta(batch.etaSeconds)
     DownloadBanner(
-        title = label,
-        subtitle = batch.currentName,
+        title = if (batch.pausedCount > 0) "$label · ${batch.pausedCount} paused" else label,
+        subtitle = batch.currentName + if (eta.isNotEmpty()) " · $eta" else "",
         fraction = batch.fraction,
         megabytesPerSecond = batch.megabytesPerSecond,
         onCancel = onCancelAll,
@@ -853,13 +869,18 @@ private fun DownloadBanner(
     progress: VaultDownloader.Progress,
     onCancelAll: () -> Unit,
     modifier: Modifier = Modifier,
+    paused: Boolean = false,
+    onTogglePause: (() -> Unit)? = null,
 ) {
+    val eta = formatEta(progress.etaSeconds)
     DownloadBanner(
-        title = "Downloading",
-        subtitle = progress.fileName,
+        title = if (paused) "Downloading paused" else "Downloading",
+        subtitle = progress.fileName + if (eta.isNotEmpty()) " · $eta" else "",
         fraction = progress.fraction,
         megabytesPerSecond = progress.bytesPerSecond / (1024.0 * 1024.0),
         onCancel = onCancelAll,
+        onTogglePause = onTogglePause,
+        paused = paused,
         modifier = modifier,
     )
 }
@@ -872,6 +893,8 @@ private fun DownloadBanner(
     megabytesPerSecond: Double,
     onCancel: () -> Unit,
     modifier: Modifier = Modifier,
+    onTogglePause: (() -> Unit)? = null,
+    paused: Boolean = false,
 ) {
     val palette = NeumTheme.colors
     NeumInset(
@@ -938,6 +961,22 @@ private fun DownloadBanner(
                         size = Size(size.width * fraction.coerceIn(0f, 1f), trackHeight),
                         cornerRadius = CornerRadius(trackHeight / 2f),
                     )
+                }
+            }
+            if (onTogglePause != null) {
+                Spacer(Modifier.width(6.dp))
+                NeumCircleButton(
+                    diameter = 30.dp,
+                    onClick = onTogglePause,
+                ) {
+                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = if (paused) Icons.Outlined.PlayArrow else Icons.Outlined.Pause,
+                            contentDescription = if (paused) "Resume download" else "Pause download",
+                            tint = palette.accent,
+                            modifier = Modifier.size(14.dp),
+                        )
+                    }
                 }
             }
             Spacer(Modifier.width(6.dp))
