@@ -10,6 +10,7 @@ import cors from 'cors';
 import { createHealthHandlers } from './routes/health.js';
 import { createItemsRouter } from './routes/items.js';
 import { createUploadRouter } from './routes/upload.js';
+import { createResumableUploadRouter } from './routes/resumableUpload.js';
 import { createStreamRouter } from './routes/stream.js';
 import { createBackupRouter } from './routes/backup.js';
 import { createKeyBackupRouter } from './routes/keyBackup.js';
@@ -105,6 +106,14 @@ export function createApp({ config, store: storeDep, gateway: gatewayDep, tempSt
     auth,
     createRateLimiter({ windowMs: 60_000, max: 60 }),
     createUploadRouter({ uploadService, config, tempStorage }),
+  );
+  // Resumable chunked uploads: many small requests per file, hence the
+  // generous limiter (still only reachable with the bearer secret).
+  app.use(
+    '/uploads',
+    auth,
+    createRateLimiter({ windowMs: 60_000, max: 1800 }),
+    createResumableUploadRouter({ uploadService, config, tempStorage }),
   );
   app.use('/stream', auth, streamLimiter, createStreamRouter({ store, gateway, config }));
 
