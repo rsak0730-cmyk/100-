@@ -40,7 +40,8 @@ upgrade these items to verified.
 - [ ] BLOCKED — Force-stop mid-upload: cacheDir spool cleaned on next
       launch or by OS; no unbounded growth across restarts.
 - Automated substitutes: `SyncPaginationTest`, `NameRestorePlanTest`,
-  `ThumbnailCryptoTest`, server `storeOrdering` + reconcile suites.
+  `ThumbnailCryptoTest`, `SplitGroupsTest`, `MetadataCodecTest`, server
+  `storeOrdering` + reconcile suites.
 
 ## Transfers & storage (Phases 2–3)
 
@@ -49,7 +50,12 @@ upgrade these items to verified.
 - [ ] BLOCKED — 10 simultaneous uploads + 10 downloads; queueing beyond cap.
 - [ ] BLOCKED — Network interruption mid-transfer; force-stop; device
       restart mid-transfer; safe resume/restart behaviour.
-- [ ] BLOCKED — Channel-miss streaming no longer deletes the DB row (B3).
+- [ ] BLOCKED — Channel-miss streaming keeps the DB row (B3): automated
+      regression CI-verified at `873418e` (http + reconcile suites); live
+      multi-channel confirmation still needs a device + Telegram account.
+- [ ] BLOCKED — Room v4 -> v5 migration on a device with existing rows
+      (new part columns nullable; older-APK downgrade remains the designed
+      destructive-cache fallback, metadata re-syncs).
 - [ ] BLOCKED — Slow network / limited storage / battery-restricted
       background behaviour.
 

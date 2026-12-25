@@ -38,13 +38,14 @@ commit's runs complete; do not treat this file as runtime evidence.
 | Feature | Status |
 |---|---|
 | Thumbnail GCM decrypt on display (B1) | IMPLEMENTED | cloud-first Phase 1; `ThumbnailCryptoTest` ×4 |
-| Large-file split send + metadata fields (B2) | PLANNED |
-| Split reassembly in download/viewer/player/SAF (B2) | PLANNED |
-| Channel-aware streaming; stop row deletion on lookup miss (B3) | PLANNED |
+| Large-file split send + metadata fields (B2) | CI VERIFIED | `873418e`: wire `part_index`/`total_parts` (pair-validated, persisted by all stores; Supabase conditional insert) + shared `groupId` in encrypted metadata; backend CI `51793695593`, APK CI `51793695653` |
+| Split reassembly in download (B2) | CI VERIFIED | `873418e`: fail-closed `SplitGroups` resolver, sequential per-part CTR decrypt (`downloadParts`), wired in DownloadViewModel + TransferWorker; `SplitGroupsTest` x9, `MetadataCodecTest` x2 |
+| Split playback in player/viewer (B2 remainder) | DEFERRED | Phase 5: virtual concatenation across per-part IVs; player streams part 1 only until then |
+| Channel-aware streaming; stop row deletion on lookup miss (B3) | CI VERIFIED | `873418e`: item channel resolved for `/stream` + describe; miss answers 410 and keeps the row (reconcile owns deletion); http + reconcile regression tests |
 | Sync pagination >500 (B4) + non-destructive replace | IMPLEMENTED | complete-snapshot-or-nothing; `SyncPaginationTest` ×5; trash preserved |
 | Stable pagination ordering (created_at, id) all stores | IMPLEMENTED | server tests incl. `storeOrdering` ×2 |
 | Batched name-restore + resume refresh + locked-sync guard | IMPLEMENTED | `NameRestorePlanTest` ×3 |
-| Schema drift reconciliation (boot DDL vs schema.sql) | PLANNED |
+| Schema drift reconciliation (boot DDL vs schema.sql) | PLANNED | `part_index`/`total_parts` now in schema.sql (+ idempotent ALTERs); full drift audit still pending |
 | Payload integrity verification (B5/S4) | PLANNED |
 | Legacy-file compatibility + corruption errors | PLANNED |
 

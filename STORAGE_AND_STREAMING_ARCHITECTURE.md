@@ -33,13 +33,17 @@ encrypt file (AES-256-CTR, 16B IV; seekable by counter block) → multipart
 to bridge → bridge spools to its temp dir → Telegram `sendDocument`
 (forceDocument, per-category channel, FloodQueue ≥1200ms gaps) → metadata
 row (PG/PostgREST/file store). Temp copies deleted in `finally`.
-Files >~1.9 GB: split fields exist in schema but send/reassembly are
-broken (old B2) — Phase 3.
+Files >~1.9 GB: split send + download reassembly implemented (`873418e`) —
+wire `part_index`/`total_parts`, a shared `groupId` inside the encrypted
+metadata, and sequential per-part-IV decryption into one plaintext file;
+incomplete groups fail closed. Player-side concatenation is still Phase 5,
+and parts uploaded before linkage existed remain unlinked singles.
 
 ## Download / streaming path (today)
 
-Bridge `/stream/:id` proxies Telegram ranges (channel-aware lookup is
-broken — old B3: ignores `channelForItem`, deletes row + 410 on miss).
+Bridge `/stream/:id` proxies Telegram ranges (channel-aware since `873418e`:
+resolves the item's channel; a miss answers 410 and keeps the row —
+reconcile is the only path that deletes dead rows).
 Client decrypts CTR locally. RemoteImageLoader downloads the **whole**
 ciphertext into RAM (32 MB cap; CTR slices can't decode standalone
 *images* — true for JPEG regardless of crypto). PDF viewer: whole-file

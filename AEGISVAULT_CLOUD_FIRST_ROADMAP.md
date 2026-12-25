@@ -37,7 +37,16 @@ thumbnails were CTR-decrypted GCM blobs (always placeholder).
    download helper; crypto regression tests added.
 ✅ Reconcile hardening: Telegram liveness = message presence (media-shape
    misses no longer delete live rows server-side).
-Gate: automated tests + CI this commit. Runtime matrix: PENDING (no device).
+✅ B3 fixed: `/stream` + describe resolve the item's own channel; a vanished
+   message answers 410 and keeps its row (reconcile owns deletion).
+✅ B2 fixed (send + download): split uploads transmit
+   `part_index`/`total_parts` and share a `groupId` inside encrypted
+   metadata; downloads reassemble part-by-part under per-part IVs and fail
+   closed on incomplete groups. Player concatenation remains Phase 5;
+   parts uploaded before linkage existed stay unlinked singles.
+Gate (`da89d69`, `873418e`): server suite 179/179; Android CI green incl.
+SplitGroups/MetadataCodec tests; `apk-latest` published. Runtime matrix:
+PENDING (no device).
 
 ## Phase 2 — Cloud-first storage architecture — PLANNED
 Bounded caches everywhere; temp-file lifecycle audit closure (upload
@@ -48,7 +57,8 @@ Detail: `STORAGE_AND_STREAMING_ARCHITECTURE.md`.
 ## Phase 3 — Original-quality uploads — PLANNED
 Picker + sharesheet ingest; ≤10 concurrent (adaptive), pause/resume/
 cancel/retry, persistent notifications, history, integrity verify,
-split/reassembly for >1.9 GB (old B2), durable Telegram refs. Source
+split/reassembly for >1.9 GB done in `873418e` (send + download), durable
+Telegram refs. Source
 files never auto-deleted.
 
 ## Phase 4 — Original-quality downloads — PLANNED
