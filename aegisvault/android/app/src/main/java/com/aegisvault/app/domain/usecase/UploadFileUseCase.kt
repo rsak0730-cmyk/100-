@@ -6,8 +6,10 @@ import android.net.Uri
 import android.provider.OpenableColumns
 import android.util.Log
 import com.aegisvault.app.core.crypto.AesCtrEngine
+import com.aegisvault.app.core.crypto.AuthenticatedPayload
 import com.aegisvault.app.core.crypto.AudioMetadataReader
 import com.aegisvault.app.core.crypto.ChunkPlanner
+import com.aegisvault.app.core.crypto.ByteSource
 import com.aegisvault.app.core.crypto.FileByteSource
 import com.aegisvault.app.core.crypto.ExifScrubber
 import com.aegisvault.app.core.crypto.MetadataCodec
@@ -46,7 +48,8 @@ data class ResumeSession(val sessionId: String, val ivHex: String)
  *  1. resolve a real file on disk (content:// URIs are copied to cache)
  *  2. classify by MIME type
  *  3. build an encrypted thumbnail (images/videos only, < 25 KB)
- *  4. stream the file through AES-256-CTR straight into the multipart body
+ *  4. stream the file through the authenticated v2 segment format
+ *     (AES-256-GCM chunks) straight into the multipart body or resumable spool
  *  5. POST /upload, map the response to a domain receipt
  *  6. (optional) offer to delete the original via MediaStore
  */
@@ -150,6 +153,8 @@ class UploadFileUseCase(
         category: VaultCategory,
         sizeBytes: Long,
         audio: com.aegisvault.app.domain.model.AudioMetadata?,
+        contentSha256: String?,
+        fileNonce: ByteArray,
         onProgress: (Progress) -> Unit,
     ): ApiResult<UploadReceipt> {
         val parts = ChunkPlanner.plan(sizeBytes)
@@ -201,22 +206,46 @@ class UploadFileUseCase(
                     durationMs = audio?.durationMs ?: 0L,
                     playlistId = request.playlistId,
                     groupId = groupId,
+                    // Authenticated v2 linkage: this row's segment slice of
+                    // the logical file, cross-checked against the segment
+                    // header on every read.
+                    payloadFormat = "v2",
+                    segmentPlainSizeBytes = part.length,
+                    segmentPlainOffsetBytes = part.offset,
+                    totalPlainSizeBytes = sizeBytes,
                 )
                 val encryptedName = codec.encryptMetadata(metadata)
                 val encryptedTags = codec.encryptTags(request.tags)
 
                 // Resumable chunks first; bridges without /uploads routes
                 // answer 404 on init and fall back to the legacy part upload.
+                // The v2 segment for this part: shared file nonce, part's own
+                // slice recorded in the header (and in the metadata above).
+                val partHeader = AuthenticatedPayload.Header(
+                    fileNonce = fileNonce,
+                    totalPlainSize = sizeBytes,
+                    segmentIndex = part.index,
+                    totalParts = totalParts,
+                    segmentOffset = part.offset,
+                    segmentPlainSize = part.length,
+                    chunkSize = AuthenticatedPayload.DEFAULT_CHUNK_SIZE,
+                )
+                val partHeaderBytes = AuthenticatedPayload.buildHeader(partHeader)
+                val partStoredSize = AuthenticatedPayload.storedSize(part.length)
+
                 val partResult: ApiResult<UploadReceipt> = if (request.resumableUploads) {
                     when (
                         val chunked = uploadRegionResumable(
                             file = file,
-                            aesKey = request.aesKey,
-                            iv = iv,
-                            regionOffset = part.offset,
-                            regionLength = part.length,
+                            regionLength = partStoredSize,
                             existing = existingSession,
                             gate = request.gate,
+                            produceBytes = v2Producer(
+                                request.aesKey, partHeaderBytes, partHeader, part.offset,
+                            ),
+                            plainProgress = { storedOff ->
+                                AuthenticatedPayload.plainBytesForStoredOffset(partHeader, storedOff)
+                            },
                             onSession = { sid ->
                                 rememberSession(request, partKey, ResumeSession(sid, ivHex))
                             },
@@ -246,7 +275,8 @@ class UploadFileUseCase(
                             thumbIvHex = null,
                             partIndex = part.index,
                             totalParts = totalParts,
-                            expectedSize = part.length,
+                            expectedSize = partStoredSize,
+                            contentSha256 = contentSha256,
                             displayName = displayName,
                         )
                         ChunkOutcome.Unsupported -> legacyPartUpload(
@@ -264,6 +294,9 @@ class UploadFileUseCase(
                             ivHex = ivHex,
                             partIndex = part.index,
                             totalParts = totalParts,
+                            totalPlainSizeBytes = sizeBytes,
+                            fileNonce = fileNonce,
+                            contentSha256 = contentSha256,
                             displayName = displayName,
                             onProgress = { overall ->
                                 onProgress(
@@ -296,6 +329,9 @@ class UploadFileUseCase(
                         ivHex = ivHex,
                         partIndex = part.index,
                         totalParts = totalParts,
+                        totalPlainSizeBytes = sizeBytes,
+                        fileNonce = fileNonce,
+                        contentSha256 = contentSha256,
                         displayName = displayName,
                         onProgress = { overall ->
                             onProgress(
@@ -361,10 +397,11 @@ class UploadFileUseCase(
     // The legacy single-shot POST /upload loses everything on a dropped
     // connection. The resumable protocol spools ciphertext server-side chunk
     // by chunk under absolute offsets: after any failure the client polls
-    // the session status and continues from the server's byte count. CTR is
-    // seekable (AesCtrEngine.encryptRange), so chunk N encrypts independently
-    // of how the upload reached it. Old bridges 404 on init -> Unsupported
-    // -> the legacy path below, unchanged.
+    // the session status and continues from the server's byte count. V2
+    // segment encryption is deterministic per chunk (nonces derived from
+    // the file nonce), so any stored range can be re-derived on demand and
+    // a resumed session continues byte-identically (see v2Producer). Old
+    // bridges 404 on init -> Unsupported -> the single-shot path below.
     // ------------------------------------------------------------------
 
     private sealed interface ChunkOutcome {
@@ -442,20 +479,41 @@ class UploadFileUseCase(
         }
     }
 
+    /**
+     * Builds the resumable byte producer for one v2 segment: any stored
+     * range of the segment, re-derived deterministically from the plaintext
+     * source. Encryption is identical on every call, so a resumed session
+     * continues byte-for-byte where the previous attempt spooled to.
+     */
+    private fun v2Producer(
+        aesKey: ByteArray,
+        headerBytes: ByteArray,
+        header: AuthenticatedPayload.Header,
+        segmentPlainOffset: Long,
+    ): (ByteSource, Long, Int) -> ByteArray = { source, storedOffset, length ->
+        AuthenticatedPayload.storedRangeBytes(
+            aesKey = aesKey,
+            headerBytes = headerBytes,
+            header = header,
+            source = source,
+            segmentPlainOffset = segmentPlainOffset,
+            storedOffset = storedOffset,
+            length = length,
+        )
+    }
+
     private suspend fun trySendChunk(
         bearer: String,
         sessionId: String,
-        aesKey: ByteArray,
-        iv: ByteArray,
+        produceBytes: (ByteSource, Long, Int) -> ByteArray,
         source: FileByteSource,
-        fileOffset: Long,
         chunkLen: Int,
         regionOffset: Long,
         regionLength: Long,
     ): ChunkSend {
         val ciphertext = try {
             withContext(Dispatchers.IO) {
-                AesCtrEngine.encryptRange(aesKey, iv, source, fileOffset, chunkLen)
+                produceBytes(source, regionOffset, chunkLen)
             }
         } catch (ce: CancellationException) {
             throw ce
@@ -490,19 +548,21 @@ class UploadFileUseCase(
     }
 
     /**
-     * Pushes one file region through resumable sessions under [iv],
-     * resuming [existing] when the bridge still holds it. [onProgress]
-     * reports absolute bytes within the region; [onSession] fires for every
-     * newly started session so the caller can persist the resume pointer.
+     * Pushes one stored region through resumable sessions, resuming
+     * [existing] when the bridge still holds it. [produceBytes] turns a
+     * stored-range request into bytes; [plainProgress] maps a stored offset
+     * to the plaintext bytes it covers (identity for formats whose stored
+     * and plain sizes coincide). [onProgress] reports plaintext bytes
+     * within the region; [onSession] fires for every newly started session
+     * so the caller can persist the resume pointer.
      */
     private suspend fun uploadRegionResumable(
         file: File,
-        aesKey: ByteArray,
-        iv: ByteArray,
-        regionOffset: Long,
         regionLength: Long,
         existing: ResumeSession?,
         gate: TransferGate?,
+        produceBytes: (ByteSource, Long, Int) -> ByteArray,
+        plainProgress: (storedOffset: Long) -> Long = { it },
         onSession: (sessionId: String) -> Unit,
         onProgress: (regionBytes: Long) -> Unit,
     ): ChunkOutcome {
@@ -515,7 +575,7 @@ class UploadFileUseCase(
                 is Resync.Offset -> {
                     sessionId = existing.sessionId
                     offset = resync.offset
-                    onProgress(offset)
+                    onProgress(plainProgress(offset))
                 }
                 else -> runCatching { api.abortUploadSession(bearer, existing.sessionId) }
             }
@@ -551,10 +611,8 @@ class UploadFileUseCase(
                     val send = trySendChunk(
                         bearer = bearer,
                         sessionId = sessionId!!,
-                        aesKey = aesKey,
-                        iv = iv,
+                        produceBytes = produceBytes,
                         source = source,
-                        fileOffset = regionOffset + offset,
                         chunkLen = chunkLen,
                         regionOffset = offset,
                         regionLength = regionLength,
@@ -563,7 +621,7 @@ class UploadFileUseCase(
                     is ChunkSend.Sent -> {
                         offset = send.received
                         failures = 0
-                        onProgress(offset)
+                        onProgress(plainProgress(offset))
                     }
                     ChunkSend.Gone -> {
                         runCatching { api.abortUploadSession(bearer, sessionId!!) }
@@ -591,7 +649,8 @@ class UploadFileUseCase(
 
     /**
      * Finalizes one resumable region. Integrity-checked exactly like the
-     * legacy path: the stored row's size must equal [expectedSize].
+     * legacy path: the stored row's size must equal [expectedSize] (the
+     * segment's stored/ciphertext size for v2).
      */
     private suspend fun completeResumable(
         sessionId: String,
@@ -606,6 +665,7 @@ class UploadFileUseCase(
         partIndex: Int?,
         totalParts: Int?,
         expectedSize: Long,
+        contentSha256: String? = null,
         displayName: String,
     ): ApiResult<UploadReceipt> {
         val response = api.completeUploadSession(
@@ -622,6 +682,7 @@ class UploadFileUseCase(
             thumbIvHex = thumbIvHex?.let { ByteArrayRequestBody.text(it) },
             partIndex = partIndex?.let { ByteArrayRequestBody.text(it.toString()) },
             totalParts = totalParts?.let { ByteArrayRequestBody.text(it.toString()) },
+            contentSha256 = contentSha256?.let { ByteArrayRequestBody.text(it) },
         )
         val mapped = response.toApiResult { body ->
             UploadReceipt(
@@ -662,9 +723,15 @@ class UploadFileUseCase(
         ivHex: String,
         partIndex: Int,
         totalParts: Int,
+        totalPlainSizeBytes: Long,
+        fileNonce: ByteArray,
+        contentSha256: String?,
         displayName: String,
         onProgress: (overallBytes: Long) -> Unit,
     ): ApiResult<UploadReceipt> {
+        // Single-shot, but still v2: the segment format is opaque to any
+        // bridge, old or new, and the stored size differs from plaintext.
+        val storedSize = AuthenticatedPayload.storedSize(length)
         val filePart = MultipartBody.Part.createFormData(
             name = "file",
             filename = "payload.bin",
@@ -675,6 +742,10 @@ class UploadFileUseCase(
                 offset = offset,
                 length = length,
                 gate = gate,
+                v2FileNonce = fileNonce,
+                v2TotalPlainSizeBytes = totalPlainSizeBytes,
+                v2SegmentIndex = partIndex,
+                v2TotalParts = totalParts,
                 onProgress = { written -> onProgress(offset + written) },
             ),
         )
@@ -687,11 +758,12 @@ class UploadFileUseCase(
             folderId = folderId?.let { ByteArrayRequestBody.text(it) },
             tags = ByteArrayRequestBody.text(encryptedTags),
             mimeType = ByteArrayRequestBody.text(mimeType),
-            sizeBytes = ByteArrayRequestBody.text(length.toString()),
+            sizeBytes = ByteArrayRequestBody.text(storedSize.toString()),
             ivHex = ByteArrayRequestBody.text(ivHex),
             thumbIvHex = null,
             partIndex = ByteArrayRequestBody.text(partIndex.toString()),
             totalParts = ByteArrayRequestBody.text(totalParts.toString()),
+            contentSha256 = contentSha256?.let { ByteArrayRequestBody.text(it) },
         )
         val mapped = response.toApiResult { body ->
             UploadReceipt(
@@ -701,10 +773,10 @@ class UploadFileUseCase(
             )
         }
         if (mapped is ApiResult.Success) {
-            val storedSize = response.body()?.item?.sizeBytes
-            if (storedSize != null && storedSize != length) {
+            val reportedSize = response.body()?.item?.sizeBytes
+            if (reportedSize != null && reportedSize != storedSize) {
                 return ApiResult.Failure(
-                    message = "Server stored $storedSize bytes but $length were sent",
+                    message = "Server stored $reportedSize bytes but $storedSize were sent",
                     code = INTEGRITY_CODE,
                 )
             }
@@ -838,6 +910,8 @@ class UploadFileUseCase(
                     category = category,
                     sizeBytes = plaintextSize,
                     audio = null,
+                    contentSha256 = digest,
+                    fileNonce = AuthenticatedPayload.newFileNonce(),
                     onProgress = onProgress,
                 )
             }
@@ -859,6 +933,22 @@ class UploadFileUseCase(
                 null
             }
 
+            // Authenticated v2 segment identity for this upload. One file
+            // nonce per logical file (shared by every split part above);
+            // per-chunk nonces derive from it deterministically.
+            val fileNonce = AuthenticatedPayload.newFileNonce()
+            val segmentHeader = AuthenticatedPayload.Header(
+                fileNonce = fileNonce,
+                totalPlainSize = plaintextSize,
+                segmentIndex = 0,
+                totalParts = 1,
+                segmentOffset = 0,
+                segmentPlainSize = plaintextSize,
+                chunkSize = AuthenticatedPayload.DEFAULT_CHUNK_SIZE,
+            )
+            val segmentHeaderBytes = AuthenticatedPayload.buildHeader(segmentHeader)
+            val expectedStoredSize = AuthenticatedPayload.storedSize(plaintextSize)
+
             val codec = MetadataCodec(request.metasKey)
             val metadata = MetadataCodec.FileMetadata(
                 name = displayName,
@@ -870,6 +960,10 @@ class UploadFileUseCase(
                 album = audio?.album,
                 durationMs = audio?.durationMs ?: 0L,
                 playlistId = request.playlistId,
+                payloadFormat = "v2",
+                segmentPlainSizeBytes = plaintextSize,
+                segmentPlainOffsetBytes = 0L,
+                totalPlainSizeBytes = plaintextSize,
             )
             val encryptedName = codec.encryptMetadata(metadata)
             val encryptedTags = codec.encryptTags(request.tags)
@@ -893,6 +987,10 @@ class UploadFileUseCase(
                     aesKey = request.aesKey,
                     iv = iv,
                     gate = request.gate,
+                    v2FileNonce = fileNonce,
+                    v2TotalPlainSizeBytes = plaintextSize,
+                    v2SegmentIndex = 0,
+                    v2TotalParts = 1,
                     onProgress = { written ->
                         onProgress(
                             Progress(
@@ -925,21 +1023,23 @@ class UploadFileUseCase(
             val resumableResult: ApiResult<UploadReceipt>? = if (request.resumableUploads) {
                 val existingSession = request.resumeSessions[SINGLE_PART_KEY]
                     ?.takeIf { resumeIv(it) != null }
-                val sessionIv = existingSession?.let { resumeIv(it)!! }
                 when (
                     val chunked = uploadRegionResumable(
                         file = uploadFile,
-                        aesKey = request.aesKey,
-                        iv = sessionIv ?: iv,
-                        regionOffset = 0,
-                        regionLength = plaintextSize,
+                        regionLength = expectedStoredSize,
                         existing = existingSession,
                         gate = request.gate,
+                        produceBytes = v2Producer(
+                            request.aesKey, segmentHeaderBytes, segmentHeader, 0L,
+                        ),
+                        plainProgress = { storedOff ->
+                            AuthenticatedPayload.plainBytesForStoredOffset(segmentHeader, storedOff)
+                        },
                         onSession = { sid ->
                             rememberSession(
                                 request,
                                 SINGLE_PART_KEY,
-                                ResumeSession(sid, VaultCryptoEngine.toHex(sessionIv ?: iv)),
+                                ResumeSession(sid, ivHex),
                             )
                         },
                         onProgress = { regionBytes ->
@@ -968,7 +1068,8 @@ class UploadFileUseCase(
                             thumbIvHex = encryptedThumb?.ivHex,
                             partIndex = null,
                             totalParts = null,
-                            expectedSize = plaintextSize,
+                            expectedSize = expectedStoredSize,
+                            contentSha256 = digest,
                             displayName = displayName,
                         )
                         onProgress(
@@ -1000,12 +1101,13 @@ class UploadFileUseCase(
                 tags = ByteArrayRequestBody.text(encryptedTags),
                 mimeType = ByteArrayRequestBody.text(mimeType),
                 // The server validates this against the multipart part length,
-                // so it must be the scrubbed size that is actually uploaded.
-                sizeBytes = ByteArrayRequestBody.text(plaintextSize.toString()),
+                // so it must be the stored (v2 ciphertext) size uploaded.
+                sizeBytes = ByteArrayRequestBody.text(expectedStoredSize.toString()),
                 ivHex = ByteArrayRequestBody.text(ivHex),
                 thumbIvHex = encryptedThumb?.let { ByteArrayRequestBody.text(it.ivHex) },
                 partIndex = null,
                 totalParts = null,
+                contentSha256 = ByteArrayRequestBody.text(digest),
             )
 
             val mapped = response.toApiResult { body ->
@@ -1016,16 +1118,16 @@ class UploadFileUseCase(
                 )
             }
             // Integrity: the bridge echoes the stored row; its size must be
-            // the plaintext size just encrypted. A mismatch means something
+            // the stored size just encrypted. A mismatch means something
             // between socket and storage mangled the upload — report it
             // instead of filing a corrupt copy as success. (The row does
             // exist server-side; a retry is caught by duplicate detection
             // rather than double-storing.)
             val legacyResult = if (mapped is ApiResult.Success) {
                 val storedSize = response.body()?.item?.sizeBytes
-                if (storedSize != null && storedSize != plaintextSize) {
+                if (storedSize != null && storedSize != expectedStoredSize) {
                     ApiResult.Failure(
-                        message = "Server stored $storedSize bytes but $plaintextSize were sent",
+                        message = "Server stored $storedSize bytes but $expectedStoredSize were sent",
                         code = INTEGRITY_CODE,
                     )
                 } else {

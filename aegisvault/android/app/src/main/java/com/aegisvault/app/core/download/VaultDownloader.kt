@@ -9,7 +9,9 @@ import android.provider.DocumentsContract
 import android.provider.MediaStore
 import android.util.Log
 import com.aegisvault.app.core.crypto.AesCtrEngine
+import com.aegisvault.app.core.crypto.AuthenticatedPayload
 import com.aegisvault.app.core.network.TransferGate
+import com.aegisvault.app.domain.model.PayloadFormat
 import com.aegisvault.app.core.crypto.VaultCryptoEngine
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
@@ -83,12 +85,24 @@ class VaultDownloader(
     /**
      * One ciphertext part of a download: its Telegram message, CTR IV and
      * plaintext length. Whole files are a one-element list (see [download]).
+     *
+     * [sizeBytes] is the stored (ciphertext) length; [plainSizeBytes] is this
+     * segment's plaintext length. They are equal for legacy CTR parts and
+     * differ for authenticated v2 segments (header + chunk tags), whose
+     * decryption verifies every chunk before releasing plaintext.
+     * [channelId]/[itemId] scope the stream URL to the exact row — Telegram
+     * message ids repeat across channels.
      */
     data class PartRef(
         val messageId: Long,
         val ivHex: String,
-        /** Ciphertext length of this part (CTR keeps it equal to plaintext). */
+        /** Stored ciphertext length of this part. */
         val sizeBytes: Long,
+        /** Plaintext length of this part (defaults to the stored length). */
+        val plainSizeBytes: Long = sizeBytes,
+        val format: PayloadFormat = PayloadFormat.LEGACY,
+        val channelId: String? = null,
+        val itemId: String? = null,
     )
 
     /** A file that finished downloading and is visible in Downloads. */
@@ -129,8 +143,14 @@ class VaultDownloader(
         baseUrlProvider: () -> String,
         onProgress: (Progress) -> Unit,
         gate: TransferGate? = null,
+        plainSizeBytes: Long = totalBytes,
+        format: PayloadFormat = PayloadFormat.LEGACY,
+        channelId: String? = null,
+        itemId: String? = null,
     ): Result = downloadParts(
-        parts = listOf(PartRef(messageId, ivHex, totalBytes)),
+        parts = listOf(
+            PartRef(messageId, ivHex, totalBytes, plainSizeBytes, format, channelId, itemId),
+        ),
         aesKey = aesKey,
         fileName = fileName,
         mimeType = mimeType,
@@ -171,7 +191,9 @@ class VaultDownloader(
     ): Result = withContext(Dispatchers.IO) {
         require(aesKey.size == 32) { "AES-256 needs a 32-byte key" }
         require(parts.isNotEmpty()) { "No parts to download" }
-        val grandTotal = parts.sumOf { it.sizeBytes }
+        // Progress and the finishEntry byte count are plaintext totals:
+        // for legacy CTR parts plain == stored, for v2 stored is larger.
+        val grandTotal = parts.sumOf { it.plainSizeBytes }
 
         val safeName = sanitizeFileName(fileName)
         val pending = createPendingEntry(safeName, mimeType)
@@ -184,54 +206,144 @@ class VaultDownloader(
 
             val output = openOutputStream(uri)
                 ?: throw IOException("Could not open $uri for writing")
+            val downloadContext = coroutineContext
             output.use { out ->
+                var segmentPlainOffset = 0L
                 parts.forEachIndexed { position, part ->
-                    val iv = VaultCryptoEngine.fromHex(part.ivHex)
-                    require(iv.size == AesCtrEngine.BLOCK_SIZE) { "Part IV must be 16 bytes" }
-                    val cipher = Cipher.getInstance("AES/CTR/NoPadding").apply {
-                        init(Cipher.DECRYPT_MODE, SecretKeySpec(aesKey, "AES"), IvParameterSpec(iv))
-                    }
-
                     val request = Request.Builder()
-                        .url("${baseUrlProvider().trimEnd('/')}/stream/${part.messageId}")
+                        .url(streamUrl(baseUrlProvider(), part))
                         .header("Authorization", bearerProvider())
                         .header("Accept-Encoding", "identity")
                         .build()
 
-                    var partWritten = 0L
-                    httpClient.newCall(request).execute().use { resp ->
+                    val resp = httpClient.newCall(request).execute()
+                    resp.use {
                         if (!resp.isSuccessful) {
                             val where = if (parts.size > 1) " on part ${position + 1}/${parts.size}" else ""
                             throw IOException("Stream failed with HTTP ${resp.code}$where")
                         }
                         val body = resp.body ?: throw IOException("Empty response body")
                         val declared = body.contentLength().takeIf { it > 0 }
-                        partWritten = pump(
-                            cipher = cipher,
-                            input = body.byteStream(),
-                            output = out,
-                            baseWritten = writtenBytes,
-                            grandTotal = grandTotal,
-                            isLastPart = position == parts.lastIndex,
-                            fileName = safeName,
-                            onProgress = onProgress,
-                            gate = gate,
-                        )
-                        // A short read means the connection dropped mid-part.
-                        // Succeeding here would hand the user a file whose tail
-                        // is simply missing, in CTR indistinguishable from a
-                        // corrupt file. The declared length wins when the
-                        // server sent one (it is the length Telegram actually
-                        // holds); otherwise the part's recorded size is the
-                        // check. Either way the whole download fails, never
-                        // just the rest of the file.
-                        val expected = declared ?: part.sizeBytes
-                        if (expected > 0 && partWritten != expected) {
-                            val where = if (parts.size > 1) "part ${position + 1}/${parts.size}: " else ""
-                            throw IOException("Truncated download: ${where}got $partWritten of $expected bytes")
+
+                        val partWritten = when (part.format) {
+                            PayloadFormat.LEGACY -> {
+                                val iv = VaultCryptoEngine.fromHex(part.ivHex)
+                                require(iv.size == AesCtrEngine.BLOCK_SIZE) { "Part IV must be 16 bytes" }
+                                val cipher = Cipher.getInstance("AES/CTR/NoPadding").apply {
+                                    init(Cipher.DECRYPT_MODE, SecretKeySpec(aesKey, "AES"), IvParameterSpec(iv))
+                                }
+                                val pumped = pump(
+                                    cipher = cipher,
+                                    input = body.byteStream(),
+                                    output = out,
+                                    baseWritten = writtenBytes,
+                                    grandTotal = grandTotal,
+                                    isLastPart = position == parts.lastIndex,
+                                    fileName = safeName,
+                                    onProgress = onProgress,
+                                    gate = gate,
+                                )
+                                // A short read means the connection dropped mid-part.
+                                // Succeeding here would hand the user a file whose tail
+                                // is simply missing, in CTR indistinguishable from a
+                                // corrupt file. The declared length wins when the
+                                // server sent one (it is the length Telegram actually
+                                // holds); otherwise the part's recorded size is the
+                                // check. Either way the whole download fails, never
+                                // just the rest of the file.
+                                val expected = declared ?: part.sizeBytes
+                                if (expected > 0 && pumped != expected) {
+                                    val where = if (parts.size > 1) "part ${position + 1}/${parts.size}: " else ""
+                                    throw IOException("Truncated download: ${where}got $pumped of $expected bytes")
+                                }
+                                pumped
+                            }
+
+                            PayloadFormat.V2 -> {
+                                // The stored size Telegram holds must be the
+                                // recorded segment size before any plaintext
+                                // is trusted; chunk tags then authenticate
+                                // the content itself (decryptSegment throws
+                                // without releasing unverified bytes).
+                                if (declared != null && declared != part.sizeBytes) {
+                                    val where = if (parts.size > 1) "part ${position + 1}/${parts.size}: " else ""
+                                    throw IOException(
+                                        "${where}stored size $declared does not match the recorded ${part.sizeBytes}",
+                                    )
+                                }
+                                var plainWritten = 0L
+                                val counting = object : OutputStream() {
+                                    override fun write(b: Int) {
+                                        out.write(b)
+                                        plainWritten++
+                                    }
+
+                                    override fun write(b: ByteArray, off: Int, len: Int) {
+                                        out.write(b, off, len)
+                                        plainWritten += len
+                                    }
+
+                                    override fun flush() = out.flush()
+                                }
+                                var windowStart = System.currentTimeMillis()
+                                var windowBytes = 0L
+                                var smoothed = 0L
+                                fun report(final: Boolean) {
+                                    val total = writtenBytes + plainWritten
+                                    onProgress(
+                                        Progress(
+                                            bytesWritten = total,
+                                            totalBytes = if (grandTotal > 0) grandTotal else total,
+                                            fraction = when {
+                                                grandTotal > 0 ->
+                                                    (total.toFloat() / grandTotal).coerceIn(0f, 1f)
+                                                final && position == parts.lastIndex -> 1f
+                                                else -> 0f
+                                            },
+                                            bytesPerSecond = smoothed,
+                                            fileName = safeName,
+                                            etaSeconds = if (smoothed > 0L && grandTotal > total) {
+                                                (grandTotal - total) / smoothed
+                                            } else {
+                                                -1L
+                                            },
+                                        ),
+                                    )
+                                }
+                                val written = AuthenticatedPayload.decryptSegment(
+                                    input = body.byteStream(),
+                                    aesKey = aesKey,
+                                    expectedSegmentIndex = position,
+                                    expectedTotalParts = parts.size,
+                                    expectedSegmentOffset = segmentPlainOffset,
+                                    expectedSegmentPlainSize = part.plainSizeBytes,
+                                    expectedTotalPlainSize = grandTotal,
+                                    output = counting,
+                                    onChunkPlain = { chunkBytes ->
+                                        downloadContext.ensureActive()
+                                        gate?.awaitOpen()
+                                        gate?.acquireBandwidth(chunkBytes.toLong())
+                                        windowBytes += chunkBytes
+                                        val now = System.currentTimeMillis()
+                                        val elapsed = now - windowStart
+                                        if (elapsed >= SPEED_WINDOW_MS) {
+                                            val instant = (windowBytes * 1000L) /
+                                                elapsed.coerceAtLeast(1L)
+                                            smoothed = if (smoothed == 0L) instant
+                                            else (smoothed * 2 + instant) / 3
+                                            windowStart = now
+                                            windowBytes = 0L
+                                            report(final = false)
+                                        }
+                                    },
+                                )
+                                report(final = true)
+                                written
+                            }
                         }
+                        writtenBytes += partWritten
                     }
-                    writtenBytes += partWritten
+                    segmentPlainOffset += part.plainSizeBytes
                 }
             }
 
@@ -243,6 +355,19 @@ class VaultDownloader(
             if (t is kotlinx.coroutines.CancellationException) throw t
             Log.e(TAG, "download failed for $safeName", t)
             throw t
+        }
+    }
+
+    /** Row-scoped stream URL: item/channel disambiguate repeated message ids. */
+    private fun streamUrl(baseUrl: String, part: PartRef): String {
+        val base = baseUrl.trimEnd('/')
+        val query = mutableListOf<String>()
+        part.itemId?.let { query += "item_id=${Uri.encode(it)}" }
+        part.channelId?.let { query += "channel_id=${Uri.encode(it)}" }
+        return if (query.isEmpty()) {
+            "$base/stream/${part.messageId}"
+        } else {
+            "$base/stream/${part.messageId}?${query.joinToString("&")}"
         }
     }
 

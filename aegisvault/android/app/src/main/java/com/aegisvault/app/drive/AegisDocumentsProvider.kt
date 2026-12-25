@@ -13,11 +13,15 @@ import android.provider.DocumentsContract.Root
 import android.provider.DocumentsProvider
 import android.util.Log
 import com.aegisvault.app.AegisVaultApplication
+import com.aegisvault.app.core.crypto.AuthenticatedPayload
 import com.aegisvault.app.core.media.FileSignatureAnalyzer
 import com.aegisvault.app.core.media.FileSignatureAnalyzer.SmartFolder
 import com.aegisvault.app.data.local.FolderEntity
 import com.aegisvault.app.data.local.VaultItemEntity
 import com.aegisvault.app.di.AppContainer
+import com.aegisvault.app.core.player.streamUrlFor
+import com.aegisvault.app.domain.model.PayloadFormat
+import com.aegisvault.app.domain.model.PayloadLayout
 import kotlinx.coroutines.runBlocking
 import java.io.File
 import java.io.FileNotFoundException
@@ -259,11 +263,14 @@ class AegisDocumentsProvider : DocumentsProvider() {
     }
 
     /**
-     * Streams the ciphertext from `/stream` and writes decrypted bytes.
+     * Streams the ciphertext from `/stream` and writes decrypted bytes,
+     * segment by segment for split uploads.
      *
-     * Uses the same endpoint and Range semantics as the in-app player, so the
-     * provider needs no second decryption implementation and inherits the
-     * server's byte-range behaviour for free.
+     * The group resolves fail-closed (an incomplete split errors the pipe
+     * rather than truncating the handed-out file). Legacy CTR segments pump
+     * through the shared engine; v2 segments authenticate chunk by chunk
+     * before any plaintext reaches the consumer. Runs on the pipe thread,
+     * so the blocking group resolution (`runBlocking`) is safe here.
      */
     private fun streamDecrypted(
         entity: VaultItemEntity,
@@ -272,30 +279,58 @@ class AegisDocumentsProvider : DocumentsProvider() {
         aesKey: ByteArray,
         output: OutputStream,
     ) {
-        val request = okhttp3.Request.Builder()
-            .url("$baseUrl/stream/${entity.tgMessageId}")
-            .header("Authorization", bearer)
-            .header("Range", "bytes=0-${entity.sizeBytes - 1}")
-            .header("Accept-Encoding", "identity")
-            .build()
+        val parts = runBlocking { container.repository.splitGroupForId(entity.id) }
+            .map { it.payloadPart() }
+        val totalPlain = PayloadLayout.totalPlainSize(parts)
+        var segmentOffset = 0L
+        parts.forEachIndexed { index, part ->
+            val request = okhttp3.Request.Builder()
+                .url(streamUrlFor(baseUrl, part))
+                .header("Authorization", bearer)
+                .header("Range", "bytes=0-${part.storedSizeBytes - 1}")
+                .header("Accept-Encoding", "identity")
+                .build()
 
-        container.httpClient.newCall(request).execute().use { response ->
-            if (!response.isSuccessful) {
-                throw java.io.IOException("HTTP ${response.code} while reading ${entity.id}")
+            container.httpClient.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) {
+                    throw java.io.IOException(
+                        "HTTP ${response.code} while reading ${entity.id} " +
+                            "(part ${index + 1}/${parts.size})",
+                    )
+                }
+                val body = response.body ?: throw java.io.IOException("empty stream body")
+                when (part.format) {
+                    PayloadFormat.LEGACY -> {
+                        val iv = com.aegisvault.app.core.crypto.VaultCryptoEngine.fromHex(part.ivHex)
+                        // The engine pumps ciphertext -> plaintext through fixed
+                        // buffers and clears them on the way out, so no
+                        // plaintext array outlives the call.
+                        com.aegisvault.app.core.crypto.AesCtrEngine.decrypt(
+                            key = aesKey,
+                            iv = iv,
+                            input = body.byteStream(),
+                            output = output,
+                            bufferSize = BUFFER_BYTES,
+                        )
+                    }
+
+                    PayloadFormat.V2 -> {
+                        AuthenticatedPayload.decryptSegment(
+                            input = body.byteStream(),
+                            aesKey = aesKey,
+                            expectedSegmentIndex = index,
+                            expectedTotalParts = parts.size,
+                            expectedSegmentOffset = segmentOffset,
+                            expectedSegmentPlainSize = part.plainSizeBytes,
+                            expectedTotalPlainSize = totalPlain,
+                            output = output,
+                        )
+                    }
+                }
             }
-            val body = response.body ?: throw java.io.IOException("empty stream body")
-            val iv = com.aegisvault.app.core.crypto.VaultCryptoEngine.fromHex(entity.ivHex)
-            // The engine pumps ciphertext -> plaintext through fixed buffers and
-            // clears them on the way out, so no plaintext array outlives the call.
-            com.aegisvault.app.core.crypto.AesCtrEngine.decrypt(
-                key = aesKey,
-                iv = iv,
-                input = body.byteStream(),
-                output = output,
-                bufferSize = BUFFER_BYTES,
-            )
-            output.flush()
+            segmentOffset += part.plainSizeBytes
         }
+        output.flush()
     }
 
     // ------------------------------------------------------------------
@@ -324,7 +359,19 @@ class AegisDocumentsProvider : DocumentsProvider() {
             ?: throw FileNotFoundException("AegisVault is locked")
 
         val request = okhttp3.Request.Builder()
-            .url("${container.settings.normalizedBaseUrl().trimEnd('/')}/stream/$thumbMessageId")
+            .url(
+                streamUrlFor(
+                    container.settings.normalizedBaseUrl(),
+                    com.aegisvault.app.domain.model.PayloadPart(
+                        itemId = entity.id,
+                        channelId = entity.channelId,
+                        messageId = thumbMessageId,
+                        ivHex = "",
+                        storedSizeBytes = 0,
+                        plainSizeBytes = 0,
+                    ),
+                ),
+            )
             .header("Authorization", "Bearer ${container.settings.apiSecret}")
             .header("Accept-Encoding", "identity")
             .build()
@@ -333,11 +380,11 @@ class AegisDocumentsProvider : DocumentsProvider() {
             if (!response.isSuccessful) throw FileNotFoundException("thumbnail HTTP ${response.code}")
             response.body?.bytes() ?: throw FileNotFoundException("empty thumbnail")
         }
-        val plain = com.aegisvault.app.core.crypto.AesCtrEngine.decryptBytes(
-            keys.aesKey,
-            com.aegisvault.app.core.crypto.VaultCryptoEngine.fromHex(thumbIv),
-            bytes,
-        )
+        // Thumbnails are AES-GCM-sealed (ThumbnailFactory), not CTR payloads:
+        // decrypting them as CTR (the old code) produced garbage JPEGs.
+        val plain = com.aegisvault.app.core.crypto.ThumbnailFactory
+            .decryptThumbnail(keys.aesKey, thumbIv, bytes)
+            ?: throw FileNotFoundException("thumbnail decryption failed for ${entity.id}")
         bytes.fill(0)
 
         // Write to an already-unlinked file: the filesystem entry never has a

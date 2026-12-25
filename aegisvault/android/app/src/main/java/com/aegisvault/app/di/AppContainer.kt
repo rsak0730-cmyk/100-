@@ -302,7 +302,15 @@ class AppContainer(context: Context) {
                     val parts = repository.splitGroupOf(job.item)
                     val result = downloader.downloadParts(
                         parts = parts.map { part ->
-                            VaultDownloader.PartRef(part.tgMessageId, part.ivHex, part.sizeBytes)
+                            VaultDownloader.PartRef(
+                                messageId = part.tgMessageId,
+                                ivHex = part.ivHex,
+                                sizeBytes = part.sizeBytes,
+                                plainSizeBytes = part.effectivePlainSizeBytes,
+                                format = part.payloadFormat,
+                                channelId = part.channelId,
+                                itemId = part.id,
+                            )
                         },
                         aesKey = job.aesKey,
                         fileName = job.item.displayName,
@@ -673,6 +681,7 @@ class AppContainer(context: Context) {
             thumbKeyProvider = { session.keysOrNull()?.aesKey },
             positionProvider = { id -> settings.playbackPosition(id)?.positionMs ?: 0L },
             positionSaver = { id, pos, dur -> settings.savePlaybackPosition(id, pos, dur) },
+            splitGroupOf = { item -> repository.splitGroupOf(item) },
         )
     }
 

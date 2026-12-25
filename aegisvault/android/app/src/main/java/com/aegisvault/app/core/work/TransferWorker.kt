@@ -97,10 +97,29 @@ class TransferWorker(
             // throws IllegalStateException and fails the work (below) rather
             // than writing a truncated file that looks complete.
             val partRefs = if (entity.groupId == null && entity.partIndex == null) {
-                listOf(VaultDownloader.PartRef(entity.tgMessageId, entity.ivHex, entity.sizeBytes))
+                listOf(
+                    VaultDownloader.PartRef(
+                        messageId = entity.tgMessageId,
+                        ivHex = entity.ivHex,
+                        sizeBytes = entity.sizeBytes,
+                        plainSizeBytes = entity.plainSizeBytes ?: entity.sizeBytes,
+                        format = com.aegisvault.app.domain.model.PayloadFormat
+                            .fromWire(entity.payloadFormat),
+                        channelId = entity.channelId,
+                        itemId = entity.id,
+                    ),
+                )
             } else {
                 container.repository.splitGroupForId(entity.id).map { part ->
-                    VaultDownloader.PartRef(part.tgMessageId, part.ivHex, part.sizeBytes)
+                    VaultDownloader.PartRef(
+                        messageId = part.tgMessageId,
+                        ivHex = part.ivHex,
+                        sizeBytes = part.sizeBytes,
+                        plainSizeBytes = part.effectivePlainSizeBytes,
+                        format = part.payloadFormat,
+                        channelId = part.channelId,
+                        itemId = part.id,
+                    )
                 }
             }
             val result = downloader.downloadParts(

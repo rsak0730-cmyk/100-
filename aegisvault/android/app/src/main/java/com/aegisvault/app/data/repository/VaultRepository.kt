@@ -13,6 +13,7 @@ import com.aegisvault.app.data.prefs.SecureSettings
 import com.aegisvault.app.data.remote.VaultApi
 import com.aegisvault.app.data.remote.dto.PatchItemRequest
 import com.aegisvault.app.data.remote.dto.VaultItemDto
+import com.aegisvault.app.domain.model.PayloadFormat
 import com.aegisvault.app.domain.model.SplitGroups
 import com.aegisvault.app.domain.model.VaultCategory
 import com.aegisvault.app.domain.model.VaultFolder
@@ -184,36 +185,128 @@ class VaultRepository(
         if (codec == null) {
             return@withContext ApiResult.Failure("Vault is locked", status = 423)
         }
-        val fetched = runCatching {
-            val bearer = bearerProvider()
-            val live = collectPaged(SYNC_PAGE_SIZE) { offset ->
-                pageItems(bearer, offset, trashed = false)
+        val bearer = bearerProvider()
+        try {
+            val cursor = settings.syncCursor()
+            val applied = if (cursor == null || dao.countItems() == 0) {
+                syncFullSnapshot(bearer)
+            } else {
+                syncIncremental(bearer, cursor.first, cursor.second)
             }
-            val trashed = collectPaged(SYNC_PAGE_SIZE) { offset ->
-                pageItems(bearer, offset, trashed = true)
-            }
-            val byId = LinkedHashMap<String, VaultItemEntity>()
-            for (dto in live) dtoToEntity(dto)?.let { byId[it.id] = it }
-            for (dto in trashed) dtoToEntity(dto)?.let { byId[it.id] = it.copy(isTrashed = true) }
-            byId.values.toList()
-        }
-        when {
-            fetched.isFailure -> ApiResult.Failure(
-                message = fetched.exceptionOrNull()?.message ?: "Sync failed",
-                cause = fetched.exceptionOrNull(),
+            settings.markSynced(System.currentTimeMillis())
+            // Flush offline metadata edits now that the server copy is
+            // current. They were kept out of the sync writes above
+            // (PENDING_METADATA); a failure here leaves them queued.
+            runCatching { flushPendingMetadata() }
+            // The list is already on screen; now let the bridge drop anything that was deleted
+            // from the Telegram channel, so it disappears here instead of failing on every open.
+            reconcileIfDue()
+            ApiResult.Success(applied)
+        } catch (ce: kotlinx.coroutines.CancellationException) {
+            throw ce
+        } catch (failure: Throwable) {
+            ApiResult.Failure(
+                message = failure.message ?: "Sync failed",
+                cause = failure,
             )
-
-            else -> {
-                val rows = fetched.getOrThrow()
-                dao.replaceSynced(rows)
-                settings.markSynced(System.currentTimeMillis())
-                // The list is already on screen; now let the bridge drop anything that was deleted
-                // from the Telegram channel, so it disappears here instead of failing on every open.
-                reconcileIfDue()
-                ApiResult.Success(rows.size)
-            }
         }
     }
+
+    /**
+     * Full-snapshot sync: drains every live+trashed page before writing
+     * anything ([VaultDao.replaceSynced] deletes rows absent from the
+     * snapshot, so a partial page must never be applied), then seeds the
+     * incremental cursor with a small overlap window before the snapshot
+     * started — changes that landed mid-snapshot are re-fetched next time
+     * and applied idempotently.
+     */
+    private suspend fun syncFullSnapshot(bearer: String): Int {
+        val startedAt = System.currentTimeMillis()
+        val live = collectPaged(SYNC_PAGE_SIZE) { offset ->
+            pageItems(bearer, offset, trashed = false)
+        }
+        val trashed = collectPaged(SYNC_PAGE_SIZE) { offset ->
+            pageItems(bearer, offset, trashed = true)
+        }
+        val byId = LinkedHashMap<String, VaultItemEntity>()
+        for (dto in live) dtoToEntity(dto)?.let { byId[it.id] = it }
+        for (dto in trashed) dtoToEntity(dto)?.let { byId[it.id] = it.copy(isTrashed = true) }
+        val rows = byId.values.toList()
+        dao.replaceSynced(rows)
+        settings.setSyncCursor(startedAt - SYNC_OVERLAP_MS, "")
+        return rows.size
+    }
+
+    /**
+     * Incremental sync over `GET /items/changes`: applies each page
+     * atomically (upserts + tombstone deletes, never clobbering pending
+     * metadata), and only persists the cursor after the feed is fully
+     * drained. A failure mid-drain therefore replays the same entries next
+     * sync — `applySyncPage` upserts are idempotent. The stored cursor is
+     * rewound by [SYNC_OVERLAP_MS] with an empty id (the server's overlap
+     * window) so same-millisecond inserts and small clock skews cannot
+     * fall between pages. Bridges predating the feed (404/501) fall back
+     * to a full snapshot.
+     */
+    private suspend fun syncIncremental(bearer: String, afterMs: Long, afterId: String): Int {
+        var cursorMs = afterMs
+        var cursorId = afterId
+        var lastEntryMs: Long? = null
+        var applied = 0
+        var pages = 0
+        while (true) {
+            if (++pages > MAX_SYNC_PAGES) {
+                throw IOException("Change feed did not terminate after $MAX_SYNC_PAGES pages")
+            }
+            val response = api.changes(
+                bearer = bearer,
+                after = Instant.ofEpochMilli(cursorMs).toString(),
+                afterId = cursorId,
+                limit = SYNC_PAGE_SIZE,
+            )
+            if (!response.isSuccessful) {
+                if (response.code() == 404 || response.code() == 501) {
+                    settings.clearSyncCursor()
+                    return syncFullSnapshot(bearer)
+                }
+                throw IOException("changes sync failed: HTTP ${response.code()}")
+            }
+            val body = response.body()
+                ?: throw IOException("changes sync returned no body")
+            val upserts = body.changes
+                .filter { !it.deleted }
+                .mapNotNull { dtoToEntity(it.toItemDto()) }
+            val deletes = body.changes.filter { it.deleted }.map { it.id }
+            if (upserts.isNotEmpty() || deletes.isNotEmpty()) {
+                dao.applySyncPage(upserts, deletes)
+            }
+            applied += body.changes.size
+            body.changes.lastOrNull()?.let { last ->
+                strictEpochMs(last.changedAt ?: last.updatedAt)?.let { lastEntryMs = it }
+            }
+            val nextMs = strictEpochMs(body.nextCursor?.updatedAt)
+            if (!body.hasMore) {
+                if (nextMs != null) {
+                    cursorMs = nextMs
+                    cursorId = body.nextCursor?.id.orEmpty()
+                }
+                break
+            }
+            if (nextMs == null) {
+                throw IOException("Change feed reported more results without a cursor")
+            }
+            cursorMs = nextMs
+            cursorId = body.nextCursor?.id.orEmpty()
+        }
+        // Rewind only from an entry actually applied this sync; an empty
+        // drain leaves the stored cursor exactly where it was.
+        lastEntryMs?.let { settings.setSyncCursor(it - SYNC_OVERLAP_MS, "") }
+        return applied
+    }
+
+    /** Strict ISO-8601 parse for cursors: garbage must never become "now". */
+    private fun strictEpochMs(value: String?): Long? =
+        value?.let { runCatching { Instant.parse(it).toEpochMilli() }.getOrNull() }
 
     private suspend fun pageItems(
         bearer: String,
@@ -300,7 +393,6 @@ class VaultRepository(
         val codecRef = codec ?: return@withContext ApiResult.Failure("Vault is locked")
 
         val name = displayName ?: current.displayName
-        val encryptedName = if (displayName != null) codecRef.encryptName(name) else current.encryptedName
         val nextTags = tags ?: decryptTagsOf(current)
         val nextCategory = category ?: VaultCategory.fromWire(current.category)
         val nextFolderId = when (folderChange) {
@@ -309,38 +401,114 @@ class VaultRepository(
             is FolderChange.To -> folderChange.folderId
         }
 
+        // Persist the optimistic edit FIRST, marked PENDING_METADATA: the UI
+        // reflects it immediately, incremental sync will not overwrite it
+        // with the server's older copy, and if the process dies mid-push the
+        // row stays queued for the next sync's flush. (Marking it SYNCED on
+        // failure, as the old code did, silently lost offline edits.)
+        val optimistic = current.copy(
+            displayName = name,
+            category = nextCategory.name,
+            folderId = nextFolderId,
+            tags = gson.toJson(nextTags),
+            updatedAt = System.currentTimeMillis(),
+            syncState = SyncState.PENDING_METADATA,
+        )
+        dao.upsert(optimistic)
+
+        if (pushMetadata(optimistic, codecRef)) {
+            ApiResult.Success(Unit)
+        } else {
+            ApiResult.Failure(
+                "Couldn't reach the server — the change is saved on this " +
+                    "device and will sync when the connection returns.",
+            )
+        }
+    }
+
+    /**
+     * Pushes every locally pending metadata edit to the server, oldest
+     * first by list order. Stops at the first failure (offline, locked,
+     * 5xx) so a dead connection is not hammered per row; the rest stay
+     * pending for the next sync. Called at the end of a successful sync.
+     *
+     * @return how many edits the server accepted
+     */
+    private suspend fun flushPendingMetadata(): Int {
+        if (decoy) return 0
+        val codecRef = codec ?: return 0
+        val pending = dao.pendingBySyncState(SyncState.PENDING_METADATA)
+        var flushed = 0
+        for (entity in pending) {
+            if (!pushMetadata(entity, codecRef)) break
+            flushed++
+        }
+        return flushed
+    }
+
+    /**
+     * Sends one row's current local metadata to the server. On success the
+     * server-echoed row replaces the local one (SYNCED again); on failure
+     * the local row is left untouched (still PENDING_METADATA).
+     */
+    private suspend fun pushMetadata(entity: VaultItemEntity, codecRef: MetadataCodec): Boolean {
+        val tags = decryptTagsOf(entity)
         val result = safeApiCall {
             api.patchItem(
                 bearerProvider(),
-                id,
+                entity.id,
                 PatchItemRequest(
-                    encryptedName = encryptedName,
-                    category = nextCategory.name,
-                    folderId = nextFolderId,
-                    tags = nextTags.ifEmpty { null },
+                    encryptedName = buildMetadataBlob(codecRef, entity),
+                    category = entity.category,
+                    folderId = entity.folderId,
+                    // Tags travel as the single encrypted `tags:v1:` element,
+                    // never plaintext (the old code leaked them in clear).
+                    tags = if (tags.isEmpty()) null else listOf(codecRef.encryptTags(tags)),
                 ),
             ).toApiResult { response ->
-                val entity = dtoToEntity(response.item) ?: error("Malformed item after patch")
-                dao.upsert(entity)
+                val fresh = dtoToEntity(response.item) ?: error("Malformed item after patch")
+                dao.upsert(fresh)
             }
         }
+        return result is ApiResult.Success
+    }
 
-        // Even if the network call fails we persist the optimistic change so the
-        // UI stays usable offline; the next sync reconciles the server state.
-        if (result is ApiResult.Failure) {
-            dao.upsert(
-                current.copy(
-                    displayName = name,
-                    encryptedName = encryptedName,
-                    category = nextCategory.name,
-                    folderId = nextFolderId,
-                    tags = gson.toJson(nextTags),
-                    updatedAt = System.currentTimeMillis(),
-                    syncState = SyncState.SYNCED,
-                ),
-            )
-        }
-        result
+    /**
+     * Rebuilds the full metadata blob for [entity]'s current local values.
+     *
+     * The previous blob is decrypted first so fields this edit does not
+     * touch — artist/album/duration/playlist/groupId and the v2 payload
+     * linkage — survive the rewrite byte-for-byte in meaning. (The old
+     * patch path encrypted a name-only blob, silently discarding all of
+     * them.) Any field the old blob cannot supply falls back to the Room
+     * columns, which carry the same projections.
+     */
+    private fun buildMetadataBlob(codecRef: MetadataCodec, entity: VaultItemEntity): String {
+        val base = codecRef.decryptMetadata(entity.encryptedName)
+        val tags = decryptTagsOf(entity)
+        val metadata = MetadataCodec.FileMetadata(
+            name = entity.displayName,
+            tags = tags,
+            folderId = entity.folderId,
+            plainSizeBytes = base?.plainSizeBytes?.takeIf { it > 0 }
+                ?: entity.totalPlainSizeBytes
+                ?: entity.plainSizeBytes
+                ?: entity.sizeBytes,
+            integrityTagHex = base?.integrityTagHex,
+            createdAtEpochMs = base?.createdAtEpochMs?.takeIf { it > 0 } ?: entity.createdAt,
+            artist = base?.artist ?: entity.artist,
+            album = base?.album ?: entity.album,
+            durationMs = base?.durationMs?.takeIf { it > 0 } ?: entity.durationMs,
+            playlistId = base?.playlistId ?: entity.playlistId,
+            groupId = base?.groupId ?: entity.groupId,
+            payloadFormat = base?.payloadFormat ?: entity.payloadFormat,
+            segmentPlainSizeBytes = base?.segmentPlainSizeBytes ?: entity.plainSizeBytes,
+            segmentPlainOffsetBytes = base?.segmentPlainOffsetBytes,
+            totalPlainSizeBytes = base?.totalPlainSizeBytes
+                ?: entity.totalPlainSizeBytes
+                ?: entity.plainSizeBytes,
+        )
+        return codecRef.encryptMetadata(metadata)
     }
 
     // ------------------------------------------------------------------
@@ -523,6 +691,29 @@ class VaultRepository(
         runCatching { gson.fromJson(entity.tags, Array<String>::class.java)?.toList() ?: emptyList() }
             .getOrDefault(emptyList())
 
+    /**
+     * Decrypts the wire tag list into the plaintext list stored locally.
+     * A single `tags:v1:` element is the encrypted whole list; anything
+     * else is legacy plaintext. Decryption failure yields the metadata
+     * tags (the blob carries the same list) rather than the ciphertext.
+     */
+    private fun plainTagsFromWire(
+        wire: List<String>?,
+        metadataTags: List<String>?,
+        codecRef: MetadataCodec?,
+    ): List<String> {
+        val list = wire.orEmpty()
+        if (list.isEmpty()) return metadataTags.orEmpty()
+        val single = list.singleOrNull()
+        if (single != null && single.startsWith("tags:")) {
+            val decrypted = codecRef?.let {
+                runCatching { it.decryptTags(single) }.getOrNull()
+            }
+            return decrypted ?: metadataTags.orEmpty()
+        }
+        return list
+    }
+
     private fun dtoToEntity(dto: VaultItemDto): VaultItemEntity? {
         val codecRef = codec
         // The metadata blob carries the display name plus, for audio, the tags
@@ -544,7 +735,14 @@ class VaultRepository(
             tgMessageId = dto.tgMessageId,
             thumbMessageId = dto.thumbMessageId,
             folderId = dto.folderId,
-            tags = gson.toJson(dto.tags.orEmpty()),
+            // Wire tags are either plaintext (very old rows / the legacy
+            // patch bug) or one opaque `tags:v1:` element; the local column
+            // always stores the decrypted list so toDomain/tags queries see
+            // real names ("favorite" included). Metadata tags are the
+            // fallback for rows whose wire list is empty.
+            tags = gson.toJson(
+                plainTagsFromWire(dto.tags, metadata?.tags, codecRef),
+            ),
             createdAt = parseTimestamp(dto.createdAt),
             updatedAt = parseTimestamp(dto.updatedAt ?: dto.createdAt),
             syncState = SyncState.SYNCED,
@@ -555,6 +753,15 @@ class VaultRepository(
             partIndex = dto.partIndex,
             totalParts = dto.totalParts,
             groupId = metadata?.groupId,
+            // Authenticated-payload linkage: format + this segment's plain
+            // size from the encrypted metadata (null on legacy rows), the
+            // channel from the wire row, the content hash for dup probes.
+            payloadFormat = metadata?.payloadFormat,
+            plainSizeBytes = metadata?.segmentPlainSizeBytes,
+            channelId = dto.channelId,
+            totalPlainSizeBytes = metadata?.totalPlainSizeBytes
+                ?: metadata?.segmentPlainSizeBytes,
+            contentSha256 = dto.contentSha256,
         )
     }
 
@@ -582,6 +789,9 @@ class VaultRepository(
             partIndex = entity.partIndex,
             totalParts = entity.totalParts,
             groupId = entity.groupId,
+            payloadFormat = PayloadFormat.fromWire(entity.payloadFormat),
+            plainSizeBytes = entity.plainSizeBytes,
+            channelId = entity.channelId,
         )
     }
 
@@ -600,6 +810,12 @@ class VaultRepository(
 
         /** Server page size for full-snapshot sync (matches the bridge MAX_LIMIT). */
         private const val SYNC_PAGE_SIZE = 500
+
+        /** Cursor rewind applied after a drained incremental sync (overlap window). */
+        private const val SYNC_OVERLAP_MS = 120_000L
+
+        /** Hard stop for a single incremental drain (10k pages x 500 = 5M entries). */
+        private const val MAX_SYNC_PAGES = 10_000
 
         /** Combines items with folder names for display. */
         fun itemsWithFolders(items: List<VaultItem>, folders: List<VaultFolder>): List<VaultItem> {

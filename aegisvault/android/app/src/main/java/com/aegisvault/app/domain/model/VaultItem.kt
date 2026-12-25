@@ -34,7 +34,33 @@ data class VaultItem(
     val totalParts: Int? = null,
     /** UUID linking the parts of one split upload (read from encrypted metadata). */
     val groupId: String? = null,
+    /**
+     * Payload format of this row's segment (legacy CTR vs authenticated v2),
+     * from the encrypted metadata. Null/legacy rows keep the old read path.
+     */
+    val payloadFormat: PayloadFormat = PayloadFormat.LEGACY,
+    /**
+     * This segment's plaintext length. Null means "same as [sizeBytes]"
+     * (legacy CTR). Recorded at upload time so a v2 segment's logical size
+     * survives even though its stored (ciphertext) size is larger.
+     */
+    val plainSizeBytes: Long? = null,
+    /** Telegram channel (`-100...` display id) holding this row's blobs. */
+    val channelId: String? = null,
 ) {
+    /** This segment's plaintext length (legacy rows: the stored size). */
+    val effectivePlainSizeBytes: Long get() = plainSizeBytes ?: sizeBytes
+
+    /** The stream/download reference for this row's segment. */
+    fun payloadPart(): PayloadPart = PayloadPart(
+        itemId = id,
+        channelId = channelId,
+        messageId = tgMessageId,
+        ivHex = ivHex,
+        storedSizeBytes = sizeBytes,
+        plainSizeBytes = effectivePlainSizeBytes,
+        format = payloadFormat,
+    )
     val extension: String
         get() = displayName.substringAfterLast('.', "").lowercase()
 

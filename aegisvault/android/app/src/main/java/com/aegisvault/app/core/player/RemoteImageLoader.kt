@@ -3,23 +3,33 @@ package com.aegisvault.app.core.player
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
-import android.util.Log
 import com.aegisvault.app.core.crypto.AesCtrEngine
+import com.aegisvault.app.core.crypto.AuthenticatedPayload
 import com.aegisvault.app.core.crypto.VaultCryptoEngine
 import com.aegisvault.app.core.storage.CacheBudgets
 import com.aegisvault.app.core.storage.DirEviction
+import com.aegisvault.app.domain.model.PayloadFormat
+import com.aegisvault.app.domain.model.PayloadLayout
+import com.aegisvault.app.domain.model.PayloadPart
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.ByteArrayOutputStream
 import java.io.IOException
 
 /**
- * Downloads the encrypted ciphertext of an image, decrypts it in memory and
- * returns a Bitmap. Nothing is written to disk in clear; the decoded Bitmap
- * lives only as long as the viewer's composition.
+ * Downloads encrypted ciphertext, decrypts it in memory and hands back
+ * plaintext (or a decoded Bitmap). Nothing is written to disk in clear; the
+ * decoded Bitmap lives only as long as the viewer's composition.
  *
- * For very large images the full ciphertext is still needed (an AES-CTR slice
- * cannot be decoded independently), so callers should cap size before use.
+ * All payload entry points take the ordered [PayloadPart] list of the
+ * logical file, so split uploads reassemble here exactly as they do in the
+ * downloader and the player: legacy CTR segments decrypt with their own
+ * IVs, v2 segments are authenticated chunk by chunk before any plaintext
+ * is released. The older single-message signatures delegate with a
+ * one-part legacy list.
+ *
+ * For very large images the full plaintext is still needed (a decoder
+ * cannot consume a slice), so callers cap size before use.
  */
 class RemoteImageLoader(
     private val context: Context,
@@ -31,39 +41,91 @@ class RemoteImageLoader(
     data class Loaded(val bitmap: Bitmap, val bytes: Int)
 
     /**
+     * Fetches and decrypts a whole logical file into memory.
+     *
+     * @return plaintext; the caller owns it and must zero it when done
+     * @throws IOException when the plaintext exceeds [maxBytes] (checked
+     *         before any network traffic), a segment is truncated, or a v2
+     *         chunk fails authentication
+     */
+    fun fetchPlainBytes(parts: List<PayloadPart>, aesKey: ByteArray, maxBytes: Long): ByteArray {
+        require(parts.isNotEmpty()) { "No parts to fetch" }
+        val totalPlain = PayloadLayout.totalPlainSize(parts)
+        if (totalPlain > maxBytes) {
+            throw IOException(
+                "File is ${totalPlain / (1024 * 1024)} MB, above the in-memory limit",
+            )
+        }
+        if (totalPlain > Int.MAX_VALUE) {
+            throw IOException("File is too large for an in-memory preview")
+        }
+        val out = ByteArrayOutputStream(totalPlain.toInt().coerceAtLeast(1))
+        var segmentOffset = 0L
+        parts.forEachIndexed { index, part ->
+            val request = Request.Builder()
+                .url(streamUrlFor(baseUrl(), part))
+                .header("Authorization", bearer())
+                .header("Accept-Encoding", "identity")
+                .build()
+            httpClient.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) {
+                    throw IOException(
+                        "HTTP ${response.code} while fetching segment ${index + 1}/${parts.size}",
+                    )
+                }
+                val body = response.body ?: throw IOException("Empty response body")
+                when (part.format) {
+                    PayloadFormat.LEGACY -> {
+                        val ciphertext = body.bytes()
+                        try {
+                            if (ciphertext.size.toLong() != part.storedSizeBytes) {
+                                throw IOException(
+                                    "Segment ${index + 1} truncated: " +
+                                        "${ciphertext.size} of ${part.storedSizeBytes} bytes",
+                                )
+                            }
+                            out.write(
+                                AesCtrEngine.decryptBytes(
+                                    aesKey,
+                                    VaultCryptoEngine.fromHex(part.ivHex),
+                                    ciphertext,
+                                ),
+                            )
+                        } finally {
+                            ciphertext.fill(0)
+                        }
+                    }
+
+                    PayloadFormat.V2 -> {
+                        AuthenticatedPayload.decryptSegment(
+                            input = body.byteStream(),
+                            aesKey = aesKey,
+                            expectedSegmentIndex = index,
+                            expectedTotalParts = parts.size,
+                            expectedSegmentOffset = segmentOffset,
+                            expectedSegmentPlainSize = part.plainSizeBytes,
+                            expectedTotalPlainSize = totalPlain,
+                            output = out,
+                        )
+                    }
+                }
+            }
+            segmentOffset += part.plainSizeBytes
+        }
+        return out.toByteArray()
+    }
+
+    /**
      * @param maxBytes refuse to download more than this (default 32 MB)
      * @param targetSize optional downsample target; 0 decodes full resolution
      */
     fun load(
-        messageId: Long,
-        ivHex: String,
-        sizeBytes: Long,
+        parts: List<PayloadPart>,
         aesKey: ByteArray,
         maxBytes: Long = 32L * 1024 * 1024,
         targetSize: Int = 0,
     ): Result<Loaded> = runCatching {
-        if (sizeBytes > maxBytes) {
-            throw IOException("Image is ${sizeBytes / (1024 * 1024)} MB, above the in-memory preview limit")
-        }
-
-        val request = Request.Builder()
-            .url("${baseUrl().trimEnd('/')}/stream/$messageId")
-            .header("Authorization", bearer())
-            .header("Range", "bytes=0-${sizeBytes - 1}")
-            .header("Accept-Encoding", "identity")
-            .build()
-
-        val ciphertext = httpClient.newCall(request).execute().use { response ->
-            if (!response.isSuccessful) throw IOException("HTTP ${response.code} while fetching image")
-            response.body?.bytes() ?: throw IOException("Empty image body")
-        }
-        if (ciphertext.size.toLong() != sizeBytes) {
-            Log.w(TAG, "size mismatch: expected $sizeBytes got ${ciphertext.size}")
-        }
-
-        val plain = AesCtrEngine.decryptBytes(aesKey, VaultCryptoEngine.fromHex(ivHex), ciphertext)
-        // The ciphertext buffer is still live in this frame; both are cleared
-        // below, but the plaintext one matters: it is the actual photo.
+        val plain = fetchPlainBytes(parts, aesKey, maxBytes)
         val bytes = plain.size
         try {
             val options = BitmapFactory.Options().apply {
@@ -93,7 +155,6 @@ class RemoteImageLoader(
                 ?: decodeWithImageDecoder(plain, targetSize)
                 ?: throw IOException(
                     "Could not decode the image (${plain.size} bytes after decryption, " +
-                        "${ciphertext.size} of $sizeBytes downloaded, " +
                         "starts with ${headerHex(plain)})",
                 )
             Loaded(bitmap, bytes)
@@ -103,9 +164,30 @@ class RemoteImageLoader(
             // can sit in memory long after the viewer closed, visible to a heap
             // dump or a later out-of-bounds read in a native library.
             java.util.Arrays.fill(plain, 0.toByte())
-            ciphertext.fill(0)
         }
     }
+
+    /** Legacy single-message image load; see [load] with a parts list. */
+    fun load(
+        messageId: Long,
+        ivHex: String,
+        sizeBytes: Long,
+        aesKey: ByteArray,
+        maxBytes: Long = 32L * 1024 * 1024,
+        targetSize: Int = 0,
+    ): Result<Loaded> = load(
+        parts = listOf(
+            PayloadPart(
+                messageId = messageId,
+                ivHex = ivHex,
+                storedSizeBytes = sizeBytes,
+                plainSizeBytes = sizeBytes,
+            ),
+        ),
+        aesKey = aesKey,
+        maxBytes = maxBytes,
+        targetSize = targetSize,
+    )
 
     /**
      * Downloads and decrypts arbitrary bytes without decoding them as an image.
@@ -117,32 +199,30 @@ class RemoteImageLoader(
      * @return decrypted bytes; the caller owns them and must zero them
      */
     fun loadPlainBytes(
+        parts: List<PayloadPart>,
+        aesKey: ByteArray,
+        maxBytes: Long = 64L * 1024 * 1024,
+    ): Result<ByteArray> = runCatching { fetchPlainBytes(parts, aesKey, maxBytes) }
+
+    /** Legacy single-message variant; see [loadPlainBytes] with a parts list. */
+    fun loadPlainBytes(
         messageId: Long,
         ivHex: String,
         sizeBytes: Long,
         aesKey: ByteArray,
         maxBytes: Long = 64L * 1024 * 1024,
-    ): Result<ByteArray> = runCatching {
-        if (sizeBytes > maxBytes) {
-            throw IOException("File is ${sizeBytes / (1024 * 1024)} MB, above the in-memory limit")
-        }
-        val request = Request.Builder()
-            .url("${baseUrl().trimEnd('/')}/stream/$messageId")
-            .header("Authorization", bearer())
-            .header("Range", "bytes=0-${sizeBytes - 1}")
-            .header("Accept-Encoding", "identity")
-            .build()
-
-        val ciphertext = httpClient.newCall(request).execute().use { response ->
-            if (!response.isSuccessful) throw IOException("HTTP ${response.code} while fetching file")
-            response.body?.bytes() ?: throw IOException("Empty response body")
-        }
-        try {
-            AesCtrEngine.decryptBytes(aesKey, VaultCryptoEngine.fromHex(ivHex), ciphertext)
-        } finally {
-            ciphertext.fill(0)
-        }
-    }
+    ): Result<ByteArray> = loadPlainBytes(
+        parts = listOf(
+            PayloadPart(
+                messageId = messageId,
+                ivHex = ivHex,
+                storedSizeBytes = sizeBytes,
+                plainSizeBytes = sizeBytes,
+            ),
+        ),
+        aesKey = aesKey,
+        maxBytes = maxBytes,
+    )
 
     /** Decrypts to a temporary JPEG so Coil/Image can display it. */
     fun loadToTempFile(
@@ -179,9 +259,23 @@ class RemoteImageLoader(
         messageId: Long,
         rangeBytes: Long,
         maxBytes: Long = 64L * 1024 * 1024,
+        channelId: String? = null,
+        itemId: String? = null,
     ): Result<ByteArray> = runCatching {
         val request = Request.Builder()
-            .url("${baseUrl().trimEnd('/')}/stream/$messageId")
+            .url(
+                streamUrlFor(
+                    baseUrl(),
+                    PayloadPart(
+                        itemId = itemId,
+                        channelId = channelId,
+                        messageId = messageId,
+                        ivHex = "",
+                        storedSizeBytes = rangeBytes,
+                        plainSizeBytes = rangeBytes,
+                    ),
+                ),
+            )
             .header("Authorization", bearer())
             .header("Range", "bytes=0-${rangeBytes - 1}")
             .header("Accept-Encoding", "identity")

@@ -22,7 +22,9 @@ import androidx.room.PrimaryKey
         Index("folder_id"),
         Index("created_at"),
         Index("playlist_id"),
-        Index("tg_message_id", unique = true),
+        // Not unique: Telegram message ids repeat across channels, and rows
+        // from two channels may legitimately share one (v7).
+        Index("tg_message_id"),
         Index("content_sha256"),
         Index("is_trashed"),
         Index("group_id"),
@@ -70,6 +72,23 @@ data class VaultItemEntity(
     @ColumnInfo(name = "part_index") val partIndex: Int? = null,
     @ColumnInfo(name = "total_parts") val totalParts: Int? = null,
     @ColumnInfo(name = "group_id") val groupId: String? = null,
+    /**
+     * Authenticated-payload linkage (Room v7). [payloadFormat] is null on
+     * legacy rows (read as CTR); [plainSizeBytes] is this segment's
+     * plaintext length (null on legacy rows, where it equals [sizeBytes]).
+     * [channelId] is the Telegram channel holding the blobs — message ids
+     * are only unique per channel, so streams address rows by all three.
+     */
+    @ColumnInfo(name = "payload_format") val payloadFormat: String? = null,
+    @ColumnInfo(name = "plain_size_bytes") val plainSizeBytes: Long? = null,
+    @ColumnInfo(name = "channel_id") val channelId: String? = null,
+    /**
+     * Whole-logical-file plaintext size from the encrypted metadata. For a
+     * split part this differs from [plainSizeBytes] (the segment slice) and
+     * is what the content-hash duplicate probe matches against: the digest
+     * is over the whole file, so every part row must be findable by it.
+     */
+    @ColumnInfo(name = "total_plain_size_bytes") val totalPlainSizeBytes: Long? = null,
 )
 
 /**
@@ -143,6 +162,13 @@ object SyncState {
     const val SYNCED = "SYNCED"
     const val PENDING_UPLOAD = "PENDING_UPLOAD"
     const val PENDING_DELETE = "PENDING_DELETE"
+
+    /**
+     * A metadata patch (rename/tags/folder) the server has not accepted yet.
+     * The optimistic local row is authoritative until the retry succeeds, so
+     * incremental sync must never overwrite it with the server's older copy.
+     */
+    const val PENDING_METADATA = "PENDING_METADATA"
 }
 
 /** Virtual folders live only on the device. */

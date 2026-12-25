@@ -141,7 +141,12 @@ object VaultCryptoEngine {
         return cipher.doFinal(plaintext)
     }
 
-    fun aesGcmDecryptWithIv(key: ByteArray, iv: ByteArray, blob: ByteArray): ByteArray {
+    fun aesGcmDecryptWithIv(
+        key: ByteArray,
+        iv: ByteArray,
+        blob: ByteArray,
+        aad: ByteArray? = null,
+    ): ByteArray {
         require(iv.size == GCM_IV_BYTES) { "GCM IV must be $GCM_IV_BYTES bytes" }
         val cipher = javax.crypto.Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(
@@ -149,6 +154,7 @@ object VaultCryptoEngine {
             SecretKeySpec(key, "AES"),
             javax.crypto.spec.GCMParameterSpec(GCM_TAG_BITS, iv),
         )
+        if (aad != null) cipher.updateAAD(aad)
         return cipher.doFinal(blob)
     }
 

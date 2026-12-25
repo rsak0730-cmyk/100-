@@ -62,9 +62,20 @@ interface VaultDao {
      */
     @Query(
         "SELECT * FROM vault_items WHERE content_sha256 = :sha256 " +
-            "AND size_bytes = :sizeBytes AND is_trashed = 0 LIMIT 1",
+            "AND (total_plain_size_bytes = :sizeBytes " +
+            "OR (total_plain_size_bytes IS NULL AND plain_size_bytes = :sizeBytes) " +
+            "OR (total_plain_size_bytes IS NULL AND plain_size_bytes IS NULL " +
+            "AND size_bytes = :sizeBytes)) " +
+            "AND is_trashed = 0 LIMIT 1",
     )
     suspend fun findByContentHash(sha256: String, sizeBytes: Long): VaultItemEntity?
+
+    @Query("SELECT COUNT(*) FROM vault_items")
+    suspend fun countItems(): Int
+
+    /** Rows whose metadata patch the server has not accepted yet (offline edits). */
+    @Query("SELECT * FROM vault_items WHERE sync_state = :state")
+    suspend fun pendingBySyncState(state: String): List<VaultItemEntity>
 
     @Query("DELETE FROM vault_items WHERE id = :id")
     suspend fun deleteById(id: String)
@@ -96,6 +107,26 @@ interface VaultDao {
         val pending = getAll().filter { it.syncState != SyncState.SYNCED }
         deleteAll()
         upsertAll(snapshot + pending)
+    }
+
+    /**
+     * Applies one page of the incremental change feed atomically. Rows with
+     * an unaccepted local metadata patch keep their optimistic values (the
+     * server copy in the page is necessarily older than the edit the user
+     * already sees); tombstoned ids are deleted outright, pending edit or
+     * not — the server has forgotten the item entirely.
+     */
+    @Transaction
+    suspend fun applySyncPage(upserts: List<VaultItemEntity>, deleteIds: List<String>) {
+        for (entity in upserts) {
+            val existing = getById(entity.id)
+            if (existing != null && existing.syncState == SyncState.PENDING_METADATA) continue
+            upsert(entity)
+        }
+        for (id in deleteIds) {
+            deleteCachedBlob(id)
+            deleteById(id)
+        }
     }
 
     // ---- folders -------------------------------------------------------

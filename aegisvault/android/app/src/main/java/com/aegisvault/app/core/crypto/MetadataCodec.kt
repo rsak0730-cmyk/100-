@@ -38,6 +38,17 @@ class MetadataCodec(private val metaKey: ByteArray) {
          * and blobs written before this field existed simply decode to null.
          */
         val groupId: String? = null,
+        /**
+         * V2 authenticated-payload linkage. `payloadFormat` is "v2" for new
+         * uploads and null for legacy CTR rows (the reader's default).
+         * The segment fields describe THIS row's slice of the logical file;
+         * they are duplicated inside the segment's self-describing header,
+         * and readers cross-check the two before trusting either.
+         */
+        val payloadFormat: String? = null,
+        val segmentPlainSizeBytes: Long? = null,
+        val segmentPlainOffsetBytes: Long? = null,
+        val totalPlainSizeBytes: Long? = null,
     )
 
     fun encryptName(name: String): String {

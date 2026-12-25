@@ -16,8 +16,12 @@ import androidx.compose.runtime.setValue
 import androidx.core.content.FileProvider
 import androidx.lifecycle.lifecycleScope
 import com.aegisvault.app.AegisVaultApplication
+import com.aegisvault.app.core.crypto.AuthenticatedPayload
 import com.aegisvault.app.core.media.FileSignatureAnalyzer
 import com.aegisvault.app.core.media.FileSignatureAnalyzer.SmartFolder
+import com.aegisvault.app.core.player.streamUrlFor
+import com.aegisvault.app.domain.model.PayloadFormat
+import com.aegisvault.app.domain.model.PayloadLayout
 import com.aegisvault.app.core.security.ScreenGuard
 import com.aegisvault.app.data.local.VaultItemEntity
 import com.aegisvault.app.ui.picker.VaultPickerScreen
@@ -284,16 +288,21 @@ class VaultPickerActivity : ComponentActivity() {
      * `AesCtrEngine.decrypt` pumps through a fixed buffer instead, so peak memory is
      * that buffer regardless of file size.
      */
-    private fun decryptToShareFile(
+    private suspend fun decryptToShareFile(
         entity: VaultItemEntity,
         aesKey: ByteArray,
         dir: File,
     ): File? = runCatching {
+        // Split uploads share out whole or not at all: resolve the group
+        // fail-closed first, then stream each segment into the share file.
+        val parts = container.repository.splitGroupForId(entity.id).map { it.payloadPart() }
+        val totalPlain = PayloadLayout.totalPlainSize(parts)
+
         // A share is a temp copy in cacheDir; a multi-gigabyte one would fill the
         // disk and get the whole share directory evicted mid-read by the receiver.
-        if (entity.sizeBytes > MAX_SHARE_BYTES) {
+        if (totalPlain > MAX_SHARE_BYTES) {
             throw java.io.IOException(
-                "File is ${entity.sizeBytes / (1024 * 1024)} MB, above the share limit",
+                "File is ${totalPlain / (1024 * 1024)} MB, above the share limit",
             )
         }
         val safeName = entity.displayName
@@ -301,38 +310,61 @@ class VaultPickerActivity : ComponentActivity() {
             .ifBlank { "vault-${entity.id.take(8)}" }
         val target = File(dir, "${System.currentTimeMillis()}-$safeName")
 
-        val iv = com.aegisvault.app.core.crypto.VaultCryptoEngine.fromHex(entity.ivHex)
-        val response = container.httpClient.newCall(
-            okhttp3.Request.Builder()
-                .url(
-                    "${container.settings.normalizedBaseUrl().trimEnd('/')}/stream/" +
-                        entity.tgMessageId,
-                )
-                .header("Authorization", "Bearer ${container.settings.apiSecret}")
-                .build(),
-        ).execute()
+        // Written to a sibling temp file and renamed, so a failure halfway
+        // through cannot leave a truncated file that looks shareable.
+        val partial = File(dir, "${target.name}.part")
+        try {
+            partial.outputStream().use { output ->
+                var segmentOffset = 0L
+                parts.forEachIndexed { index, part ->
+                    val response = container.httpClient.newCall(
+                        okhttp3.Request.Builder()
+                            .url(streamUrlFor(container.settings.normalizedBaseUrl(), part))
+                            .header(
+                                "Authorization",
+                                "Bearer ${container.settings.apiSecret}",
+                            )
+                            .build(),
+                    ).execute()
+                    response.use {
+                        if (!response.isSuccessful) {
+                            throw java.io.IOException(
+                                "HTTP ${response.code} (part ${index + 1}/${parts.size})",
+                            )
+                        }
+                        val body = response.body ?: throw java.io.IOException("Empty stream")
+                        when (part.format) {
+                            PayloadFormat.LEGACY -> {
+                                val iv = com.aegisvault.app.core.crypto.VaultCryptoEngine
+                                    .fromHex(part.ivHex)
+                                com.aegisvault.app.core.crypto.AesCtrEngine.decrypt(
+                                    aesKey,
+                                    iv,
+                                    body.byteStream(),
+                                    output,
+                                )
+                            }
 
-        response.use {
-            if (!response.isSuccessful) throw java.io.IOException("HTTP ${response.code}")
-            val body = response.body ?: throw java.io.IOException("Empty stream")
-            body.byteStream().use { input ->
-                // Written to a sibling temp file and renamed, so a failure halfway
-                // through cannot leave a truncated file that looks shareable.
-                val partial = File(dir, "${target.name}.part")
-                try {
-                    partial.outputStream().use { output ->
-                        com.aegisvault.app.core.crypto.AesCtrEngine.decrypt(
-                            aesKey,
-                            iv,
-                            input,
-                            output,
-                        )
+                            PayloadFormat.V2 -> {
+                                AuthenticatedPayload.decryptSegment(
+                                    input = body.byteStream(),
+                                    aesKey = aesKey,
+                                    expectedSegmentIndex = index,
+                                    expectedTotalParts = parts.size,
+                                    expectedSegmentOffset = segmentOffset,
+                                    expectedSegmentPlainSize = part.plainSizeBytes,
+                                    expectedTotalPlainSize = totalPlain,
+                                    output = output,
+                                )
+                            }
+                        }
                     }
-                    if (!partial.renameTo(target)) throw java.io.IOException("rename failed")
-                } finally {
-                    runCatching { partial.delete() }
+                    segmentOffset += part.plainSizeBytes
                 }
             }
+            if (!partial.renameTo(target)) throw java.io.IOException("rename failed")
+        } finally {
+            runCatching { partial.delete() }
         }
         target
     }.onFailure { Log.w(TAG, "could not decrypt ${entity.id} for sharing", it) }.getOrNull()

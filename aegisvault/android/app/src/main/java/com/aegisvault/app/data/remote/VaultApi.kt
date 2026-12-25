@@ -8,6 +8,7 @@ import com.aegisvault.app.data.remote.dto.ItemResponse
 import com.aegisvault.app.data.remote.dto.ItemsResponse
 import com.aegisvault.app.data.remote.dto.PatchItemRequest
 import com.aegisvault.app.data.remote.dto.PingResponse
+import com.aegisvault.app.data.remote.dto.SyncChangesResponse
 import com.aegisvault.app.data.remote.dto.ReconcileResponse
 import com.aegisvault.app.data.remote.dto.TrashPurgeResponse
 import com.aegisvault.app.data.remote.dto.UploadSessionInitRequest
@@ -54,6 +55,19 @@ interface VaultApi {
         /** `1` switches to the 30-day trash view. */
         @Query("trashed") trashed: Int? = null,
     ): Response<ItemsResponse>
+
+    /**
+     * Incremental sync feed: rows changed since the cursor plus deletion
+     * tombstones, in (changed_at, id) ascending order. Bridges predating
+     * the feed answer 404/501; the client falls back to a full snapshot.
+     */
+    @GET("items/changes")
+    suspend fun changes(
+        @Header("Authorization") bearer: String,
+        @Query("after") after: String? = null,
+        @Query("after_id") afterId: String = "",
+        @Query("limit") limit: Int = 500,
+    ): Response<SyncChangesResponse>
 
     @GET("items/{id}")
     suspend fun item(
@@ -129,6 +143,8 @@ interface VaultApi {
         @Part("part_index") partIndex: RequestBody?,
         /** Total parts of a split upload; null when sent whole. Pair with [partIndex]. */
         @Part("total_parts") totalParts: RequestBody?,
+        /** Plaintext SHA-256 hex for cross-device duplicate detection; null on old builds. */
+        @Part("content_sha256") contentSha256: RequestBody? = null,
     ): Response<ItemResponse>
 
     // --- resumable chunked uploads -------------------------------------
@@ -173,6 +189,7 @@ interface VaultApi {
         @Part("thumb_iv_hex") thumbIvHex: RequestBody?,
         @Part("part_index") partIndex: RequestBody?,
         @Part("total_parts") totalParts: RequestBody?,
+        @Part("content_sha256") contentSha256: RequestBody? = null,
     ): Response<ItemResponse>
 
     @DELETE("uploads/sessions/{id}")

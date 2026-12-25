@@ -83,12 +83,16 @@ class ViewerViewModel(private val container: AppContainer) : ViewModel() {
         _state.value = State.Loading
         viewModelScope.launch {
             val result = withContext(Dispatchers.IO) {
-                container.imageLoader.load(
-                    messageId = item.tgMessageId,
-                    ivHex = item.ivHex,
-                    sizeBytes = item.sizeBytes,
-                    aesKey = keys.aesKey,
-                )
+                runCatching {
+                    // Split photos/PDFs reassemble through the same fail-closed
+                    // grouping as downloads; a broken group errors instead
+                    // of showing part 1 as the whole image.
+                    val parts = container.repository.splitGroupOf(item)
+                    container.imageLoader.load(
+                        parts = parts.map { it.payloadPart() },
+                        aesKey = keys.aesKey,
+                    ).getOrThrow()
+                }
             }
             _state.value = result.fold(
                 onSuccess = { State.Ready(it.bitmap, it.bytes) },
@@ -123,11 +127,10 @@ class ViewerViewModel(private val container: AppContainer) : ViewModel() {
         viewModelScope.launch {
             val outcome = withContext(Dispatchers.IO) {
                 runCatching {
-                    PdfPageRenderer.checkSize(item.sizeBytes)
+                    val parts = container.repository.splitGroupOf(item)
+                    PdfPageRenderer.checkSize(parts.sumOf { it.effectivePlainSizeBytes })
                     val plain = container.imageLoader.loadPlainBytes(
-                        messageId = item.tgMessageId,
-                        ivHex = item.ivHex,
-                        sizeBytes = item.sizeBytes,
+                        parts = parts.map { it.payloadPart() },
                         aesKey = keys.aesKey,
                         maxBytes = PdfPageRenderer.MAX_DOCUMENT_BYTES,
                     ).getOrThrow()

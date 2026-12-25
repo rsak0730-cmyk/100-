@@ -592,7 +592,20 @@ private fun ExoVideoSurface(
     var speedIndex by remember { mutableIntStateOf(2) }
     val speedPresets = listOf(0.5f, 0.85f, 1f, 1.25f, 1.5f, 2f)
 
-    val player = remember(item.id, keys, retryKey) {
+    // Split files resolve to their ordered parts before the player is built:
+    // the stream URI carries every segment, so playback never stops at the
+    // end of part 1. A broken group surfaces its message instead of a
+    // black stage.
+    var resolvedParts by remember(item.id) { mutableStateOf<List<VaultItem>?>(null) }
+    var partsError by remember(item.id) { mutableStateOf<String?>(null) }
+    LaunchedEffect(item.id) {
+        runCatching { container.repository.splitGroupOf(item) }
+            .onSuccess { resolvedParts = it }
+            .onFailure { partsError = it.message ?: "This file's parts are unavailable" }
+    }
+
+    val player = remember(item.id, keys, retryKey, resolvedParts) {
+        val streamParts = resolvedParts ?: return@remember null
         val dataSourceFactory = com.aegisvault.app.core.player.EncryptedStreamDataSource.Factory(
             httpClient = container.httpClient,
             // Providers, matching the service: the viewer can outlive a Settings
@@ -616,9 +629,7 @@ private fun ExoVideoSurface(
                     androidx.media3.common.MediaItem.Builder()
                         .setUri(
                             com.aegisvault.app.core.player.EncryptedStreamDataSource.Factory.uriFor(
-                                messageId = item.tgMessageId,
-                                ivHex = item.ivHex,
-                                sizeBytes = item.sizeBytes,
+                                streamParts.map { it.payloadPart() },
                             ),
                         )
                         .setMimeType(item.mimeType.takeIf { it.startsWith("video/") || it.startsWith("audio/") })
@@ -640,6 +651,7 @@ private fun ExoVideoSurface(
     var hasVideoTrack by remember(player) { mutableStateOf(false) }
 
     androidx.compose.runtime.DisposableEffect(player) {
+        val activePlayer = player
         val listener = object : androidx.media3.common.Player.Listener {
             override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
                 failure.value = "${error.errorCodeName}: " +
@@ -659,33 +671,36 @@ private fun ExoVideoSurface(
                 }
             }
         }
-        player.addListener(listener)
+        activePlayer?.addListener(listener)
         onDispose {
             // Last-chance position save: leaving mid-video (back, lock,
             // tab switch) disposes this surface before anything else runs.
-            val duration = player.duration
-            if (duration > 0L && player.currentPosition > 3_000L) {
-                container.settings.savePlaybackPosition(
-                    item.id,
-                    player.currentPosition,
-                    duration,
-                )
+            activePlayer?.let { active ->
+                val duration = active.duration
+                if (duration > 0L && active.currentPosition > 3_000L) {
+                    container.settings.savePlaybackPosition(
+                        item.id,
+                        active.currentPosition,
+                        duration,
+                    )
+                }
+                active.removeListener(listener)
+                active.release()
             }
-            player.removeListener(listener)
-            player.release()
         }
     }
 
     // Periodic resume-position saves while playing (5 s cadence, same
     // encrypted store the music controller writes to).
     LaunchedEffect(player) {
+        val activePlayer = player ?: return@LaunchedEffect
         while (true) {
             delay(5_000)
-            val duration = player.duration
-            if (player.isPlaying && duration > 0L && player.currentPosition > 3_000L) {
+            val duration = activePlayer.duration
+            if (activePlayer.isPlaying && duration > 0L && activePlayer.currentPosition > 3_000L) {
                 container.settings.savePlaybackPosition(
                     item.id,
-                    player.currentPosition,
+                    activePlayer.currentPosition,
                     duration,
                 )
             }
@@ -693,6 +708,14 @@ private fun ExoVideoSurface(
     }
 
     Box(Modifier.fillMaxSize()) {
+        if (player == null) {
+            Text(
+                text = partsError ?: "Preparing…",
+                style = MaterialTheme.typography.bodyMedium,
+                color = androidx.compose.ui.graphics.Color.White,
+                modifier = Modifier.align(Alignment.Center),
+            )
+        } else {
         androidx.compose.ui.viewinterop.AndroidView(
             factory = { ctx ->
                 androidx.media3.ui.PlayerView(ctx).apply {
@@ -775,6 +798,7 @@ private fun ExoVideoSurface(
                     },
                 )
             }
+        }
         }
     }
 }

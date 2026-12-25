@@ -18,6 +18,9 @@ import androidx.sqlite.db.SupportSQLiteDatabase
  *  - v4: duplicate detection (`content_sha256`) and the 30-day trash
  *  - v5: split-upload linkage — `part_index`/`total_parts`/`group_id` on items
  *  - v6: transfer history + restart-safe transfer intents
+ *  - v7: authenticated payloads — `payload_format`/`plain_size_bytes`/
+ *        `channel_id` on items; `tg_message_id` index drops its uniqueness
+ *        (message ids repeat across channels)
  *
  * `exportSchema = true` writes the JSON schema into `app/schemas`, which is what
  * lets the migration tests and future diffs stay honest.
@@ -31,7 +34,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         TransferHistoryEntity::class,
         TransferIntentEntity::class,
     ],
-    version = 6,
+    version = 7,
     exportSchema = true,
 )
 abstract class AegisDatabase : RoomDatabase() {
@@ -172,9 +175,28 @@ abstract class AegisDatabase : RoomDatabase() {
             }
         }
 
+        /**
+         * v6 -> v7: authenticated-payload columns (all nullable so legacy rows
+         * read as CTR segments) and the tg_message_id index losing its
+         * uniqueness — the same message id in two channels is two rows.
+         */
+        private val MIGRATION_6_7 = object : Migration(6, 7) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `vault_items` ADD COLUMN `payload_format` TEXT")
+                db.execSQL("ALTER TABLE `vault_items` ADD COLUMN `plain_size_bytes` INTEGER")
+                db.execSQL("ALTER TABLE `vault_items` ADD COLUMN `channel_id` TEXT")
+                db.execSQL("ALTER TABLE `vault_items` ADD COLUMN `total_plain_size_bytes` INTEGER")
+                db.execSQL("DROP INDEX IF EXISTS index_vault_items_tg_message_id")
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS index_vault_items_tg_message_id " +
+                        "ON vault_items(tg_message_id)",
+                )
+            }
+        }
+
         fun build(context: Context): AegisDatabase =
             Room.databaseBuilder(context.applicationContext, AegisDatabase::class.java, NAME)
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7)
                 .fallbackToDestructiveMigrationOnDowngrade()
                 .build()
     }

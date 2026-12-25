@@ -45,6 +45,66 @@ data class ItemsResponse(
     @SerializedName("offset") val offset: Int = 0,
 )
 
+/**
+ * One entry of `GET /items/changes`: a full item row, or a tombstone
+ * (`deleted=true`, only id + changed_at present) for a hard-deleted item.
+ * Ordered by (changed_at, id) ascending across both kinds.
+ */
+data class SyncChangeDto(
+    @SerializedName("id") val id: String,
+    @SerializedName("deleted") val deleted: Boolean = false,
+    @SerializedName("changed_at") val changedAt: String? = null,
+    @SerializedName("encrypted_name") val encryptedName: String = "",
+    @SerializedName("category") val category: String? = null,
+    @SerializedName("folder_id") val folderId: String? = null,
+    @SerializedName("tags") val tags: List<String>? = null,
+    @SerializedName("mime_type") val mimeType: String? = null,
+    @SerializedName("size_bytes") val sizeBytes: Long = 0,
+    @SerializedName("iv_hex") val ivHex: String = "",
+    @SerializedName("thumb_iv_hex") val thumbIvHex: String? = null,
+    @SerializedName("tg_message_id") val tgMessageId: Long = 0,
+    @SerializedName("thumb_message_id") val thumbMessageId: Long? = null,
+    @SerializedName("created_at") val createdAt: String? = null,
+    @SerializedName("updated_at") val updatedAt: String? = null,
+    @SerializedName("channel_id") val channelId: String? = null,
+    @SerializedName("content_sha256") val contentSha256: String? = null,
+    @SerializedName("part_index") val partIndex: Int? = null,
+    @SerializedName("total_parts") val totalParts: Int? = null,
+    @SerializedName("is_trashed") val isTrashed: Boolean = false,
+) {
+    fun toItemDto(): VaultItemDto = VaultItemDto(
+        id = id,
+        encryptedName = encryptedName,
+        category = category,
+        folderId = folderId,
+        tags = tags,
+        mimeType = mimeType,
+        sizeBytes = sizeBytes,
+        ivHex = ivHex,
+        thumbIvHex = thumbIvHex,
+        tgMessageId = tgMessageId,
+        thumbMessageId = thumbMessageId,
+        createdAt = createdAt,
+        updatedAt = updatedAt,
+        channelId = channelId,
+        contentSha256 = contentSha256,
+        partIndex = partIndex,
+        totalParts = totalParts,
+        isTrashed = isTrashed,
+    )
+}
+
+data class SyncCursorDto(
+    @SerializedName("updated_at") val updatedAt: String? = null,
+    @SerializedName("id") val id: String? = null,
+)
+
+data class SyncChangesResponse(
+    @SerializedName("changes") val changes: List<SyncChangeDto> = emptyList(),
+    @SerializedName("has_more") val hasMore: Boolean = false,
+    @SerializedName("next_cursor") val nextCursor: SyncCursorDto? = null,
+)
+
 data class ItemResponse(
     @SerializedName("item") val item: VaultItemDto,
 )

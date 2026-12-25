@@ -50,6 +50,7 @@ class ArtworkCache(
         thumbMessageId: Long?,
         thumbIvHex: String?,
         thumbKey: ByteArray?,
+        channelId: String? = null,
     ): Uri? = withContext(Dispatchers.IO) {
         if (thumbMessageId == null || thumbIvHex.isNullOrBlank() || thumbKey == null) return@withContext null
         val file = fileFor(thumbMessageId)
@@ -65,6 +66,7 @@ class ArtworkCache(
                 messageId = thumbMessageId,
                 rangeBytes = THUMB_BUDGET,
                 maxBytes = THUMB_BUDGET,
+                channelId = channelId,
             ).getOrThrow()
             val plain = ThumbnailFactory.decryptThumbnail(thumbKey, thumbIvHex, encrypted)
                 ?: throw java.io.IOException("thumbnail decryption failed")

@@ -289,6 +289,7 @@ private fun rememberArtworkUri(container: AppContainer?, item: VaultItem): Strin
                 thumbMessageId = item.thumbMessageId,
                 thumbIvHex = item.thumbIvHex,
                 thumbKey = container.session.keysOrNull()?.aesKey,
+                channelId = item.channelId,
             )?.toString()
             if (uri != null || attempt == ARTWORK_RETRY_DELAYS_MS.size) return@LaunchedEffect
             delay(ARTWORK_RETRY_DELAYS_MS[attempt])

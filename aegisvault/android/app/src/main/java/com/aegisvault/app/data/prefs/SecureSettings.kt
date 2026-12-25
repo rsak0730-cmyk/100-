@@ -298,6 +298,26 @@ class SecureSettings(context: Context) {
         _state.value = _state.value.copy(lastSyncEpochMs = atEpochMs)
     }
 
+    // ------------------------------------------------------------------
+    // Incremental sync cursor: `epochMs|id` of the last applied change-feed
+    // entry. Ids/timestamps only (no titles), so the encrypted store loses
+    // nothing by keeping it across locks. A completed sync stores an
+    // *overlap* cursor (a couple of minutes before the newest entry, empty
+    // id) so same-millisecond inserts and small clock skews are re-fetched
+    // on the next sync instead of falling between pages.
+    // ------------------------------------------------------------------
+
+    fun syncCursor(): Pair<Long, String>? =
+        decodeSyncCursor(prefs.getString(KEY_SYNC_CURSOR, "") ?: "")
+
+    fun setSyncCursor(epochMs: Long, id: String) {
+        prefs.edit().putString(KEY_SYNC_CURSOR, encodeSyncCursor(epochMs, id)).apply()
+    }
+
+    fun clearSyncCursor() {
+        prefs.edit().remove(KEY_SYNC_CURSOR).apply()
+    }
+
     fun clear() {
         prefs.edit().clear().apply()
         _state.value = State()
@@ -323,6 +343,17 @@ class SecureSettings(context: Context) {
             entries.joinToString(";") {
                 "${it.itemId}|${it.positionMs}|${it.durationMs}|${it.updatedAtMs}"
             }
+
+        /** Pure sync-cursor codec (unit-tested off-device). */
+        fun decodeSyncCursor(raw: String): Pair<Long, String>? {
+            if (raw.isBlank()) return null
+            val parts = raw.split("|", limit = 2)
+            if (parts.size != 2) return null
+            val epochMs = parts[0].toLongOrNull() ?: return null
+            return epochMs to parts[1]
+        }
+
+        fun encodeSyncCursor(epochMs: Long, id: String): String = "$epochMs|$id"
         /**
          * The deployed bridge.
          *
@@ -342,6 +373,7 @@ class SecureSettings(context: Context) {
         private const val KEY_STRIP_EXIF = "strip_exif"
         private const val KEY_VERBOSE = "verbose"
         private const val KEY_LAST_SYNC = "last_sync"
+        private const val KEY_SYNC_CURSOR = "sync_cursor_v1"
         private const val KEY_STEALTH = "stealth_mode"
         private const val KEY_DURESS_CONFIGURED = "duress_configured"
         private const val KEY_INTRUDER = "intruder_alerts"

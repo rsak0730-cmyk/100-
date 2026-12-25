@@ -445,6 +445,19 @@ class UnlockViewModel(private val container: AppContainer) : ViewModel() {
         }
         session.unlock(vaultKey)
         vaultKey.fill(0)
+        // Deterministic derivation check: the session's derived keys must
+        // fingerprint back to the verified envelope key id. Anything else
+        // means the in-memory key material was corrupted between unwrap
+        // and unlock — refuse to open rather than bind a wrong codec.
+        val derivedKid = session.keysOrNull()?.vaultKey?.let { MasterKeyBackup.keyId(it) }
+        if (derivedKid != kid) {
+            session.lock()
+            _state.value = _state.value.copy(
+                isBusy = false,
+                error = "Restore verification failed. Nothing was changed.",
+            )
+            return
+        }
         keyStore.markKeyBackedUp(kid)
         bindRepository()
         withContext(Dispatchers.IO) { runCatching { container.repository.restoreNames() } }

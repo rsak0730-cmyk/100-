@@ -37,6 +37,13 @@ class PlaybackController(
     private val positionProvider: (String) -> Long = { 0L },
     /** Persists the current position so playback can resume where it stopped. */
     private val positionSaver: (String, Long, Long) -> Unit = { _, _, _ -> },
+    /**
+     * Resolves a track to its ordered split parts (whole file = itself).
+     * Wired to the repository by AppContainer; the stream URI carries every
+     * part so playback reassembles split files instead of stopping at the
+     * end of part 1.
+     */
+    private val splitGroupOf: suspend (VaultItem) -> List<VaultItem> = { listOf(it) },
 ) {
 
     /** Everything the mini player and now-playing screen need to render. */
@@ -410,13 +417,16 @@ class PlaybackController(
             thumbMessageId = item.thumbMessageId,
             thumbIvHex = item.thumbIvHex,
             thumbKey = thumbKeyProvider(),
+            channelId = item.channelId,
         )
+        // Split uploads play as one logical file: the stream URI lists every
+        // part in order. An incomplete group throws (fail-closed) rather
+        // than silently playing a truncated file.
+        val parts = splitGroupOf(item)
         return MediaItem.Builder()
             .setUri(
                 EncryptedStreamDataSource.Factory.uriFor(
-                    messageId = item.tgMessageId,
-                    ivHex = item.ivHex,
-                    sizeBytes = item.sizeBytes,
+                    parts.map { it.payloadPart() },
                 ),
             )
             .setMediaId(item.id)
