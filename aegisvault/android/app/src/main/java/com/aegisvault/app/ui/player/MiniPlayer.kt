@@ -1,6 +1,7 @@
 package com.aegisvault.app.ui.player
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -26,6 +27,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -52,13 +54,42 @@ fun MiniPlayer(
     onPlayPause: () -> Unit,
     onNext: () -> Unit,
     modifier: Modifier = Modifier,
+    onPrevious: () -> Unit = {},
 ) {
     val palette = NeumTheme.colors
 
     NeumSurface(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 12.dp),
+            .padding(horizontal = 12.dp)
+            // Swipe gestures: left = next, right = previous, up = expand.
+            // Taps still work — drags only claim the gesture past touch slop.
+            .pointerInput(onNext, onPrevious, onExpand) {
+                var totalX = 0f
+                var totalY = 0f
+                detectDragGestures(
+                    onDragEnd = {
+                        val x = totalX
+                        val y = totalY
+                        totalX = 0f
+                        totalY = 0f
+                        when {
+                            y < -80.dp.toPx() && kotlin.math.abs(y) > kotlin.math.abs(x) -> onExpand()
+                            x < -60.dp.toPx() -> onNext()
+                            x > 60.dp.toPx() -> onPrevious()
+                        }
+                    },
+                    onDragCancel = {
+                        totalX = 0f
+                        totalY = 0f
+                    },
+                    onDrag = { change, dragAmount ->
+                        totalX += dragAmount.x
+                        totalY += dragAmount.y
+                        change.consume()
+                    },
+                )
+            },
         shape = RoundedCornerShape(20.dp),
         elevation = 12.dp,
         backgroundColor = palette.surface,

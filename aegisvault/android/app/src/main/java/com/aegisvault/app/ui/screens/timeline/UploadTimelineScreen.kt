@@ -211,6 +211,7 @@ private fun PickerKindRow(onPickKind: (PickKind) -> Unit) {
         PickKind.VIDEOS to "Videos",
         PickKind.AUDIO to "Audio",
         PickKind.DOCUMENTS to "Documents",
+        PickKind.FOLDER to "Folder",
         PickKind.ANY to "All files",
     )
     LazyRow(

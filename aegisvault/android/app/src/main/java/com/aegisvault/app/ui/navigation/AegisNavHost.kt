@@ -134,7 +134,7 @@ private enum class Tab(val route: String, val label: String, val icon: ImageVect
 }
 
 /** What the Upload center's picker chips ask the system for. */
-enum class PickKind { PHOTOS, VIDEOS, AUDIO, DOCUMENTS, ANY }
+enum class PickKind { PHOTOS, VIDEOS, AUDIO, DOCUMENTS, FOLDER, ANY }
 
 /** Which name prompt is open. One state, because they are mutually exclusive. */
 private enum class CreatePrompt { PLAYLIST, RENAME }
@@ -612,6 +612,7 @@ fun AegisNavHost(
                         onExpand = { navController.navigate(Routes.NOW_PLAYING) },
                         onPlayPause = container.playback::togglePlayPause,
                         onNext = container.playback::next,
+                        onPrevious = container.playback::previous,
                     )
                     Spacer(Modifier.height(8.dp))
                 }

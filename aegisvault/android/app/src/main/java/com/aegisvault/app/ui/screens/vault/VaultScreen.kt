@@ -428,7 +428,10 @@ fun VaultScreen(
         }
 
         // --- storage health ----------------------------------------------
-        HomeStatsStrip(items = allItems)
+        HomeStatsStrip(
+            items = allItems,
+            lastSyncEpochMs = container?.settings?.state?.value?.lastSyncEpochMs ?: 0L,
+        )
 
         // --- continue watching / listening ------------------------------
         val continueEntries = remember(allItems, positionsRefresh) {
@@ -801,7 +804,7 @@ fun VaultScreen(
  * Favorites are counted from the reserved tag in the encrypted tags blob.
  */
 @Composable
-private fun HomeStatsStrip(items: List<VaultItem>) {
+private fun HomeStatsStrip(items: List<VaultItem>, lastSyncEpochMs: Long = 0L) {
     if (items.isEmpty()) return
     val palette = NeumTheme.colors
     val totalBytes = remember(items) { items.sumOf { it.sizeBytes } }
@@ -817,6 +820,12 @@ private fun HomeStatsStrip(items: List<VaultItem>) {
     val favorites = remember(items) {
         items.count { item -> item.tags.any { it.equals(FAVORITE_TAG, ignoreCase = true) } }
     }
+    val syncedText = if (lastSyncEpochMs > 0L) {
+        " \u00b7 synced " + java.text.SimpleDateFormat("d MMM HH:mm", java.util.Locale.US)
+            .format(java.util.Date(lastSyncEpochMs))
+    } else {
+        ""
+    }
     NeumSurface(
         modifier = Modifier
             .fillMaxWidth()
@@ -827,7 +836,7 @@ private fun HomeStatsStrip(items: List<VaultItem>) {
         Text(
             text = "${items.size} items \u00b7 ${formatHomeBytes(totalBytes)} stored \u00b7 " +
                 "$photos photos \u00b7 $videos videos \u00b7 $music music \u00b7 $files files" +
-                if (favorites > 0) " \u00b7 $favorites favorites" else "",
+                (if (favorites > 0) " \u00b7 $favorites favorites" else "") + syncedText,
             style = MaterialTheme.typography.labelMedium,
             color = palette.textSecondary,
             modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),

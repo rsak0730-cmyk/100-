@@ -4,6 +4,7 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.provider.DocumentsContract
 import android.util.Log
 import android.widget.Toast
 import androidx.activity.compose.setContent
@@ -75,6 +76,7 @@ class MainActivity : AppCompatActivity() {
 
     private lateinit var photoPicker: ActivityResultLauncher<PickVisualMediaRequest>
     private lateinit var documentPicker: ActivityResultLauncher<Array<String>>
+    private lateinit var folderPicker: ActivityResultLauncher<Uri?>
 
     /**
      * Launches `MediaStore`'s delete confirmation.
@@ -306,6 +308,37 @@ class MainActivity : AppCompatActivity() {
             if (uris.isNotEmpty()) sharedUris = uris.map(Uri::toString)
         }
 
+        // Folder import: walk the picked SAF tree (read-only) and hand every
+        // file to the same upload intake as any other pick. Originals are
+        // never moved/deleted — the tree is only read.
+        folderPicker = registerForActivityResult(
+            ActivityResultContracts.OpenDocumentTree(),
+        ) { treeUri ->
+            if (treeUri != null) {
+                runCatching {
+                    contentResolver.takePersistableUriPermission(
+                        treeUri,
+                        Intent.FLAG_GRANT_READ_URI_PERMISSION,
+                    )
+                }
+                lifecycleScope.launch(Dispatchers.IO) {
+                    val files = collectTreeFiles(treeUri)
+                    if (files.isEmpty()) {
+                        runOnUiThread {
+                            Toast.makeText(
+                                this@MainActivity,
+                                "No files found in that folder",
+                                Toast.LENGTH_SHORT,
+                            ).show()
+                        }
+                    } else {
+                        Log.i(TAG, "folder pick: ${files.size} files queued")
+                        sharedUris = files.map(Uri::toString)
+                    }
+                }
+            }
+        }
+
         deleteOriginalLauncher = registerForActivityResult(
             ActivityResultContracts.StartIntentSenderForResult(),
         ) { result ->
@@ -356,6 +389,11 @@ class MainActivity : AppCompatActivity() {
                         "application/zip",
                     ),
                 )
+            com.aegisvault.app.ui.navigation.PickKind.FOLDER ->
+                runCatching { folderPicker.launch(null) }.onFailure { first ->
+                    Log.w(TAG, "folder picker unavailable", first)
+                    openDocumentPicker()
+                }
             com.aegisvault.app.ui.navigation.PickKind.ANY -> openDocumentPicker()
         }
     }
@@ -375,6 +413,40 @@ class MainActivity : AppCompatActivity() {
                 Toast.makeText(this, "No file picker found on this phone", Toast.LENGTH_LONG).show()
             }
         }
+    }
+
+    /**
+     * Every file under [treeUri], depth-first, capped at [MAX_FOLDER_FILES].
+     * Runs on IO: a deep tree is one cursor query per directory.
+     */
+    private fun collectTreeFiles(treeUri: Uri): List<Uri> {
+        val resolver = contentResolver
+        val projection = arrayOf(
+            DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+            DocumentsContract.Document.COLUMN_MIME_TYPE,
+        )
+        val result = mutableListOf<Uri>()
+        val pending = ArrayDeque<String>()
+        pending.add(DocumentsContract.getTreeDocumentId(treeUri))
+        while (pending.isNotEmpty() && result.size < MAX_FOLDER_FILES) {
+            val dirId = pending.removeFirst()
+            val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, dirId)
+            runCatching {
+                resolver.query(childrenUri, projection, null, null, null)?.use { cursor ->
+                    while (cursor.moveToNext() && result.size < MAX_FOLDER_FILES) {
+                        val docId = cursor.getString(0) ?: continue
+                        val mime = cursor.getString(1).orEmpty()
+                        val docUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, docId)
+                        if (mime == DocumentsContract.Document.MIME_TYPE_DIR) {
+                            pending.add(docId)
+                        } else {
+                            result.add(docUri)
+                        }
+                    }
+                }
+            }.onFailure { Log.w(TAG, "folder walk skipped a directory", it) }
+        }
+        return result
     }
 
     private fun openDocumentPicker() {
@@ -580,6 +652,7 @@ class MainActivity : AppCompatActivity() {
     private companion object {
         const val TAG = "MainActivity"
         const val MAX_PICK = 40
+        const val MAX_FOLDER_FILES = 500
     }
 }
 
