@@ -16,8 +16,18 @@ import { logger, errorContext } from '../lib/logger.js';
 
 const log = logger.child({ mod: 'temp' });
 
-export function createTempStorage({ ttlMs = 15 * 60 * 1000 } = {}) {
-  const root = path.join(os.tmpdir(), 'aegisvault-uploads');
+export function createTempStorage({ ttlMs = 15 * 60 * 1000, rootDir } = {}) {
+  // Test runs execute files in parallel child processes; a shared fixed root
+  // made "spool dir is empty after response" assertions race other files'
+  // in-flight uploads (observed flake in CI). Under `node --test` each
+  // process gets its own root; production keeps the stable path so the TTL
+  // sweeper sees leftovers from earlier requests in the same container.
+  const root =
+    rootDir ??
+    path.join(
+      os.tmpdir(),
+      process.env.NODE_TEST_CONTEXT ? `aegisvault-uploads-${process.pid}` : 'aegisvault-uploads',
+    );
   /** Dirs currently owned by an in-flight request. */
   const activeDirs = new Set();
 
