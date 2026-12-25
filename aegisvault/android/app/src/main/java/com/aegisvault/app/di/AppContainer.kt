@@ -175,6 +175,9 @@ class AppContainer(context: Context) {
             session.state.collect { state ->
                 val unlocked = state == VaultSession.State.UNLOCKED
                 if (unlocked && !wasUnlocked) restoreTransfersAfterUnlock()
+                // Keep the home widget's lock state honest (cheap no-op when
+                // no widget is placed).
+                com.aegisvault.app.core.widget.VaultWidgetProvider.requestUpdate(appContext)
                 wasUnlocked = unlocked
             }
         }

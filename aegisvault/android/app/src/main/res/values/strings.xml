@@ -1,6 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">AegisVault</string>
+    <string name="tile_label">TELEVAULT Vault</string>
+    <string name="widget_description">Shows whether your vault is locked. Tap to open.</string>
     <string name="picker_title">AegisVault</string>
     <string name="calculator_title">Calculator</string>
     <string name="app_tagline">Zero-knowledge encrypted vault</string>
