@@ -6,6 +6,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.aegisvault.app.core.network.ApiResult
 import com.aegisvault.app.core.upload.UploadStage
+import com.aegisvault.app.core.upload.UploadEngine
 import com.aegisvault.app.data.repository.VaultRepository
 import com.aegisvault.app.di.AppContainer
 import com.aegisvault.app.domain.model.VaultCategory
@@ -14,7 +15,6 @@ import com.aegisvault.app.domain.model.VaultItem
 import com.aegisvault.app.domain.usecase.DeleteOriginalUseCase
 import com.aegisvault.app.domain.usecase.UploadFileUseCase
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -92,7 +92,6 @@ class VaultViewModel(private val container: AppContainer) : ViewModel() {
     private val _events = Channel<String>(Channel.BUFFERED)
     val events = _events.receiveAsFlow()
 
-    private var uploadJob: Job? = null
 
     // ------------------------------------------------------------------
     // Filtering
@@ -213,35 +212,19 @@ class VaultViewModel(private val container: AppContainer) : ViewModel() {
             container.uploadTracker.begin(displayNameOf(uri) ?: "File ${index + 1} of ${uris.size}")
         }
 
-        // A second pick used to cancel the upload already in flight and silently
-        // drop it. Queue behind it instead: the previous batch finishes first.
-        val previous = uploadJob
-        // Runs in the app scope, not viewModelScope: re-creating the Vault destination
-        // (which picking files used to do) cleared this ViewModel and cancelled the
-        // upload before it sent a byte.
-        uploadJob = container.appScope.launch {
-            var currentEntryId: Long? = null
-            try {
-            previous?.join()
-            _upload.value = UploadState(active = true, total = uris.size)
-            var failures = 0
-            var lastError = ""
-            // Only the files that actually made it into the vault may have their
-            // original deleted; deleting the source of a failed upload would
-            // destroy the only copy.
-            val uploaded = mutableListOf<Uri>()
-            val duplicates = mutableListOf<String>()
-            uris.forEachIndexed { index, uri ->
-                // The use case reports the resolved display name through progress;
-                // keeping the latest one lets a 409 name the file it skipped
-                // without a second content-resolver query.
-                var lastName = ""
-                val entryId = entryIds[index]
-                currentEntryId = entryId
-                val request = UploadFileUseCase.Request(
+        // Keys are copied per request, deliberately: VaultSession.lock()
+        // zeroes the session arrays IN PLACE, and a Request holding the live
+        // arrays would keep encrypting with a zeroed key if the user locks
+        // mid-upload — silently storing garbage. Copies let an in-flight
+        // upload finish correctly (the foreground notification stays up);
+        // they are released with the requests.
+        val items = uris.mapIndexed { index, uri ->
+            UploadEngine.Item(
+                entryId = entryIds[index],
+                payload = UploadFileUseCase.Request(
                     uri = uri,
-                    metasKey = keys.metaKey,
-                    aesKey = keys.aesKey,
+                    metasKey = keys.metaKey.copyOf(),
+                    aesKey = keys.aesKey.copyOf(),
                     folderId = _filters.value.folderId,
                     // Respect the Settings toggle: stripping is the default, but
                     // a user who wants their camera metadata kept can say so.
@@ -255,138 +238,89 @@ class VaultViewModel(private val container: AppContainer) : ViewModel() {
                     // rule is a product decision and belongs with the other data
                     // rules, not in a ViewModel.
                     isDuplicate = container.repository::isDuplicate,
-                )
-                val onProgress: (UploadFileUseCase.Progress) -> Unit = { progress ->
-                    lastName = progress.displayName
-                    container.uploadTracker.progress(
-                        id = entryId,
-                        name = progress.displayName,
-                        stage = when (progress.stage) {
-                            UploadFileUseCase.Progress.Stage.PREPARING -> UploadStage.PREPARING
-                            UploadFileUseCase.Progress.Stage.FINALISING -> UploadStage.FINALISING
-                            else -> UploadStage.UPLOADING
-                        },
-                        fraction = progress.fraction,
-                        detail = progress.partLabel,
-                    )
-                    _upload.value = _upload.value.copy(
-                        active = true,
-                        fileName = progress.displayName,
-                        fraction = progress.fraction,
-                        completed = index,
-                        total = uris.size,
-                    )
-                }
-                var result = try {
-                    container.uploadUseCase.execute(request, onProgress)
-                } catch (t: Throwable) {
-                    if (t is kotlinx.coroutines.CancellationException) throw t
-                    Log.e("VaultViewModel", "upload threw unexpectedly for $lastName", t)
-                    ApiResult.Failure(
-                        UploadFileUseCase.describeUploadFailure(t),
-                        cause = t,
-                    )
-                }
-                // A sleeping free-tier server refuses the first connection. When the
-                // request provably never reached the bridge, wake it and try once
-                // more instead of failing the file.
-                if (result is ApiResult.Failure && neverReachedServer(result)) {
-                    _upload.value = _upload.value.copy(fileName = "Waking the server…")
-                    container.uploadTracker.note(entryId, "Server was asleep; waking it and retrying")
-                    try {
-                        repository.ping()
-                    } catch (t: Throwable) {
-                        if (t is kotlinx.coroutines.CancellationException) throw t
-                        Log.w("VaultViewModel", "wake-up ping failed before retry", t)
-                    }
-                    kotlinx.coroutines.delay(4_000)
-                    result = try {
-                        container.uploadUseCase.execute(request, onProgress)
-                    } catch (t: Throwable) {
-                        if (t is kotlinx.coroutines.CancellationException) throw t
-                        Log.e("VaultViewModel", "upload retry threw unexpectedly for $lastName", t)
-                        ApiResult.Failure(
-                            UploadFileUseCase.describeUploadFailure(t),
-                            cause = t,
-                        )
-                    }
-                }
-                when (result) {
-                    is ApiResult.Success -> {
-                        uploaded += uri
-                        container.uploadTracker.succeed(entryId)
-                        _upload.value = _upload.value.copy(completed = index + 1)
-                        try {
-                            repository.sync()
-                        } catch (t: Throwable) {
-                            if (t is kotlinx.coroutines.CancellationException) throw t
-                            Log.w("VaultViewModel", "post-upload sync failed; library will refresh later", t)
-                        }
-                    }
-
-                    is ApiResult.Failure -> {
-                        // 409 is the use case's "already in your vault" signal, not
-                        // a transport failure. Counting it as a failure would tell
-                        // the user something went wrong when nothing did.
-                        if (result.status == 409) {
-                            container.uploadTracker.duplicate(entryId)
-                            duplicates += lastName.ifBlank { "a file" }
-                        } else {
-                            failures += 1
-                            container.uploadTracker.fail(entryId, result.message)
-                            lastError = result.message
-                            _upload.value = _upload.value.copy(error = result.message)
-                        }
-                    }
-                }
-            }
-            _upload.value = _upload.value.copy(
-                active = false,
-                fraction = 1f,
-                duplicates = duplicates.toList(),
+                ),
             )
-            // A skipped duplicate is reported as information, not as an error, and
-            // it does not stop the remaining files from uploading.
-            val skipped = if (duplicates.isEmpty()) {
-                ""
-            } else if (duplicates.size == 1) {
-                " · \"${duplicates.first()}\" was already in your vault"
-            } else {
-                " · ${duplicates.size} files were already in your vault"
-            }
-            val stored = uris.size - duplicates.size - failures
-            when {
-                failures > 0 -> _events.trySend(
-                    "$failures of ${uris.size} uploads failed: $lastError$skipped",
-                )
-                stored > 0 -> _events.trySend("$stored file(s) encrypted and stored$skipped")
-                else -> _events.trySend("Nothing new to store$skipped")
-            }
-
-            // The setting was previously read by nothing at all. It now runs
-            // only for files that are verifiably in the vault.
-            if (uploaded.isNotEmpty() && container.settings.deleteOriginalsAfterUpload) {
-                requestOriginalDeletion(uploaded)
-            }
-            } catch (t: Throwable) {
-                // Last-resort guard for the batch coroutine: per-file failures are
-                // handled inside the loop; anything escaping it must fail the
-                // in-flight entry and reset the UI state, never kill the process.
-                if (t is kotlinx.coroutines.CancellationException) throw t
-                Log.e("VaultViewModel", "upload batch failed unexpectedly", t)
-                val message = UploadFileUseCase.describeUploadFailure(t)
-                val entryId = currentEntryId
-                if (entryId != null &&
-                    container.uploadTracker.entries.value.firstOrNull { it.id == entryId }?.isActive == true
-                ) {
-                    container.uploadTracker.fail(entryId, message)
-                }
-                _events.trySend("Upload failed: $message")
-            } finally {
-                _upload.value = _upload.value.copy(active = false)
-            }
         }
+
+        // Execution lives in the app-scope UploadEngine now (bounded adaptive
+        // concurrency, pause/cancel/retry, wake-retry). This ViewModel keeps
+        // only the batch-level UX: banner state, result toast, and the
+        // delete-originals step. Recreating this destination no longer
+        // touches running uploads at all.
+        _upload.value = UploadState(active = true, total = uris.size)
+        var finishedCount = 0
+        container.uploadEngine.enqueueBatch(
+            items = items,
+            onProgress = { _, progress ->
+                _upload.value = _upload.value.copy(
+                    active = true,
+                    fileName = progress.displayName,
+                    fraction = progress.fraction,
+                    completed = finishedCount,
+                    total = uris.size,
+                )
+            },
+            onFileOutcome = { _, outcome, errorMessage ->
+                if (outcome != UploadEngine.OutcomeKind.FAILED) finishedCount++
+                if (outcome == UploadEngine.OutcomeKind.FAILED && errorMessage != null) {
+                    _upload.value = _upload.value.copy(error = errorMessage)
+                }
+            },
+            onComplete = { summary ->
+                // Map tracker ids back to this batch's URIs/names.
+                val storedUris = summary.storedEntryIds.mapNotNull { entryId ->
+                    entryIds.indexOf(entryId).takeIf { it >= 0 }?.let { uris[it] }
+                }
+                val duplicateNames = summary.duplicateEntryIds.mapNotNull { entryId ->
+                    container.uploadTracker.entries.value
+                        .firstOrNull { it.id == entryId }?.name
+                }
+                _upload.value = _upload.value.copy(
+                    active = false,
+                    fraction = 1f,
+                    completed = uris.size,
+                    duplicates = duplicateNames,
+                )
+                // A skipped duplicate is reported as information, not as an error, and
+                // it does not stop the remaining files from uploading.
+                val skipped = when (duplicateNames.size) {
+                    0 -> ""
+                    1 -> " · \"${duplicateNames.first()}\" was already in your vault"
+                    else -> " · ${duplicateNames.size} files were already in your vault"
+                }
+                val cancelledNote = if (summary.cancelledCount > 0) {
+                    " · ${summary.cancelledCount} cancelled"
+                } else {
+                    ""
+                }
+                when {
+                    summary.failedCount > 0 -> _events.trySend(
+                        "${summary.failedCount} of ${uris.size} uploads failed: ${summary.lastError.orEmpty()}$skipped$cancelledNote",
+                    )
+                    storedUris.isNotEmpty() -> _events.trySend(
+                        "${storedUris.size} file(s) encrypted and stored$skipped$cancelledNote",
+                    )
+                    summary.cancelledCount > 0 -> _events.trySend("Uploads cancelled$skipped")
+                    else -> _events.trySend("Nothing new to store$skipped$cancelledNote")
+                }
+                // Only files verifiably in the vault may have their original
+                // deleted (the setting previously ran on unverified success
+                // paths; the engine only reports stored Uris here).
+                if (storedUris.isNotEmpty() && container.settings.deleteOriginalsAfterUpload) {
+                    requestOriginalDeletion(storedUris)
+                }
+            },
+        )
     }
+
+    /** Pause/resume/cancel/retry for one timeline entry (see UploadEngine). */
+    fun pauseUpload(entryId: Long) { container.uploadEngine.pause(entryId) }
+
+    fun resumeUpload(entryId: Long) { container.uploadEngine.resume(entryId) }
+
+    fun cancelUpload(entryId: Long) { container.uploadEngine.cancel(entryId) }
+
+    fun retryUpload(entryId: Long) { container.uploadEngine.retry(entryId) }
 
     /** The file's own name, read cheaply from the provider; null if it will not say. */
     private fun displayNameOf(uri: Uri): String? = runCatching {
@@ -394,19 +328,6 @@ class VaultViewModel(private val container: AppContainer) : ViewModel() {
             .query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)
             ?.use { cursor -> if (cursor.moveToFirst()) cursor.getString(0) else null }
     }.getOrNull()?.takeIf { it.isNotBlank() }
-
-    /**
-     * True only when the failure happened before any byte could have been
-     * accepted: no route to the host, or the platform proxy answered 502/503/504
-     * while the instance was still starting. Retrying anything else could store
-     * the same file twice.
-     */
-    private fun neverReachedServer(failure: ApiResult.Failure): Boolean {
-        val cause = failure.cause
-        return cause is java.net.ConnectException ||
-            cause is java.net.UnknownHostException ||
-            failure.status == 502 || failure.status == 503 || failure.status == 504
-    }
 
     /**
      * Prepares the delete-original step after a confirmed upload.

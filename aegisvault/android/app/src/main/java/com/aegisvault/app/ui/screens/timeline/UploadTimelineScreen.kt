@@ -40,6 +40,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Cancel
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.CloudUpload
 import androidx.compose.material.icons.outlined.ContentCopy
@@ -97,11 +98,16 @@ import kotlin.math.roundToInt
 fun UploadTimelineScreen(
     tracker: UploadTracker,
     onPickFiles: () -> Unit,
+    onPause: (Long) -> Unit = {},
+    onResume: (Long) -> Unit = {},
+    onCancel: (Long) -> Unit = {},
+    onRetry: (Long) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val palette = NeumTheme.colors
     val entries by tracker.entries.collectAsStateWithLifecycle()
     val active = entries.count { it.isActive }
+    val paused = entries.count { it.stage == UploadStage.PAUSED }
     val stored = entries.count { it.stage == UploadStage.DONE }
     val failed = entries.count { it.stage == UploadStage.FAILED }
 
@@ -127,6 +133,7 @@ fun UploadTimelineScreen(
                 Text(
                     text = when {
                         entries.isEmpty() -> "Nothing sent yet"
+                        paused > 0 && paused == active -> "$paused paused"
                         active > 0 -> "$active in progress"
                         else -> "All finished"
                     },
@@ -153,7 +160,15 @@ fun UploadTimelineScreen(
                 items(entries, key = { it.id }) { entry ->
                     val isFirst = entry.id == entries.first().id
                     val isLast = entry.id == entries.last().id
-                    TimelineRow(entry = entry, isFirst = isFirst, isLast = isLast)
+                    TimelineRow(
+                        entry = entry,
+                        isFirst = isFirst,
+                        isLast = isLast,
+                        onPause = onPause,
+                        onResume = onResume,
+                        onCancel = onCancel,
+                        onRetry = onRetry,
+                    )
                 }
             }
         }
@@ -204,7 +219,15 @@ private fun SummaryTile(label: String, count: Int, tint: Color, modifier: Modifi
 }
 
 @Composable
-private fun TimelineRow(entry: UploadEntry, isFirst: Boolean, isLast: Boolean) {
+private fun TimelineRow(
+    entry: UploadEntry,
+    isFirst: Boolean,
+    isLast: Boolean,
+    onPause: (Long) -> Unit,
+    onResume: (Long) -> Unit,
+    onCancel: (Long) -> Unit,
+    onRetry: (Long) -> Unit,
+) {
     val palette = NeumTheme.colors
 
     // Each row slides up and fades in the first time it appears.
@@ -220,7 +243,7 @@ private fun TimelineRow(entry: UploadEntry, isFirst: Boolean, isLast: Boolean) {
             Rail(entry = entry, isFirst = isFirst, isLast = isLast)
             Spacer(Modifier.width(10.dp))
             Box(Modifier.weight(1f).padding(bottom = 14.dp)) {
-                EntryCard(entry)
+                EntryCard(entry, onPause, onResume, onCancel, onRetry)
             }
         }
     }
@@ -234,6 +257,8 @@ private fun Rail(entry: UploadEntry, isFirst: Boolean, isLast: Boolean) {
         UploadStage.DONE -> palette.success
         UploadStage.FAILED -> palette.danger
         UploadStage.DUPLICATE -> palette.warning
+        UploadStage.PAUSED -> palette.warning
+        UploadStage.CANCELLED -> palette.textTertiary
         else -> palette.accent
     }
     val lineColor = palette.accentSoft
@@ -295,7 +320,8 @@ private fun Node(entry: UploadEntry, tint: Color, modifier: Modifier = Modifier)
             .offset { IntOffset(shake.value.roundToInt(), 0) },
         contentAlignment = Alignment.Center,
     ) {
-        if (entry.isActive) {
+        // A paused transfer is alive but still: no pulse.
+        if (entry.isActive && entry.stage != UploadStage.PAUSED) {
             Box(
                 Modifier
                     .size(28.dp)
@@ -317,6 +343,8 @@ private fun Node(entry: UploadEntry, tint: Color, modifier: Modifier = Modifier)
                 UploadStage.DUPLICATE -> Icons.Outlined.ContentCopy
                 UploadStage.FAILED -> Icons.Outlined.ErrorOutline
                 UploadStage.QUEUED -> Icons.Outlined.Schedule
+                UploadStage.PAUSED -> Icons.Outlined.Schedule
+                UploadStage.CANCELLED -> Icons.Outlined.Cancel
                 else -> Icons.Outlined.CloudUpload
             }
             Icon(
@@ -332,7 +360,13 @@ private fun Node(entry: UploadEntry, tint: Color, modifier: Modifier = Modifier)
 }
 
 @Composable
-private fun EntryCard(entry: UploadEntry) {
+private fun EntryCard(
+    entry: UploadEntry,
+    onPause: (Long) -> Unit,
+    onResume: (Long) -> Unit,
+    onCancel: (Long) -> Unit,
+    onRetry: (Long) -> Unit,
+) {
     val palette = NeumTheme.colors
     val expanded = entry.isActive || entry.stage == UploadStage.FAILED
 
@@ -383,9 +417,31 @@ private fun EntryCard(entry: UploadEntry) {
                 }
             }
 
-            if (entry.stage == UploadStage.UPLOADING) {
+            // Bar shows while sending and while paused (fraction is held).
+            if (entry.stage == UploadStage.UPLOADING || entry.stage == UploadStage.PAUSED) {
                 Spacer(Modifier.height(10.dp))
                 ProgressBar(fraction = entry.fraction)
+            }
+
+            // Engine-backed controls: pause/resume holds the transfer in
+            // place, cancel ends it as CANCELLED, retry re-runs the file.
+            val showActions = entry.isActive ||
+                entry.stage == UploadStage.FAILED || entry.stage == UploadStage.CANCELLED
+            if (showActions) {
+                Spacer(Modifier.height(8.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (entry.stage == UploadStage.PAUSED) {
+                        NeumChip(label = "Resume", selected = false, onClick = { onResume(entry.id) })
+                    } else if (entry.isActive) {
+                        NeumChip(label = "Pause", selected = false, onClick = { onPause(entry.id) })
+                    }
+                    if (entry.isActive) {
+                        NeumChip(label = "Cancel", selected = false, onClick = { onCancel(entry.id) })
+                    }
+                    if (entry.stage == UploadStage.FAILED || entry.stage == UploadStage.CANCELLED) {
+                        NeumChip(label = "Retry", selected = false, onClick = { onRetry(entry.id) })
+                    }
+                }
             }
 
             AnimatedVisibility(

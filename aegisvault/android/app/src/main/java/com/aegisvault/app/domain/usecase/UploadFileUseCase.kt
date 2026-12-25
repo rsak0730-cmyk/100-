@@ -15,12 +15,14 @@ import com.aegisvault.app.core.crypto.VaultCryptoEngine
 import com.aegisvault.app.core.network.ApiResult
 import com.aegisvault.app.core.network.ByteArrayRequestBody
 import com.aegisvault.app.core.network.EncryptingRequestBody
+import com.aegisvault.app.core.network.TransferGate
 import com.aegisvault.app.core.network.describeNetworkError
 import com.aegisvault.app.core.network.toApiResult
 import com.aegisvault.app.data.remote.VaultApi
 import com.aegisvault.app.domain.model.UploadReceipt
 import com.aegisvault.app.domain.model.VaultCategory
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
 import okhttp3.MultipartBody
 import java.io.File
@@ -68,6 +70,11 @@ class UploadFileUseCase(
         val isDuplicate: (suspend (sha256: String, sizeBytes: Long) -> Boolean)? = null,
         /** Invoked once the digest is known, so the caller can store it. */
         val onDigest: ((sha256: String) -> Unit)? = null,
+        /**
+         * Pause/cancel gate for this transfer (set by the upload engine per
+         * attempt; retry installs a fresh one). Null = ungated one-shot calls.
+         */
+        val gate: TransferGate? = null,
     )
 
     data class Progress(
@@ -173,6 +180,7 @@ class UploadFileUseCase(
                         iv = iv,
                         offset = part.offset,
                         length = part.length,
+                        gate = request.gate,
                         onProgress = { written ->
                             // Report progress across the whole file, not per
                             // part, so the bar does not restart five times.
@@ -209,6 +217,17 @@ class UploadFileUseCase(
 
                 when (val result = response.toApiResult { it.item }) {
                     is ApiResult.Success -> {
+                        // Integrity: the stored row must match the part just
+                        // encrypted, or the reassembled file would be corrupt
+                        // with no signal anywhere. Fail + roll back instead.
+                        val storedSize = response.body()?.item?.sizeBytes
+                        if (storedSize != null && storedSize != part.length) {
+                            rollbackParts(uploaded)
+                            return ApiResult.Failure(
+                                message = "$partLabel failed: server stored $storedSize bytes, expected ${part.length}",
+                                code = INTEGRITY_CODE,
+                            )
+                        }
                         uploaded += UploadReceipt(
                             id = result.value.id,
                             tgMessageId = result.value.tgMessageId,
@@ -239,6 +258,15 @@ class UploadFileUseCase(
             )
             // The first part is the handle the rest of the app uses.
             return ApiResult.Success(uploaded.first())
+        } catch (t: Throwable) {
+            // A throw mid-loop (gate cancel, network death, coroutine
+            // cancellation) must not strand already-stored parts. The
+            // clean-failure branch above already rolled back and returned,
+            // so reaching here means the loop never got to report — roll
+            // back under NonCancellable (a cancelled coroutine cannot run
+            // the DELETE calls otherwise) and rethrow untouched.
+            withContext(NonCancellable) { rollbackParts(uploaded) }
+            throw t
         } finally {
             // The plaintext spool is the largest thing on disk; drop it even on
             // cancellation.
@@ -426,6 +454,7 @@ class UploadFileUseCase(
                     file = uploadFile,
                     aesKey = request.aesKey,
                     iv = iv,
+                    gate = request.gate,
                     onProgress = { written ->
                         onProgress(
                             Progress(
@@ -470,14 +499,34 @@ class UploadFileUseCase(
                 totalParts = null,
             )
 
-            response.toApiResult { body ->
+            val mapped = response.toApiResult { body ->
                 UploadReceipt(
                     id = body.item.id,
                     tgMessageId = body.item.tgMessageId,
                     displayName = displayName,
                 )
-            }.also { result ->
-                val stage = if (result.isSuccess) Progress.Stage.DONE else Progress.Stage.FAILED
+            }
+            // Integrity: the bridge echoes the stored row; its size must be
+            // the plaintext size just encrypted. A mismatch means something
+            // between socket and storage mangled the upload — report it
+            // instead of filing a corrupt copy as success. (The row does
+            // exist server-side; a retry is caught by duplicate detection
+            // rather than double-storing.)
+            val result = if (mapped is ApiResult.Success) {
+                val storedSize = response.body()?.item?.sizeBytes
+                if (storedSize != null && storedSize != plaintextSize) {
+                    ApiResult.Failure(
+                        message = "Server stored $storedSize bytes but $plaintextSize were sent",
+                        code = INTEGRITY_CODE,
+                    )
+                } else {
+                    mapped
+                }
+            } else {
+                mapped
+            }
+            result.also { res ->
+                val stage = if (res.isSuccess) Progress.Stage.DONE else Progress.Stage.FAILED
                 onProgress(Progress(request.uri, displayName, sizeBytes, sizeBytes, stage))
             }
         } catch (t: Throwable) {
@@ -537,6 +586,9 @@ class UploadFileUseCase(
 
     companion object {
         private const val TAG = "UploadFileUseCase"
+
+        /** ApiResult code for a stored-size mismatch (see integrity checks). */
+        const val INTEGRITY_CODE = "INTEGRITY_MISMATCH"
         private const val DEFAULT_BUFFER = 128 * 1024
 
         /**

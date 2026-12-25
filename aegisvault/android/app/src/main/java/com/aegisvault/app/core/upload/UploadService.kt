@@ -13,6 +13,7 @@ import androidx.core.app.ServiceCompat
 import com.aegisvault.app.AegisVaultApplication
 import com.aegisvault.app.MainActivity
 import com.aegisvault.app.R
+import com.aegisvault.app.core.upload.UploadStage
 import com.aegisvault.app.core.work.TransferNotifications
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -87,7 +88,8 @@ class UploadService : Service() {
                     stopSelf()
                 } else {
                     val fraction = active.map { it.fraction }.average().toFloat()
-                    notify(build(activeCount = active.size, fraction = fraction))
+                    val paused = active.count { it.stage == UploadStage.PAUSED }
+                    notify(build(activeCount = active.size, fraction = fraction, pausedCount = paused))
                 }
             }
         }
@@ -106,7 +108,7 @@ class UploadService : Service() {
         getSystemService(NotificationManager::class.java)?.notify(NOTIFICATION_ID, notification)
     }
 
-    private fun build(activeCount: Int, fraction: Float): Notification {
+    private fun build(activeCount: Int, fraction: Float, pausedCount: Int = 0): Notification {
         val percent = (fraction.coerceIn(0f, 1f) * 100).roundToInt()
         val open = PendingIntent.getActivity(
             this,
@@ -117,10 +119,15 @@ class UploadService : Service() {
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
         val noun = if (activeCount == 1) "file" else "files"
+        val text = when {
+            pausedCount > 0 && pausedCount == activeCount -> "Paused · $activeCount $noun"
+            pausedCount > 0 -> "$pausedCount paused · $activeCount $noun… $percent%"
+            else -> "Securing $activeCount $noun… $percent%"
+        }
         return NotificationCompat.Builder(this, TransferNotifications.CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_launcher_foreground)
             .setContentTitle("AegisVault")
-            .setContentText("Securing $activeCount $noun… $percent%")
+            .setContentText(text)
             .setProgress(100, percent, false)
             .setOngoing(true)
             .setSilent(true)

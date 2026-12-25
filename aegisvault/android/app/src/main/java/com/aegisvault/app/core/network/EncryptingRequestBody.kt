@@ -33,6 +33,12 @@ class EncryptingRequestBody(
     private val offset: Long = 0L,
     /** Byte length of this part. Defaults to "everything after `offset`". */
     private val length: Long = -1L,
+    /**
+     * Optional pause/cancel gate (upload engine), consulted between chunks.
+     * Pausing blocks this writer thread with the connection held open;
+     * cancelling fails the write. Null = ungated (every other caller).
+     */
+    private val gate: TransferGate? = null,
 ) : RequestBody() {
 
     override fun contentType(): MediaType = contentType
@@ -76,6 +82,10 @@ class EncryptingRequestBody(
                 toSkip -= 1
             }
             while (remaining > 0) {
+                // Pause/cancel gate: checked per chunk so a pause takes
+                // effect within 64 KB and a resume continues the same
+                // keystream exactly where it stopped.
+                gate?.awaitOpen()
                 val want = minOf(buffer.size.toLong(), remaining).toInt()
                 val read = input.read(buffer, 0, want)
                 if (read < 0) break

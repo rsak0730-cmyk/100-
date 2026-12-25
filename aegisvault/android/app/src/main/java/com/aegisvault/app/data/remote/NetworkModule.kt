@@ -71,6 +71,16 @@ class NetworkModule(private val settings: SecureSettings) {
         }
 
         return OkHttpClient.Builder()
+            .dispatcher(
+                okhttp3.Dispatcher().apply {
+                    // The upload engine runs up to its concurrency cap
+                    // (UploadEngine.MAX_CONCURRENT_CAP = 10) transfers in
+                    // parallel; OkHttp's per-host default of 5 would silently
+                    // re-serialise them. Streams/downloads share this client
+                    // and are unaffected below the cap.
+                    maxRequestsPerHost = 10
+                },
+            )
             // Unlimited transfer timeouts. A 1.9 GB upload over a slow mobile
             // link is legitimately hours long, and any read/write/call deadline
             // would abort it mid-transfer with no way to resume. The connect

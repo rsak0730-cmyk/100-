@@ -467,6 +467,10 @@ fun AegisNavHost(
                 UploadTimelineScreen(
                     tracker = container.uploadTracker,
                     onPickFiles = onRequestPickFiles,
+                    onPause = { entryId -> container.uploadEngine.pause(entryId) },
+                    onResume = { entryId -> container.uploadEngine.resume(entryId) },
+                    onCancel = { entryId -> container.uploadEngine.cancel(entryId) },
+                    onRetry = { entryId -> container.uploadEngine.retry(entryId) },
                 )
             }
 

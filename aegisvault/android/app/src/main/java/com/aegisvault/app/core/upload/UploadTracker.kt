@@ -14,6 +14,10 @@ enum class UploadStage(val label: String) {
     DONE("Stored"),
     DUPLICATE("Already in your vault"),
     FAILED("Failed"),
+    /** User-paused: transfer held open, resumable in place (engine gate). */
+    PAUSED("Paused"),
+    /** User-cancelled before completion; nothing was stored. Retryable. */
+    CANCELLED("Cancelled"),
 }
 
 /** One line on a file's timeline: what happened, and when. */
@@ -36,8 +40,13 @@ data class UploadEntry(
     val detail: String? = null,
     val steps: List<UploadStep> = emptyList(),
 ) {
+    /**
+     * Still in flight — including PAUSED (the transfer exists and can resume).
+     * Terminal: DONE, FAILED, DUPLICATE, CANCELLED.
+     */
     val isActive: Boolean
-        get() = stage != UploadStage.DONE && stage != UploadStage.FAILED && stage != UploadStage.DUPLICATE
+        get() = stage != UploadStage.DONE && stage != UploadStage.FAILED &&
+            stage != UploadStage.DUPLICATE && stage != UploadStage.CANCELLED
 }
 
 /**
@@ -130,6 +139,62 @@ class UploadTracker(private val clock: () -> Long = System::currentTimeMillis) {
                 finishedAtMillis = now,
                 error = message,
                 steps = entry.steps + UploadStep(message, now, isError = true),
+            )
+        }
+    }
+
+    /** User paused the transfer (engine gate closed; resumable). */
+    fun paused(id: Long) {
+        change(id) { entry ->
+            val now = clock()
+            entry.copy(
+                stage = UploadStage.PAUSED,
+                steps = entry.steps + UploadStep("Paused", now),
+            )
+        }
+    }
+
+    /** Pause released. Stage returns to UPLOADING; the next progress event confirms it. */
+    fun resumed(id: Long) {
+        change(id) { entry ->
+            if (entry.stage != UploadStage.PAUSED) {
+                entry
+            } else {
+                val now = clock()
+                entry.copy(
+                    stage = UploadStage.UPLOADING,
+                    steps = entry.steps + UploadStep("Resumed", now),
+                )
+            }
+        }
+    }
+
+    fun cancelled(id: Long) {
+        change(id) { entry ->
+            if (entry.stage == UploadStage.DONE) {
+                entry
+            } else {
+                val now = clock()
+                entry.copy(
+                    stage = UploadStage.CANCELLED,
+                    finishedAtMillis = now,
+                    steps = entry.steps + UploadStep("Cancelled", now),
+                )
+            }
+        }
+    }
+
+    /** Resets a terminal entry for another attempt (engine retry). */
+    fun retried(id: Long) {
+        change(id) { entry ->
+            val now = clock()
+            entry.copy(
+                stage = UploadStage.QUEUED,
+                fraction = 0f,
+                finishedAtMillis = null,
+                error = null,
+                detail = null,
+                steps = entry.steps + UploadStep("Retrying", now),
             )
         }
     }

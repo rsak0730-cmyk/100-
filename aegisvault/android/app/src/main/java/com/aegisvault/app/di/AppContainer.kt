@@ -24,6 +24,8 @@ import android.util.Log
 import androidx.core.content.ContextCompat
 import com.aegisvault.app.core.upload.UploadService
 import com.aegisvault.app.core.upload.UploadTracker
+import com.aegisvault.app.core.upload.UploadEngine
+import com.aegisvault.app.core.upload.EngineProgress
 import com.aegisvault.app.core.storage.CacheSweeper
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
@@ -141,6 +143,51 @@ class AppContainer(context: Context) {
 
     val uploadUseCase: UploadFileUseCase by lazy {
         UploadFileUseCase(appContext, api) { "Bearer ${settings.apiSecret}" }
+    }
+
+    /**
+     * App-scope upload scheduler: bounded adaptive concurrency (small files
+     * parallel, large/unknown serialize), pause/resume/cancel/retry, and the
+     * wake-a-sleeping-server retry — around the same [uploadUseCase] the
+     * screens always called. Progress is mapped to [EngineProgress] here at
+     * the seam so the engine stays free of Android types.
+     */
+    val uploadEngine: UploadEngine<UploadFileUseCase.Request> by lazy {
+        UploadEngine(
+            scope = appScope,
+            tracker = uploadTracker,
+            executor = { request, gate, emit ->
+                uploadUseCase.execute(request.copy(gate = gate)) { progress ->
+                    emit(
+                        EngineProgress(
+                            displayName = progress.displayName,
+                            fraction = progress.fraction,
+                            stage = progress.stage,
+                            detail = progress.partLabel,
+                        ),
+                    )
+                }
+            },
+            keyOf = { it.uri.toString() },
+            sizeOf = { request ->
+                runCatching {
+                    appContext.contentResolver.query(
+                        request.uri,
+                        arrayOf(android.provider.OpenableColumns.SIZE),
+                        null,
+                        null,
+                        null,
+                    )?.use { cursor ->
+                        if (cursor.moveToFirst() && !cursor.isNull(0)) cursor.getLong(0) else null
+                    }
+                }.getOrNull()
+            },
+            wakeServer = { repository.ping() },
+            // A stored file refreshes the library immediately (serialized
+            // inside the engine so a finishing batch cannot fan out syncs).
+            afterStored = { _, _ -> repository.sync() },
+            onError = { message, error -> Log.w("UploadEngine", message, error) },
+        )
     }
 
     /**
