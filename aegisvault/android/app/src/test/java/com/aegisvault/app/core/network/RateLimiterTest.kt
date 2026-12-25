@@ -43,7 +43,8 @@ class RateLimiterTest {
         h.limiter.acquire(1_000)
         assertEquals(listOf(1_000L), h.sleeps)
         h.limiter.acquire(500)
-        assertEquals(listOf(1_000L, 1_500L), h.sleeps)
+        // Two seconds are already reserved; this chunk queues behind them.
+        assertEquals(listOf(1_000L, 2_000L), h.sleeps)
     }
 
     @Test
