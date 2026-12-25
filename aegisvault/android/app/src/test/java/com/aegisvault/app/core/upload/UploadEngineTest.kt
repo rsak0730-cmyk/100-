@@ -73,7 +73,7 @@ class UploadEngineTest {
         try {
             runBlocking { withTimeout(10_000) { deferred.await() } }
         } catch (e: Exception) {
-            fail<BatchSummary>("batch never completed; entries=${tracker.entries.value}")
+            throw AssertionError("batch never completed; entries=${tracker.entries.value}")
             throw e
         }
 
