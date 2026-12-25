@@ -19,7 +19,7 @@ Last updated: 2026-12-25 · Branch `arena/6a310c89-100` @ `7fb65b1` + dedicated-
 | Setup guard (existing-vault probe, no silent new key) | CI VERIFIED (automated) | code + JVM/unit coverage; device: PENDING |
 | PIN-change rewrap of same master key (local + remote) | CI VERIFIED (automated) | `rewrapPassword` tests |
 | Auth phases + polled presence + `commit()` key saves | CI VERIFIED (automated) | `7fb65b1`, CI 51789584290; `AuthPhasePolicyTest` ×6; device: PENDING |
-| Dedicated `vault_key_backup` record, transactional rotation, `/previous` rollback endpoints, client rollback-to-previous | IMPLEMENTED | this commit; server 172/172 locally (+6 tests); Postgres path unexercised locally |
+| Dedicated `vault_key_backup` record, transactional rotation, `/previous` rollback endpoints, client rollback-to-previous | CI VERIFIED (automated) | `89a50fc`/`d565884`; backend CI 51791083897 (172/172), Android CI success; Postgres path unexercised locally |
 | Optional recovery key (Settings, shown once) | CI VERIFIED (automated) | create/rotate/restore paths unit-tested |
 
 Exact counts will be replaced by CI-verified numbers after the auth-phase
@@ -29,8 +29,8 @@ commit's runs complete; do not treat this file as runtime evidence.
 
 | Feature | Status | Notes |
 |---|---|---|
-| Dedicated backend record for key backup (`vault_key_backup`) | IMPLEMENTED | done this commit; Telegram copy kept as fallback |
-| Transactional migration w/ previous-version retention | IMPLEMENTED | single-tx rotation; identical re-upload rotates nothing |
+| Dedicated backend record for key backup (`vault_key_backup`) | CI VERIFIED (automated) | `89a50fc`; Telegram copy kept as fallback |
+| Transactional migration w/ previous-version retention | CI VERIFIED (automated) | single-tx rotation; identical re-upload rotates nothing |
 | Cold-start/background/config-change auth matrix | BLOCKED | Needs device/emulator |
 
 ## Phase 2 — storage reliability (B1–B5, S4)

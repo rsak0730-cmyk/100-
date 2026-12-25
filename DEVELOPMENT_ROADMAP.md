@@ -21,7 +21,7 @@ RUNTIME VERIFIED · BLOCKED · DEFERRED
 | Upload-crash hotfix (unguarded `getType()` + unguarded app scope) | `2441b69` | CI 51759091806 success; `UploadResolveTest` (8 tests). On-device upload: **unverified** |
 | Remote encrypted master-key backup + reinstall restore | `67de951`, `62a405b`, `587bcbf` | Android CI success on `587bcbf`; backend CI success; server 166/166; new `MasterKeyBackupTest`. On-device reinstall: **unverified** |
 | Auth-state machine (`AuthPhase`) + polled vault-presence + `commit()` saves | `7fb65b1` | CI 51789584290 success; `AuthPhasePolicyTest` (6 tests). Device race reproduction: **unverified** |
-| Dedicated `vault_key_backup` record + transactional current→previous rotation; Telegram fallback read; client rollback-to-previous on failed unwrap | this commit (see git log) | Server suite 172/172 locally incl. 6 new rotation/fallback tests. Postgres SQL path: **unexercised** (no DATABASE_URL in sandbox) — runtime pending |
+| Dedicated `vault_key_backup` record + transactional current→previous rotation; Telegram fallback read; client rollback-to-previous on failed unwrap | `89a50fc` (+ flake fix `d565884`) | Backend CI 51791083897 success (172/172); Android CI 51790495371 success at `89a50fc`. Postgres SQL path: **unexercised** (no DATABASE_URL in sandbox) — runtime pending |
 
 Environment note (2026-12-25): the sandbox is rebuilt each turn from the base
 commit + cumulative patch replay; local HEAD may lag the pushed branch tip.
@@ -87,12 +87,13 @@ multi-channel streaming, sync pagination, schema drift, integrity tags).
 
 ## Phase plan (merged)
 
-### Phase 1 — Core stability, auth state & key recovery — **IN PROGRESS**
-Auth-phase machine ✅ (`7fb65b1`). Dedicated backend record + transactional
-rotation ✅ (this commit; Postgres path unexercised locally — no
-DATABASE_URL in sandbox; memory store fully tested). Remaining for the
-gate: CI green on this commit + APK published. Runtime
-reinstall/cold-start verification: PENDING (no device).
+### Phase 1 — Core stability, auth state & key recovery — **AUTOMATED CHECKS PASSED / RUNTIME VERIFICATION PENDING**
+Auth-phase machine ✅ (`7fb65b1`, CI 51789584290). Dedicated backend record +
+transactional rotation ✅ (`89a50fc`, backend CI 51791083897 after the
+`d565884` test-isolation fix; Android CI success at `89a50fc`; memory store
+fully tested, Postgres path unexercised — no DATABASE_URL in sandbox).
+Automated completion gate passed. Runtime reinstall/cold-start
+verification: PENDING (no device/emulator/Telegram in sandbox).
 
 ### Phase 2 — Core storage reliability — PLANNED
 B1 thumbnail GCM/CTR mismatch · B2 >1.9 GB split send + reassembly ·
