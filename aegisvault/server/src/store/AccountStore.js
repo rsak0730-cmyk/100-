@@ -48,6 +48,8 @@ CREATE TABLE IF NOT EXISTS vault_sessions (
   access_hash       text NOT NULL,
   refresh_hash      text NOT NULL,
   prev_refresh_hash text,
+  refresh_rotated_at timestamptz,
+  prev_refresh_hashes text,
   device_label      text,
   created_at        timestamptz NOT NULL DEFAULT now(),
   access_expires_at timestamptz NOT NULL,
@@ -55,6 +57,13 @@ CREATE TABLE IF NOT EXISTS vault_sessions (
   last_used_at      timestamptz NOT NULL DEFAULT now(),
   revoked_at        timestamptz
 )`;
+
+// Existing deployments created the table before refresh_rotated_at existed;
+// CREATE TABLE IF NOT EXISTS alone would never add it, so migrate in place.
+const SESSION_ROTATED_AT_DDL =
+  'ALTER TABLE vault_sessions ADD COLUMN IF NOT EXISTS refresh_rotated_at timestamptz';
+const SESSION_PREV_HASHES_DDL =
+  'ALTER TABLE vault_sessions ADD COLUMN IF NOT EXISTS prev_refresh_hashes text';
 
 const SESSION_INDEX_DDL =
   'CREATE INDEX IF NOT EXISTS vault_sessions_account_idx ON vault_sessions (account_id)';
@@ -102,6 +111,15 @@ function sessionRowToRecord(row) {
     accessHash: row.access_hash,
     refreshHash: row.refresh_hash,
     prevRefreshHash: row.prev_refresh_hash ?? null,
+    refreshRotatedAt: iso(row.refresh_rotated_at),
+    // Ring entries are "hash@retiredAtMs" so grace is measured per token.
+    prevRefreshHashes: row.prev_refresh_hashes
+      ? row.prev_refresh_hashes.split(',').map((part) => {
+          const [hash, at] = part.split('@');
+          const retiredAtMs = Number(at);
+          return hash && Number.isFinite(retiredAtMs) ? { hash, retiredAtMs } : null;
+        }).filter(Boolean)
+      : [],
     deviceLabel: row.device_label ?? null,
     createdAt: iso(row.created_at),
     accessExpiresAt: iso(row.access_expires_at),
@@ -172,6 +190,8 @@ export function createMemoryAccountStore() {
         accessHash,
         refreshHash,
         prevRefreshHash: null,
+        refreshRotatedAt: null,
+        prevRefreshHashes: [],
         deviceLabel: deviceLabel ?? null,
         createdAt: nowIso,
         accessExpiresAt,
@@ -190,19 +210,27 @@ export function createMemoryAccountStore() {
 
     async findSessionByRefreshHash(hash) {
       for (const s of sessionsById.values()) {
-        if (s.refreshHash === hash || s.prevRefreshHash === hash) return copySession(s);
+        if (s.refreshHash === hash || s.prevRefreshHash === hash || s.prevRefreshHashes.some((e) => e.hash === hash)) {
+          return copySession(s);
+        }
       }
       return null;
     },
 
-    async rotateSession(sessionId, { accessHash, refreshHash, accessExpiresAt, refreshExpiresAt }) {
+    // Compare-and-swap on the current refresh hash: a concurrent rotation
+    // that already replaced it makes this call a no-op (null), and the
+    // caller re-reads and re-decides instead of clobbering the winner.
+    async rotateSession(sessionId, expectedRefreshHash, { accessHash, refreshHash, accessExpiresAt, refreshExpiresAt, rotatedAt, rotatedAtMs }) {
       const s = sessionsById.get(sessionId);
-      if (!s) return null;
+      if (!s || s.refreshHash !== expectedRefreshHash) return null;
+      const retiredAtMs = rotatedAtMs ?? Date.parse(rotatedAt ?? new Date().toISOString());
+      s.prevRefreshHashes = [{ hash: s.refreshHash, retiredAtMs }, ...s.prevRefreshHashes].slice(0, 4);
       s.prevRefreshHash = s.refreshHash;
       s.accessHash = accessHash;
       s.refreshHash = refreshHash;
       s.accessExpiresAt = accessExpiresAt;
       s.refreshExpiresAt = refreshExpiresAt;
+      s.refreshRotatedAt = rotatedAt ?? new Date(retiredAtMs).toISOString();
       s.lastUsedAt = new Date().toISOString();
       return copySession(s);
     },
@@ -260,6 +288,8 @@ function createPostgresAccountStore(pool) {
     schemaReady ??= (async () => {
       await pool.query(ACCOUNT_TABLE_DDL);
       await pool.query(SESSION_TABLE_DDL);
+      await pool.query(SESSION_ROTATED_AT_DDL);
+      await pool.query(SESSION_PREV_HASHES_DDL);
       await pool.query(SESSION_INDEX_DDL);
       await pool.query(SESSION_ACCESS_INDEX_DDL);
       await pool.query(SESSION_REFRESH_INDEX_DDL);
@@ -333,24 +363,30 @@ function createPostgresAccountStore(pool) {
     async findSessionByRefreshHash(hash) {
       await ensureSchema();
       const { rows } = await pool.query(
-        'SELECT * FROM vault_sessions WHERE refresh_hash = $1 OR prev_refresh_hash = $1',
+        `SELECT * FROM vault_sessions
+          WHERE refresh_hash = $1 OR prev_refresh_hash = $1
+             OR prev_refresh_hashes LIKE '%' || $1 || '%'`,
         [hash],
       );
       return sessionRowToRecord(rows[0] ?? null);
     },
 
-    async rotateSession(sessionId, { accessHash, refreshHash, accessExpiresAt, refreshExpiresAt }) {
+    async rotateSession(sessionId, expectedRefreshHash, { accessHash, refreshHash, accessExpiresAt, refreshExpiresAt, rotatedAt, rotatedAtMs }) {
       await ensureSchema();
       const { rows } = await pool.query(
         `UPDATE vault_sessions SET
            prev_refresh_hash = refresh_hash,
+           prev_refresh_hashes = left(
+             refresh_hash || '@' || $8 || CASE WHEN prev_refresh_hashes IS NULL OR prev_refresh_hashes = ''
+               THEN '' ELSE ',' || prev_refresh_hashes END, 315),
            access_hash = $2,
            refresh_hash = $3,
            access_expires_at = $4,
            refresh_expires_at = $5,
+           refresh_rotated_at = $7,
            last_used_at = now()
-         WHERE id = $1 RETURNING *`,
-        [sessionId, accessHash, refreshHash, accessExpiresAt, refreshExpiresAt],
+         WHERE id = $1 AND refresh_hash = $6 RETURNING *`,
+        [sessionId, accessHash, refreshHash, accessExpiresAt, refreshExpiresAt, expectedRefreshHash, rotatedAt ?? new Date().toISOString(), rotatedAtMs ?? Date.now()],
       );
       return sessionRowToRecord(rows[0] ?? null);
     },

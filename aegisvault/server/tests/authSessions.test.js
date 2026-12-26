@@ -125,7 +125,7 @@ test('accounts are keyed by verified UID, never merged by email', async () => {
   }
 });
 
-test('refresh rotates tokens; reuse of a rotated token revokes everything', async () => {
+test('refresh rotates tokens; immediate reuse of the retired token is a benign retry, not theft', async () => {
   const { app } = buildApp({}, {
     accountStore: createMemoryAccountStore(),
     idTokenVerifier: fakeVerifier(),
@@ -147,14 +147,35 @@ test('refresh rotates tokens; reuse of a rotated token revokes everything', asyn
     const fresh = await call(baseUrl, '/auth/me', { token: rotated.body.accessToken });
     assert.equal(fresh.status, 200);
 
-    // Replaying the rotated-out refresh token = theft signal: revoke all.
+    // Replaying the just-retired refresh token within the grace window is
+    // the lost-response / duplicate-request case (e.g. a refresh that
+    // succeeded server-side but timed out on a waking bridge): it rotates
+    // again instead of revoking the whole token family. This used to nuke
+    // every session — the recurring "Session expired" reports.
     const replay = await call(baseUrl, '/auth/refresh', {
       method: 'POST',
       body: { refreshToken: first.body.refreshToken },
     });
-    assert.equal(replay.status, 401);
-    const afterRevoke = await call(baseUrl, '/auth/me', { token: rotated.body.accessToken });
-    assert.equal(afterRevoke.status, 401);
+    assert.equal(replay.status, 200);
+    assert.notEqual(replay.body.refreshToken, rotated.body.refreshToken);
+    // The intermediate access token is retired by the second rotation...
+    const intermediate = await call(baseUrl, '/auth/me', { token: rotated.body.accessToken });
+    assert.equal(intermediate.status, 401);
+    // ...but the session family is alive on the newest pair.
+    const newest = await call(baseUrl, '/auth/me', { token: replay.body.accessToken });
+    assert.equal(newest.status, 200);
+
+    // Replaying the original token once more is still inside ITS grace
+    // window (measured per token), so it benignly rotates again — and the
+    // family remains alive throughout. Post-grace replay semantics are
+    // pinned in sessionRenewal.test.js with an injected clock.
+    const replayAgain = await call(baseUrl, '/auth/refresh', {
+      method: 'POST',
+      body: { refreshToken: first.body.refreshToken },
+    });
+    assert.equal(replayAgain.status, 200);
+    const stillGood = await call(baseUrl, '/auth/me', { token: replayAgain.body.accessToken });
+    assert.equal(stillGood.status, 200);
   } finally {
     await close();
   }

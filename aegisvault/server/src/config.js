@@ -269,6 +269,10 @@ export function loadConfig(env = process.env) {
         firebaseProjectId,
         accessTtlSec: readInt('AUTH_ACCESS_TTL_SEC', { fallback: 3600, min: 60, max: 86400 }),
         refreshTtlSec: readInt('AUTH_REFRESH_TTL_SEC', { fallback: 2592000, min: 3600, max: 7776000 }),
+        // Post-rotation window where re-presenting the retired refresh token
+        // is treated as a benign retry (lost response / duplicate request)
+        // instead of theft. 0 disables the grace (strict replay revocation).
+        refreshReuseGraceSec: readInt('AUTH_REFRESH_REUSE_GRACE_SEC', { fallback: 60, min: 0, max: 600 }),
       }),
       logLevel: readString('LOG_LEVEL', { required: false, fallback: DEFAULTS.LOG_LEVEL }),
       nodeEnv: process.env.NODE_ENV ?? 'development',

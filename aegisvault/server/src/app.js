@@ -37,7 +37,7 @@ import { resolveDependency } from './lib/ready.js';
  * @param {object | Promise<object>} deps.gateway same contract as `store`
  * @param {ReturnType<import('./services/tempStorage.js').createTempStorage>} deps.tempStorage
  */
-export function createApp({ config, store: storeDep, gateway: gatewayDep, tempStorage, keyBackupStore: keyBackupStoreDep, accountStore: accountStoreDep, idTokenVerifier: idTokenVerifierDep }) {
+export function createApp({ config, store: storeDep, gateway: gatewayDep, tempStorage, keyBackupStore: keyBackupStoreDep, accountStore: accountStoreDep, idTokenVerifier: idTokenVerifierDep, sessionNow: sessionNowDep }) {
   // Boot order on Render means the listener exists before these are connected.
   // Passing a promise keeps the port answering (/ping) while Supabase and the
   // MTProto session are still opening.
@@ -95,12 +95,13 @@ export function createApp({ config, store: storeDep, gateway: gatewayDep, tempSt
   // ---- public -----------------------------------------------------------
   // /ping must never require a token: the Android app calls it on unlock to
   // wake a sleeping Render instance.
-  const { ping, health } = createHealthHandlers({ store, gateway, config, startedAt: Date.now() });
   // Account auth (Batch 2). Defaults keep today's behaviour exactly: with
   // AUTH_REQUIRED unset the vault routes use the legacy shared secret and
   // /auth/* simply reports AUTH_NOT_CONFIGURED until a Firebase project id
-  // is set. Both collaborators are injectable for tests.
+  // is set. Both collaborators are injectable for tests. Created before the
+  // health handlers so /health can report the real store kind.
   const accountStore = accountStoreDep ?? createAccountStore(config);
+  const { ping, health } = createHealthHandlers({ store, gateway, config, startedAt: Date.now(), accountStoreKind: accountStore.kind });
   const idTokenVerifier =
     idTokenVerifierDep === undefined
       ? createIdTokenVerifier({ projectId: config.auth?.firebaseProjectId })
@@ -110,6 +111,8 @@ export function createApp({ config, store: storeDep, gateway: gatewayDep, tempSt
     store: accountStore,
     accessTtlSec: config.auth?.accessTtlSec,
     refreshTtlSec: config.auth?.refreshTtlSec,
+    refreshReuseGraceSec: config.auth?.refreshReuseGraceSec,
+    now: sessionNowDep,
   });
 
   app.get('/ping', ping);
