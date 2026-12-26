@@ -373,3 +373,29 @@ revocation, 10-way concurrent single-flight, sign-out mid-refresh,
 skew renewal), APK asset 946083049. Still pending: merge/deploy of the
 server change to Render, owner `/health` store-kind check, and
 on-device cold-start behaviour.
+
+## Deployment verification of session fixes (2026-12-26)
+
+- **Lineage proof:** `render.yaml` named `arena/a06d99f3-100`, but that
+  branch has unrelated history (no merge base) and its tree lacks
+  `/auth/devices`. A sanitized live probe (temporary workflow, removed
+  in #9) showed `GET /auth/devices -> 401` on the live bridge, proving
+  Render tracks the `arena/6a310c89-100` lineage. PR #8 merged this
+  branch into `arena/6a310c89-100` (merge `8976078`, 11:39:40Z);
+  `7e4413f` and `ac98918` verified as ancestors; post-merge backend +
+  Android CI on the deployment branch green (APK asset 946138963).
+  `render.yaml` branch aligned to `arena/6a310c89-100`.
+- **Render redeploy not yet observed:** `/ping` process start remained
+  11:32:17Z through 11:54Z (pre-merge), so as of writing the service
+  had not restarted onto `8976078`. Owner: confirm in the Render
+  dashboard that the tracked branch is `arena/6a310c89-100` with
+  auto-deploy on (or trigger a manual deploy), then confirm start
+  time >= 11:39:40Z.
+- **Blocked on owner credentials (not verified, do not claim):**
+  `DATABASE_URL` presence / `/health` `checks.accountStore ==
+  "postgres"` (needs the legacy secret or a session token), the
+  authenticated login/refresh/metadata/persistence-after-restart
+  smoke (needs a real Firebase ID token + a dashboard restart), and
+  the `AUTH_REQUIRED` env value (runbook verdict remains NOT READY
+  pending owner-migration gates; flipping it true before the
+  migration would lock out legacy-secret clients).
