@@ -189,12 +189,24 @@ class UploadEngineTest {
     fun cancelEndsCancelledAndStaysRetryable() {
         // Same deterministic handshake as the pause test: cancel lands
         // BEFORE the executor reaches the gate, via the proceed latch.
+        // The RETRY attempt is gated too: without a latch it sails through
+        // the fresh open gate to DONE before the QUEUED assertion below
+        // can run (the flake CI caught), so attempt 2 blocks on
+        // retryProceed until the assertion has passed.
         val atGate = CompletableDeferred<Unit>()
         val proceed = CompletableDeferred<Unit>()
+        val attempts = AtomicInteger(0)
+        val retryAtGate = CompletableDeferred<Unit>()
+        val retryProceed = CompletableDeferred<Unit>()
         val engine = engine { job, gate, _ ->
-            atGate.complete(Unit)
-            proceed.await()
-            gate.awaitOpen()
+            if (attempts.incrementAndGet() == 1) {
+                atGate.complete(Unit)
+                proceed.await()
+                gate.awaitOpen()
+            } else {
+                retryAtGate.complete(Unit)
+                retryProceed.await()
+            }
             success(job)
         }
         val done = CompletableDeferred<BatchSummary>()
@@ -213,9 +225,13 @@ class UploadEngineTest {
         assertEquals("summary=${summary} entry: ${dump(id)}", 0, summary.failedCount)
         assertEquals("entry: ${dump(id)}", UploadStage.CANCELLED, stageOf(id))
 
-        // Payload retained: retry re-runs under a fresh, open gate.
+        // Payload retained: retry re-runs under a fresh, open gate. The
+        // second attempt is parked on retryProceed, so QUEUED is stable
+        // while we assert it (no emit() moves the stage, no finish runs).
         assertTrue("retry must accept a cancelled entry (${dump(id)})", engine.retry(id))
+        runBlocking { withTimeout(10_000) { retryAtGate.await() } }
         assertEquals("entry after retry(): ${dump(id)}", UploadStage.QUEUED, stageOf(id))
+        retryProceed.complete(Unit)
         awaitCondition { stageOf(id) == UploadStage.DONE }
         assertEquals("entry: ${dump(id)}", UploadStage.DONE, stageOf(id))
     }

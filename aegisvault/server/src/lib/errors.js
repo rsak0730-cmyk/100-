@@ -19,7 +19,9 @@ export class HttpError extends Error {
 export const badRequest = (message, details) => new HttpError(400, message, details);
 export const unauthorized = (message = 'Missing or invalid bearer token') =>
   new HttpError(401, message);
-export const forbidden = (message = 'Forbidden') => new HttpError(403, message);
+// Accepts details for the same reason as notFound below: stable client-facing
+// codes (e.g. EMAIL_NOT_VERIFIED) must survive to the JSON response.
+export const forbidden = (message = 'Forbidden', details) => new HttpError(403, message, details);
 // Accepts details so callers can attach a stable `code` the Android client can
 // branch on (for example NO_BACKUP, which the restore flow treats as "nothing to
 // restore yet" rather than as a failure).

@@ -20,6 +20,12 @@ cd aegisvault/android
 The Gradle wrapper (`gradlew`, `gradlew.bat`, `gradle/wrapper/*`) is committed,
 so a clean machine or CI runner needs no pre-installed Gradle.
 
+Debug builds are signed with the committed project debug keystore
+(`debug.keystore`, public debug password `android`) — never your personal
+`~/.android/debug.keystore` — so every build shares one certificate and the
+Firebase fingerprints in `../../FIREBASE_SETUP.md` stay valid. Debug only:
+never use it for release/distributed builds.
+
 GitHub Actions: [`../.github/workflows/build-apk.yml`](../.github/workflows/build-apk.yml)
 runs JDK 17, wrapper validation, unit tests, `assembleDebug`, and uploads the APK
 artifact.

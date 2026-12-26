@@ -1,58 +1,81 @@
 # TELEVAULT × Firebase — setup guide
 
-Status: **Batch 1 (Android) + Batch 2 (backend auth) shipped, both gated
-off by default.** The liquid sign-in UI and auth abstraction are in the
-app; the bridge can now verify Firebase ID tokens and issue short-lived
-TELEVAULT sessions. Firebase itself is **not yet configured** (no
-`google-services.json` in the repo, no `FIREBASE_PROJECT_ID` on the
-server), so the app still uses the local demo (mock) provider behind
-Settings → *Liquid sign-in preview*, and the bridge keeps its legacy
-shared-secret gate. Mandatory sign-in stays **off** until the
-existing-owner migration completes and the Android client sends session
-tokens (Batch 3).
+Status: **Batches 1–3 implemented and CI-verified** (backend CI
+`51928097479` + rerun `51930411359`, Android CI `51928311316`, real-Firebase
+build CI `51929894273` — plugin applied, Firebase resources verified inside
+the APK, signer SHA-256 matches the committed debug keystore). Batch 1: liquid sign-in UI + auth
+abstraction. Batch 2: bridge verifies Firebase ID tokens and issues
+short-lived TELEVAULT sessions. Batch 3 (below): the Android client
+exchanges Firebase ID tokens for bridge sessions, stores/refreshes them
+securely, revokes on sign-out, and prefers session tokens on vault routes
+with the legacy secret as fallback. The owner has configured Firebase
+project **`televault-2505e`** (Android app `com.aegisvault.app`, SHA-1/256
+registered, Email/Password + Google enabled).
+
+`google-services.json` is now in the repo (project `televault-2505e`,
+two Android clients; the `com.aegisvault.app` client's OAuth type-1
+`certificate_hash` exactly equals the committed debug keystore SHA-1, and
+CI verifies the plugin-generated Firebase resources inside the APK).
+Live Google Sign-In on a real device is still **pending owner testing** —
+not yet claimed as passed. `AUTH_REQUIRED=false` stays until the
+existing-owner migration (last section) is verified.
 
 ## Audit facts (from the repo)
 
 | Item | Value |
 |---|---|
-| Application ID (release) | `com.aegisvault.app` |
-| Application ID (debug builds) | `com.aegisvault.app.debug` (`.debug` suffix in `app/build.gradle.kts`) |
+| Application ID (all build types) | `com.aegisvault.app` — the old `.debug` suffix is **gone**, so debug and release register as one Firebase Android app |
 | Namespace | `com.aegisvault.app` |
 | App module path | `aegisvault/android/app` (Gradle `:app`) |
-| `google-services.json` path | `aegisvault/android/app/google-services.json` (**absent — owner to add**) |
-| Release signing | **None configured.** `release` build type is debug-signed so `assembleRelease` works without secrets. No keystore, passwords, or CI signing secrets exist in the repo. |
-| Debug signing | Default Android debug key (`~/.android/debug.keystore`), generated per machine — **not in the repo, fingerprints differ per machine** until a fixed debug keystore is adopted (below). |
+| `google-services.json` path | `aegisvault/android/app/google-services.json` (**present** — project `televault-2505e`; CI fails the build if its generated resources are missing from the APK) |
+| Firebase project ID | `televault-2505e` (owner-configured; baked into `render.yaml` as `FIREBASE_PROJECT_ID`) |
+| Release signing | **None configured.** The `release` build type is intentionally unsigned (`app-release-unsigned.apk` will not install) until a real release keystore exists. No release keystore, passwords, or CI signing secrets exist in the repo, and none may be committed. |
+| Debug signing | **One fixed project debug keystore**: `aegisvault/android/debug.keystore` (PKCS12, alias `androiddebugkey`, public debug password `android` — the standard Android debug credentials). Every local and CI debug build now carries the same certificate, so fingerprints are stable and Android accepts CI→CI updates. **Debug only** — never sign a distributed/release build with it; rotate it (and re-register fingerprints) if this repo is ever made public. |
 
 ### Fingerprints to register in Firebase Console
 
-Generate from the exact keystore used to sign the builds you will test with:
+These come from the committed project debug keystore above, so they are the
+same on your PC and in CI. Register **both** in the (single) Android app
+`com.aegisvault.app`:
+
+| Fingerprint | Value |
+|---|---|
+| SHA-1 | `5C:94:CF:1F:3B:BE:50:CA:9D:AB:92:2F:FC:8C:0F:5D:D3:25:46:5C` |
+| SHA-256 | `EE:48:22:BF:6B:4D:4B:C4:58:3D:64:B8:E8:C6:A4:31:02:8F:F7:B8:4E:5A:FF:E8:CA:E0:C4:DB:F7:E5:C5:27` |
+
+Verify them yourself any time (no need to trust this table):
 
 ```bash
-# Debug (per developer machine):
-keytool -list -v -keystore ~/.android/debug.keystore -alias androiddebugkey
-
-# Release (once a release keystore exists):
+keytool -list -v -keystore aegisvault/android/debug.keystore -alias androiddebugkey -storepass android
+# Release (once a release keystore exists — never commit it):
 keytool -list -v -keystore <release>.jks -alias <your-alias>
 ```
 
-Take the SHA-1 **and** SHA-256 hex strings. Register **both** application
-IDs (`com.aegisvault.app` and `com.aegisvault.app.debug`) in the Firebase
-Android app settings, or drop the `.debug` suffix. Because CI runners
-generate ephemeral debug keys, the robust path is: create ONE debug
-keystore, keep it out of git (password manager / CI secret), and use it
-locally and in CI so fingerprints are stable.
+Note the one-time install consequence on a phone that already has the old
+build: the old package was `com.aegisvault.app.debug`, the new one is
+`com.aegisvault.app`, so they install **side by side** as two apps with
+separate local vault data. Sync/confirm anything you need from the old
+install (or just delete it) — do not assume data carried over.
 
-## Firebase Console setup (owner, ~10 minutes)
+## Firebase Console setup (owner — done except step 3)
+
+Done by the owner: project `televault-2505e`, Android app registered,
+SHA-1/SHA-256 fingerprints added, Email/Password + Google enabled.
 
 1. Create/select a Firebase project (or use an existing one you own).
    Verify ownership first: this repo is `rsak0730-cmyk/100-`; only ever
    add config from a project you control. `google-services.json` is not a
    secret credential, but it is project-specific — commit only your own.
-2. **Add app → Android**: package names `com.aegisvault.app` (and
-   `com.aegisvault.app.debug` for debug builds). Add the SHA-1/SHA-256
-   fingerprints generated above (required for Google Sign-In).
+2. **Add app → Android**: package name **`com.aegisvault.app`** only —
+   debug builds no longer carry a `.debug` suffix. Add the SHA-1 and
+   SHA-256 fingerprints from the table above (required for Google
+   Sign-In; stable across your PC and CI thanks to the project debug
+   keystore).
 3. Download `google-services.json` → place at
-   `aegisvault/android/app/google-services.json`. The build applies the
+   `aegisvault/android/app/google-services.json` in the repo and push it
+   (**done** — verified: project/package match, OAuth type-1 cert hash =
+   debug keystore SHA-1, CI `51929894273` confirms plugin resources in
+   the APK). The build applies the
    google-services plugin **only when this file exists**; without it,
    builds still succeed and auth falls back to the demo provider.
 4. **Authentication → Sign-in method**: enable *Email/Password* and
@@ -75,7 +98,14 @@ The bridge now ships the full account-auth surface in
   never by a client-supplied id or by email — and issues a short-lived
   TELEVAULT session: opaque access token (1h, stored SHA-256-hashed) +
   rotating single-use refresh token (30d). Reuse of a rotated refresh
-  token revokes every session for that account.
+  token revokes every session for that account. Identities carrying an
+  **unverified email address get no session** (`403 EMAIL_NOT_VERIFIED`)
+  — server-side enforcement behind the client's verify gate.
+- Vault routes in transitional mode (`AUTH_REQUIRED=false`) accept **either**
+  the legacy shared secret (unchanged behaviour for existing installs) **or**
+  a TELEVAULT session token (with `req.account` attached). `AUTH_REQUIRED=true`
+  accepts session tokens only. **Deploy order:** redeploy the bridge with
+  this dual-accept before installing an APK that prefers session tokens.
 - `POST /auth/refresh`, `POST /auth/logout`, `POST /auth/logout-all`,
   `GET /auth/me`, `GET /auth/devices` — renewal, revocation, device list.
 - `PUT/GET /auth/recovery-envelope` — per-account slot for the OPAQUE
@@ -95,17 +125,32 @@ Environment variables (Render dashboard → Environment):
 
 | Variable | Purpose |
 |---|---|
-| `FIREBASE_PROJECT_ID` | Required to enable `/auth/session`; token audience/issuer |
+| `FIREBASE_PROJECT_ID` | Required to enable `/auth/session`; token audience/issuer. Set to `televault-2505e` (baked into `render.yaml`; confirm it appears in the Render dashboard after deploy) |
 | `AUTH_REQUIRED` | `true` only after existing-owner migration: vault routes then require TELEVAULT sessions and reject the legacy secret |
 | `AUTH_ACCESS_TTL_SEC` | Access-token lifetime (default 3600) |
 | `AUTH_REFRESH_TTL_SEC` | Refresh-token lifetime (default 2592000 = 30d) |
 
-**Still deferred (Batch 2b/3, deliberately):** per-item ownership
-enforcement on the existing vault routes (needs an `owner_id` migration
-on the deployed database plus the client sending session tokens —
-Batch 3), account linking by verified provider identity, and the
-existing-owner migration flow itself. Until those ship, do NOT set
-`AUTH_REQUIRED=true` on the live bridge.
+**Batch 3 (Android client ↔ bridge sessions) is implemented:** after a
+verified Firebase sign-in the app exchanges the ID token at
+`POST /auth/session`, stores the access+refresh pair in Keystore-backed
+storage (`AuthSessionStore` v2; legacy v1 Firebase-token values are
+discarded), rotates via `/auth/refresh` on restore when the access token
+has expired, and revokes via `POST /auth/logout` on sign-out. Vault calls
+prefer the session token and fall back to the legacy secret
+(`AppContainer.vaultBearer()`), so nothing breaks while the bridge runs
+in transitional mode. Restoration routes unverified email identities to
+the verify screen — they can never skip the gate by restarting the app.
+Existing Telegram files, metadata, and PIN-wrapped vault keys are
+untouched by all of this (identity and vault unlock stay separate).
+
+**Still deferred (deliberately):** per-item ownership enforcement on the
+existing vault items (needs an `owner_id` backfill on the deployed
+database — migration step 5 below — before filtering by account, or the
+existing owner's files would be hidden/inaccessible), and account linking
+by verified provider identity (Admin SDK). Account/session/recovery-
+envelope isolation per verified UID is already enforced. Until the
+migration is verified end-to-end (owner account → same vault key → files
+visible), do NOT set `AUTH_REQUIRED=true` on the live bridge.
 
 ## Existing-owner migration (planned, gated)
 
@@ -122,7 +167,17 @@ design — the app must say so plainly instead of implying otherwise.
 ## What "configured" changes in the app
 
 - `AppContainer.authProvider` prefers Firebase when FirebaseApp
-  initialises (i.e. `google-services.json` was present at build time).
-- Settings → *Liquid sign-in preview* then exercises the real provider.
+  initialises (i.e. `google-services.json` was present at build time);
+  without the file the mock provider is used and no backend exchange runs.
+- With Firebase configured + `google-services.json` present:
+  - Google Sign-In via Credential Manager, email/password registration
+    (+ verification email) and login, password reset — all in the liquid
+    screens, backed by `FirebaseAuthProvider`.
+  - On verified sign-in/restore, the ID token is exchanged for a bridge
+    session (`BackendAuthClient`); access+refresh are stored encrypted,
+    refreshed by rotation when expired, and revoked on sign-out.
+  - Vault requests prefer the backend session token, falling back to the
+    legacy secret — deploy the bridge (transitional dual-accept) first.
 - The gate becomes mandatory only via the migration in `SecureSettings`
-  (`authGateMandatory`), never automatically.
+  (`authGateMandatory`), never automatically. `AUTH_REQUIRED` on the
+  bridge is flipped separately, only after migration step 5.

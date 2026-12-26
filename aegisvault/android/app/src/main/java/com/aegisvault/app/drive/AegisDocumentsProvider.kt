@@ -232,7 +232,7 @@ class AegisDocumentsProvider : DocumentsProvider() {
         val keys = container.session.keysOrNull()
             ?: throw FileNotFoundException("AegisVault is locked")
 
-        val bearer = "Bearer ${container.settings.apiSecret}"
+        val bearer = container.vaultBearer()
         val baseUrl = container.settings.normalizedBaseUrl().trimEnd('/')
 
         val pair = ParcelFileDescriptor.createReliablePipe()
@@ -372,7 +372,7 @@ class AegisDocumentsProvider : DocumentsProvider() {
                     ),
                 ),
             )
-            .header("Authorization", "Bearer ${container.settings.apiSecret}")
+            .header("Authorization", container.vaultBearer())
             .header("Accept-Encoding", "identity")
             .build()
 

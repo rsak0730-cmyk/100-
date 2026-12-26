@@ -175,7 +175,7 @@ cold start, ready gate, Postgres store, Render blueprint.
 
 ## 5. Android app: `aegisvault/android/`
 
-`applicationId=com.aegisvault.app` (debug suffix `.debug`), `minSdk 26`,
+`applicationId=com.aegisvault.app` (all build types; fixed project debug keystore, see `FIREBASE_SETUP.md`), `minSdk 26`,
 `compileSdk/targetSdk 35`, Kotlin 2.x, Compose, KSP, Media3. **95 Kotlin files.**
 
 ### 5.1 Layers

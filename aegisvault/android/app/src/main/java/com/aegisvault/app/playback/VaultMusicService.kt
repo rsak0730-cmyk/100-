@@ -73,7 +73,7 @@ class VaultMusicService : MediaSessionService() {
                             // key captured at onCreate would silently decrypt
                             // with the wrong bytes after the vault was re-keyed.
                             httpClient = container.httpClient,
-                            bearer = { "Bearer ${container.settings.apiSecret}" },
+                            bearer = { container.vaultBearer() },
                             aesKey = { container.session.keysOrNull()?.aesKey ?: ByteArray(32) },
                             baseUrl = { container.settings.normalizedBaseUrl() },
                         ),

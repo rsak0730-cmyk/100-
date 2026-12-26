@@ -14,7 +14,6 @@ import com.aegisvault.app.core.download.VaultDownloader
 import com.aegisvault.app.core.network.RateLimiter
 import com.aegisvault.app.core.network.TransferConstraints
 import com.aegisvault.app.core.network.TransferGate
-import com.aegisvault.app.data.remote.VaultApi
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.channels.Channel.Factory.CONFLATED
@@ -127,7 +126,7 @@ class TransferWorker(
                 aesKey = keys.aesKey,
                 fileName = entity.displayName.ifBlank { "vault-${entity.id.take(8)}" },
                 mimeType = entity.mimeType,
-                bearerProvider = { VaultApi.bearer(settings.apiSecret) },
+                bearerProvider = { container.vaultBearer() },
                 baseUrlProvider = { settings.normalizedBaseUrl() },
                 // Both setProgress and setForeground are suspending, and
                 // onProgress is a plain lambda invoked from the downloader's own

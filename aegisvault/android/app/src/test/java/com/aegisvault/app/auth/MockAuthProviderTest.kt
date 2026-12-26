@@ -147,4 +147,40 @@ class AuthSessionStoreTest {
         assertNull(sessions.current())
         assertFalse(sessions.isValidFor("uid-1"))
     }
+
+    @Test
+    fun backendPairRoundTripsWithRefreshToken() {
+        sessions.issueBackend(
+            uid = "uid-1",
+            access = AccessToken("access-1", expiresAtMs = 20_000L),
+            refreshToken = "refresh-1",
+            refreshExpiresAtMs = 90_000L,
+        )
+        val current = sessions.current()
+        assertNotNull(current)
+        assertEquals("access-1", current!!.token.value)
+        assertEquals("refresh-1", current.refreshToken)
+        assertEquals(90_000L, current.refreshExpiresAtMs)
+        assertEquals("access-1", sessions.validAccessToken())
+        assertEquals("refresh-1", sessions.validRefreshTokenFor("uid-1"))
+        // Refresh tokens never cross accounts.
+        assertNull(sessions.validRefreshTokenFor("uid-2"))
+
+        now = 20_000L // access expired, refresh still valid
+        assertNull(sessions.validAccessToken())
+        assertEquals("refresh-1", sessions.validRefreshTokenFor("uid-1"))
+
+        now = 90_000L // refresh expired too
+        assertNull(sessions.validRefreshTokenFor("uid-1"))
+    }
+
+    @Test
+    fun legacyV1FirebaseTokenIsDiscardedNeverPresented() {
+        // Pre-Batch-3 builds stored the raw Firebase ID token under v1.
+        // It is not a backend session and must never be read back as one.
+        store.put("auth_session_v1", "uid-1|firebase-id-token|9999999999999")
+        assertNull(sessions.current())
+        assertNull(sessions.validAccessToken())
+        assertNull(store.get("auth_session_v1"))
+    }
 }

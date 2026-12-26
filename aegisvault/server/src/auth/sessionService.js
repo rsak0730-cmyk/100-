@@ -76,6 +76,19 @@ export function createSessionService({ verifier, store, accessTtlSec = 3600, ref
       }
       throw error;
     }
+    // Email-verification enforcement (defense in depth behind the client's
+    // verify gate): an identity carrying an email address that has not been
+    // verified gets NO session. Without this, anyone could mint a token
+    // for an unverified address and reach vault routes the moment
+    // AUTH_REQUIRED flips, bypassing the Android verify screen entirely.
+    // Google identities arrive verified from Firebase; `code` is stable so
+    // the client can route back to the verify screen instead of erroring.
+    // (Email-less identities, e.g. a future phone sign-in, are unaffected.)
+    if (!claims.emailVerified && claims.email) {
+      throw forbidden('Please verify your email before signing in', {
+        code: 'EMAIL_NOT_VERIFIED',
+      });
+    }
     const account = await store.upsertAccountByFirebaseUid({
       firebaseUid: claims.uid,
       email: claims.email,
