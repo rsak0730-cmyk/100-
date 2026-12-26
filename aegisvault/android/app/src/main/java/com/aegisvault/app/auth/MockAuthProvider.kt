@@ -54,14 +54,14 @@ class MockAuthProvider(
             createdAtMs = createdAtMs.takeIf { it > 0 },
         )
 
-        /** Escapes a free-text field for the pipe-delimited v1 record. */
-        fun escape(value: String): String =
-            value.replace("%", "%25").replace("|", "%7C")
-
-        fun unescape(value: String): String =
-            value.replace("%7C", "|").replace("%25", "%")
-
         companion object {
+            /** Escapes a free-text field for the pipe-delimited v1 record. */
+            fun escape(value: String): String =
+                value.replace("%", "%25").replace("|", "%7C")
+
+            fun unescape(value: String): String =
+                value.replace("%7C", "|").replace("%25", "%")
+
             fun decode(raw: String): Record? {
                 val p = raw.split("|")
                 // v1 records predate displayName (9 fields); read both.

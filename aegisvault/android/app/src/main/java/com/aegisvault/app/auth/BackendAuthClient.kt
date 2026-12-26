@@ -81,7 +81,7 @@ interface BackendSessionClient {
         throw BackendAuthException(null, "UNSUPPORTED", "Device list is not available")
 
     /** Revoke one device session by id. */
-    suspend fun revokeDevice(accessToken: String, deviceId: String) =
+    suspend fun revokeDevice(accessToken: String, deviceId: String): Unit =
         throw BackendAuthException(null, "UNSUPPORTED", "Device revocation is not available")
 
     /** Revoke every session except the caller's. Returns the count. */
