@@ -21,8 +21,11 @@ services:
     region: oregon
     # Must be the branch that actually contains this file and aegisvault/server/.
     # `main` was an empty branch here, so pointing at it made the blueprint find
-    # nothing and fail before the service was ever created.
-    branch: arena/a06d99f3-100
+    # nothing and fail before the service was ever created. The service tracks
+    # arena/6a310c89-100 (the integration branch receiving session-branch PRs);
+    # verified live 2026-12-26 via the /auth/devices route, which exists only
+    # on this lineage. The previous value (arena/a06d99f3-100) was stale.
+    branch: arena/6a310c89-100
     rootDir: aegisvault/server
     buildCommand: npm install
     startCommand: node index.js
