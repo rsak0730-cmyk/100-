@@ -30,11 +30,38 @@ android {
         vectorDrawables { useSupportLibrary = true }
     }
 
+    signingConfigs {
+        // ONE fixed debug keystore, committed at aegisvault/android/debug.keystore,
+        // so every machine and every CI run signs debug builds with the SAME
+        // certificate. The default per-machine ~/.android/debug.keystore made
+        // each CI APK carry a fresh ephemeral key: Firebase rejected its
+        // fingerprint (Google Sign-In broken on CI builds) and Android refused
+        // CI-to-CI updates as signature mismatches.
+        //
+        // DEBUG ONLY. The passwords below are the standard public Android
+        // debug passwords ("android") — this key must NEVER sign a release
+        // build or anything distributed outside the owner devices, and if
+        // this repo is ever made public the key must be rotated and its
+        // Firebase fingerprints re-registered. Release keystores/passwords
+        // must never be committed (see FIREBASE_SETUP.md).
+        create("projectDebug") {
+            storeFile = rootProject.file("debug.keystore")
+            storeType = "PKCS12"
+            storePassword = "android"
+            keyAlias = "androiddebugkey"
+            keyPassword = "android"
+        }
+    }
+
     buildTypes {
         debug {
             isMinifyEnabled = false
-            applicationIdSuffix = ".debug"
+            // No applicationIdSuffix: debug installs as com.aegisvault.app,
+            // the same ID as release (and the one StealthManager hard-codes).
+            // Only ONE Android app/Fingerprint set to register in Firebase.
+            // Trade-off: debug and release can no longer sit side by side.
             versionNameSuffix = "-debug"
+            signingConfig = signingConfigs.getByName("projectDebug")
         }
         release {
             isMinifyEnabled = true
@@ -43,8 +70,12 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro",
             )
-            // Debug signing keeps `assembleRelease` usable without secrets.
-            signingConfig = signingConfigs.getByName("debug")
+            // Intentionally UNSIGNED until a real release keystore exists.
+            // `assembleRelease` produces app-release-unsigned.apk, which will
+            // not install — that is deliberate, not a bug. Never assign
+            // projectDebug here; configure a release signingConfig backed by
+            // a private keystore (env/key.properties, both git-ignored)
+            // before building anything distributable.
         }
     }
 

@@ -30,3 +30,12 @@ e2e/additional-cars-report.json
 # Liquid Glass validation output
 e2e/screenshots/
 e2e/liquidglass-report.json
+
+# Signing keystores: a RELEASE keystore or its passwords must never enter
+# git. The single exception is the fixed DEBUG keystore below — debug only,
+# public password ("android"), committed so local and CI builds share one
+# certificate/fingerprints. Never sign distributed builds with it.
+*.jks
+*.keystore
+!aegisvault/android/debug.keystore
+key.properties

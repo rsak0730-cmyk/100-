@@ -15,32 +15,37 @@ tokens (Batch 3).
 
 | Item | Value |
 |---|---|
-| Application ID (release) | `com.aegisvault.app` |
-| Application ID (debug builds) | `com.aegisvault.app.debug` (`.debug` suffix in `app/build.gradle.kts`) |
+| Application ID (all build types) | `com.aegisvault.app` — the old `.debug` suffix is **gone**, so debug and release register as one Firebase Android app |
 | Namespace | `com.aegisvault.app` |
 | App module path | `aegisvault/android/app` (Gradle `:app`) |
 | `google-services.json` path | `aegisvault/android/app/google-services.json` (**absent — owner to add**) |
-| Release signing | **None configured.** `release` build type is debug-signed so `assembleRelease` works without secrets. No keystore, passwords, or CI signing secrets exist in the repo. |
-| Debug signing | Default Android debug key (`~/.android/debug.keystore`), generated per machine — **not in the repo, fingerprints differ per machine** until a fixed debug keystore is adopted (below). |
+| Release signing | **None configured.** The `release` build type is intentionally unsigned (`app-release-unsigned.apk` will not install) until a real release keystore exists. No release keystore, passwords, or CI signing secrets exist in the repo, and none may be committed. |
+| Debug signing | **One fixed project debug keystore**: `aegisvault/android/debug.keystore` (PKCS12, alias `androiddebugkey`, public debug password `android` — the standard Android debug credentials). Every local and CI debug build now carries the same certificate, so fingerprints are stable and Android accepts CI→CI updates. **Debug only** — never sign a distributed/release build with it; rotate it (and re-register fingerprints) if this repo is ever made public. |
 
 ### Fingerprints to register in Firebase Console
 
-Generate from the exact keystore used to sign the builds you will test with:
+These come from the committed project debug keystore above, so they are the
+same on your PC and in CI. Register **both** in the (single) Android app
+`com.aegisvault.app`:
+
+| Fingerprint | Value |
+|---|---|
+| SHA-1 | `5C:94:CF:1F:3B:BE:50:CA:9D:AB:92:2F:FC:8C:0F:5D:D3:25:46:5C` |
+| SHA-256 | `EE:48:22:BF:6B:4D:4B:C4:58:3D:64:B8:E8:C6:A4:31:02:8F:F7:B8:4E:5A:FF:E8:CA:E0:C4:DB:F7:E5:C5:27` |
+
+Verify them yourself any time (no need to trust this table):
 
 ```bash
-# Debug (per developer machine):
-keytool -list -v -keystore ~/.android/debug.keystore -alias androiddebugkey
-
-# Release (once a release keystore exists):
+keytool -list -v -keystore aegisvault/android/debug.keystore -alias androiddebugkey -storepass android
+# Release (once a release keystore exists — never commit it):
 keytool -list -v -keystore <release>.jks -alias <your-alias>
 ```
 
-Take the SHA-1 **and** SHA-256 hex strings. Register **both** application
-IDs (`com.aegisvault.app` and `com.aegisvault.app.debug`) in the Firebase
-Android app settings, or drop the `.debug` suffix. Because CI runners
-generate ephemeral debug keys, the robust path is: create ONE debug
-keystore, keep it out of git (password manager / CI secret), and use it
-locally and in CI so fingerprints are stable.
+Note the one-time install consequence on a phone that already has the old
+build: the old package was `com.aegisvault.app.debug`, the new one is
+`com.aegisvault.app`, so they install **side by side** as two apps with
+separate local vault data. Sync/confirm anything you need from the old
+install (or just delete it) — do not assume data carried over.
 
 ## Firebase Console setup (owner, ~10 minutes)
 
@@ -48,9 +53,11 @@ locally and in CI so fingerprints are stable.
    Verify ownership first: this repo is `rsak0730-cmyk/100-`; only ever
    add config from a project you control. `google-services.json` is not a
    secret credential, but it is project-specific — commit only your own.
-2. **Add app → Android**: package names `com.aegisvault.app` (and
-   `com.aegisvault.app.debug` for debug builds). Add the SHA-1/SHA-256
-   fingerprints generated above (required for Google Sign-In).
+2. **Add app → Android**: package name **`com.aegisvault.app`** only —
+   debug builds no longer carry a `.debug` suffix. Add the SHA-1 and
+   SHA-256 fingerprints from the table above (required for Google
+   Sign-In; stable across your PC and CI thanks to the project debug
+   keystore).
 3. Download `google-services.json` → place at
    `aegisvault/android/app/google-services.json`. The build applies the
    google-services plugin **only when this file exists**; without it,
