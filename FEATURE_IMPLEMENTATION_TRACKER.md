@@ -35,7 +35,7 @@ Last updated: 2026-12-25 · Branch `arena/6a310c89-100` @ master-expansion batch
 | Dialog-window screenshot protection (`FLAG_SECURE` on Compose dialogs) | CI VERIFIED (automated) | `cac1ec6` in CI `51827025315`; device: PENDING |
 | Liquid sign-in UI + auth abstraction (mock/Firebase providers, gated off) | CI VERIFIED (automated) | `64d7d21`+`b9a25c5`+`65e7d86`, CI `51827025315`; preview via Settings; live Firebase: BLOCKED on owner console setup |
 | Backend Firebase account auth + TELEVAULT sessions (gated off) | CI VERIFIED (automated) | `35c2397`, backend CI `51828260943`; server 217/217; ownership enforcement on vault routes: DEFERRED (Batch 2b/3) |
-| Fixed project debug signing + single application ID | CI PENDING | Committed `aegisvault/android/debug.keystore` (debug-only, fingerprints in `FIREBASE_SETUP.md`) so local/CI builds share one certificate; `.debug` applicationIdSuffix dropped; release intentionally unsigned until a real release keystore exists |
+| Fixed project debug signing + single application ID | CI VERIFIED (automated) | Committed `aegisvault/android/debug.keystore` (debug-only, fingerprints in `FIREBASE_SETUP.md`) so local/CI builds share one certificate; `.debug` applicationIdSuffix dropped; release intentionally unsigned until a real release keystore exists. CI `51923119565` green (incl. gated-retry test de-flake `fd1e57e`); device: PENDING |
 
 Exact counts will be replaced by CI-verified numbers after the auth-phase
 commit's runs complete; do not treat this file as runtime evidence.
