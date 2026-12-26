@@ -1,0 +1,10 @@
+status success  run 51956566852  commit 8e7aae373a059d90453651999e14ac3e960c9a9c  ref arena/6a310c89-100
+steps: wrapper=success setupgradle=success tests=success assemble=success release=success apk=success
+--- apk folder
+total 32624
+drwxr-xr-x 2 runner runner     4096 Dec 26 13:48 .
+drwxr-xr-x 3 runner runner     4096 Dec 26 13:48 ..
+-rw-r--r-- 1 runner runner 33390987 Dec 26 13:48 app-debug.apk
+-rw-r--r-- 1 runner runner      408 Dec 26 13:48 output-metadata.json
+--- /home/runner/gradle-assemble.log
+--- /home/runner/gradle-test.log
