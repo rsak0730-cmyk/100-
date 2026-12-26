@@ -53,7 +53,6 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DateRangePicker
-import androidx.compose.material3.DateRangePickerDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
@@ -1671,17 +1670,19 @@ private fun CustomRangeDialog(
             .toInstant().toEpochMilli()
     }
     val pickerState = rememberDateRangePickerState(
-        initialStartDateMillis = today - 6L * 86_400_000L,
-        initialEndDateMillis = today,
+        initialSelectedStartDateMillis = today - 6L * 86_400_000L,
+        initialSelectedEndDateMillis = today,
     )
-    DateRangePickerDialog(
+    AlertDialog(
         onDismissRequest = onDismiss,
+        title = { Text("Custom range") },
+        text = { DateRangePicker(state = pickerState) },
         confirmButton = {
             TextButton(
                 onClick = {
                     val start = pickerState.selectedStartDateMillis
                     val end = pickerState.selectedEndDateMillis ?: start
-                    if (start != null) onConfirm(start, end)
+                    if (start != null && end != null) onConfirm(start, end)
                 },
                 enabled = pickerState.selectedStartDateMillis != null,
             ) {
@@ -1691,7 +1692,5 @@ private fun CustomRangeDialog(
         dismissButton = {
             TextButton(onClick = onDismiss) { Text("Cancel") }
         },
-    ) {
-        DateRangePicker(state = pickerState)
-    }
+    )
 }
