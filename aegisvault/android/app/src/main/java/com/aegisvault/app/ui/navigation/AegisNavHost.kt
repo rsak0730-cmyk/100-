@@ -97,6 +97,7 @@ import com.aegisvault.app.ui.screens.viewer.ViewerViewModel
 import com.aegisvault.app.ui.theme.Motion
 import com.aegisvault.app.ui.theme.NeumTheme
 import com.aegisvault.app.ui.theme.ThemeMode
+import com.aegisvault.app.ui.screens.entry.TeleVaultIntroHost
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
@@ -182,6 +183,38 @@ fun AegisNavHost(
     // the vault — authentication identifies the user, it unlocks nothing.
     val vaultSettings by container.settings.state.collectAsStateWithLifecycle()
     val authState by container.authViewModel.state.collectAsStateWithLifecycle()
+
+    // First-launch intro (welcome + onboarding), in front of every other gate.
+    // decideIntro keeps established installs out of it entirely: completed
+    // intros, live/pending sessions, and pre-intro installs that already
+    // configured their server (apiSecret set) all skip straight to the flow
+    // they had before. SKIP also persists completion once, so the check
+    // runs a single time per install. Settings can replay the tour.
+    var replayIntro by remember { mutableStateOf(false) }
+    val showIntro = decideIntro(
+        onboardingCompleted = vaultSettings.introCompleted,
+        existingVaultSignal = vaultSettings.apiSecret.isNotBlank(),
+        authenticatedOrPending = authState.authenticated || authState.user != null,
+        replay = replayIntro,
+    ) == IntroDecision.SHOW
+    LaunchedEffect(showIntro, vaultSettings.introCompleted) {
+        if (!showIntro && !vaultSettings.introCompleted) {
+            container.settings.setIntroCompleted(true)
+        }
+    }
+    if (showIntro) {
+        TeleVaultIntroHost(
+            isReplay = replayIntro,
+            onFinished = {
+                container.settings.setIntroCompleted(true)
+                replayIntro = false
+            },
+            onCancelReplay = { replayIntro = false },
+            modifier = modifier,
+        )
+        return
+    }
+
     if ((vaultSettings.authGateMandatory || vaultSettings.liquidAuthPreview) &&
         !authState.authenticated
     ) {
@@ -548,6 +581,7 @@ fun AegisNavHost(
                         unlockViewModel.lock()
                         navController.popBackStack()
                     },
+                    onReplayOnboarding = { replayIntro = true },
                 )
             }
 

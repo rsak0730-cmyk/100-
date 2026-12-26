@@ -55,6 +55,8 @@ class SecureSettings(context: Context) {
         val downloadTreeUri: String = "",
         /** Simultaneous uploads/downloads (1–10), read live by both engines. */
         val transferConcurrency: Int = 3,
+        /** Welcome/onboarding finished (or skipped for an existing install). */
+        val introCompleted: Boolean = false,
     ) {
         val isConfigured: Boolean
             // The factory placeholder is not a server: counting it as configured sent
@@ -105,6 +107,7 @@ class SecureSettings(context: Context) {
         transferConcurrency = prefs.getInt(KEY_TRANSFER_CONCURRENCY, 3).coerceIn(1, 10),
         liquidAuthPreview = prefs.getBoolean(KEY_LIQUID_AUTH_PREVIEW, false),
         authGateMandatory = prefs.getBoolean(KEY_AUTH_GATE_MANDATORY, false),
+        introCompleted = prefs.getBoolean(KEY_INTRO_COMPLETED, false),
     )
 
     val baseUrl: String get() = _state.value.baseUrl
@@ -120,6 +123,7 @@ class SecureSettings(context: Context) {
     val virtualDrive: Boolean get() = _state.value.virtualDrive
     val liquidAuthPreview: Boolean get() = _state.value.liquidAuthPreview
     val authGateMandatory: Boolean get() = _state.value.authGateMandatory
+    val introCompleted: Boolean get() = _state.value.introCompleted
     val cacheLimitBytes: Long get() = _state.value.cacheLimitBytes
     val wifiOnlyTransfers: Boolean get() = _state.value.wifiOnlyTransfers
     val chargingOnlyTransfers: Boolean get() = _state.value.chargingOnlyTransfers
@@ -187,6 +191,11 @@ class SecureSettings(context: Context) {
     fun setAuthGateMandatory(enabled: Boolean) {
         prefs.edit().putBoolean(KEY_AUTH_GATE_MANDATORY, enabled).apply()
         _state.value = _state.value.copy(authGateMandatory = enabled)
+    }
+
+    fun setIntroCompleted(completed: Boolean) {
+        prefs.edit().putBoolean(KEY_INTRO_COMPLETED, completed).apply()
+        _state.value = _state.value.copy(introCompleted = completed)
     }
 
     /** Generic string slots for the auth layer (mock accounts, sessions). */
@@ -457,6 +466,7 @@ class SecureSettings(context: Context) {
         private const val KEY_VIRTUAL_DRIVE = "virtual_drive"
         private const val KEY_LIQUID_AUTH_PREVIEW = "liquid_auth_preview"
         private const val KEY_AUTH_GATE_MANDATORY = "auth_gate_mandatory"
+        private const val KEY_INTRO_COMPLETED = "intro_completed_v1"
         private const val KEY_CACHE_LIMIT = "cache_limit_bytes"
         private const val KEY_WIFI_ONLY_TRANSFERS = "wifi_only_transfers"
         private const val KEY_CHARGING_ONLY_TRANSFERS = "charging_only_transfers"

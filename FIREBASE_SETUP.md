@@ -181,3 +181,89 @@ design — the app must say so plainly instead of implying otherwise.
 - The gate becomes mandatory only via the migration in `SecureSettings`
   (`authGateMandatory`), never automatically. `AUTH_REQUIRED` on the
   bridge is flipped separately, only after migration step 5.
+
+## TELEVAULT intro/auth redesign (2026-12-26)
+
+Presentation-only upgrade: cinematic welcome → four-page onboarding →
+premium login/register/verification/reset screens, over the unchanged
+Firebase + Credential Manager + bridge-session stack above. Routing:
+
+- First install: Welcome → Onboarding → Login → PIN unlock → Home.
+- Returning logged-out: Login → Home (intro completion persisted in
+  `SecureSettings.introCompleted`; Settings → Appearance → "Welcome tour"
+  replays it).
+- Returning authenticated: straight to unlock/Home — established installs
+  (completed intro, live session, or a pre-intro vault that already
+  configured its server secret) skip the intro permanently. See
+  `EntryDecisionTest`.
+- Registration: Login → Register → Verify email → Home once verified.
+  Unverified accounts are refused by the bridge (`403 EMAIL_NOT_VERIFIED`)
+  and routed back to the verify screen on restore — never bypassed by UI
+  state.
+- Recovery: Login → Forgot password → confirmation → Login. Reset requests
+  keep Firebase's enumeration-resistant generic copy.
+
+`AUTH_REQUIRED` remains `false`; no ownership migration was performed and
+no keys, Room data or Telegram files were touched by the redesign.
+
+## Live acceptance checklist (owner device + mailbox)
+
+A green APK build is **not** proof these flows work live. Status key:
+**unit-tested** = covered by JVM tests / server tests; **awaiting owner** =
+needs a real device, mailbox and Firebase console state.
+
+| # | Scenario | Status |
+|---|---|---|
+| 1 | Register a test email, receive the verification message | Provider path unit-tested (`FirebaseAuthProvider` real calls; UI in `TeleVaultRegisterScreen`). **Awaiting owner:** register a throwaway address in the app and confirm the mail arrives (check spam). |
+| 2 | Open the verification link | **Awaiting owner** (mailbox action). |
+| 3 | Refresh verification status in the app ("I've verified") | Reload logic unit-tested via the mock provider harness. **Awaiting owner** on device. |
+| 4 | Backend session creation succeeds | Server exchange/verification unit-tested (`authSessions.test.js`, 225 server tests). **Awaiting owner:** after step 3, confirm a row appears in `vault_accounts` (Supabase) — that proves the live exchange. |
+| 5 | Close/reopen app, session restores without sign-in | Restore logic unit-tested (`AuthViewModelBackendTest`). **Awaiting owner** on device. |
+| 6 | Log out, log back in (password) | Session revoke/rotation unit-tested both sides. **Awaiting owner.** |
+| 7 | Google sign-in with a real account | Credential Manager path is real Firebase code; project/package/signer verified by CI (`Build AegisVault APK` checks resources.arsc + signer SHA-256). **Awaiting owner:** confirm Google provider enabled (below), then sign in with a real Google account. Cancel the picker once to confirm no fake success. |
+| 8 | Password reset: request, open mail, set new password, log in with it | Provider path unit-tested; generic confirmation copy preserved. **Awaiting owner** (mailbox + login with the new password). |
+| 9 | Unverified account cannot reach protected endpoints | Server-enforced and tested (`403 EMAIL_NOT_VERIFIED`); app routes unverified identities to the verify screen on sign-in and on restore. **Awaiting owner** spot-check: register, skip verification, reopen app → verify screen, not the vault. |
+| 10 | Wrong password / offline errors show real failures, never fake success | Error mapping unit-tested (enumeration-resistant copy). **Awaiting owner** spot-check with airplane mode. |
+
+Do not mark authentication production-ready until steps 1–9 pass on a real
+device with a real mailbox.
+
+## Firebase console configuration (verify once)
+
+Repo-side config is verified (`google-services.json`: project
+`televault-2505e`, package `com.aegisvault.app`, Android OAuth client with
+the committed debug keystore SHA-1; CI re-verifies the signer on every
+build). Console-side state cannot be seen from the repo — confirm:
+
+- Authentication → Sign-in method: **Google** and **Email/Password**
+  providers enabled.
+- Authentication → Settings → **Authorized domains** includes
+  `televault-2505e.firebaseapp.com` (add a custom domain only if you
+  configure one below).
+- Project Settings → Android app `com.aegisvault.app` has SHA-1
+  `5C:94:CF:1F:3B:BE:50:CA:9D:AB:92:2F:FC:8C:0F:5D:D3:25:46:5C` and SHA-256
+  `EE:48:22:BF:6B:4D:4B:C4:58:3D:64:B8:E8:C6:A4:31:02:8F:F7:B8:4E:5A:FF:E8:CA:E0:C4:DB:F7:E5:C5:27`
+  (the committed fixed debug keystore). The legacy
+  `com.aegisvault.app.debug` OAuth client in `google-services.json` is
+  unused — safe to delete in the console for hygiene.
+- Bridge env `FIREBASE_PROJECT_ID=televault-2505e` matches the Android
+  project (already in `render.yaml`); the bridge verifies RS256 signature,
+  issuer `https://securetoken.google.com/televault-2505e`, audience,
+  expiry and `email_verified` server-side (`idTokenVerifier.js` +
+  `sessionService.js`).
+
+## Email branding & sending domain
+
+- Default sender for verification/reset mail is
+  `noreply@televault-2505e.firebaseapp.com`, and action links land on
+  Firebase-hosted pages. **Changing the app display name does not change
+  the sender address.**
+- Templates (subject, body, logo, colours) are editable in Firebase
+  console → Authentication → Templates for: email verification, password
+  reset, and account-change notifications (password/email changes).
+- A branded **From** address (e.g. `no-reply@televault.example`) requires a
+  **custom domain**: verify the domain in Identity Platform / Firebase Auth
+  custom-domain settings and publish the SPF/DKIM (and DMARC) DNS records
+  it provides. A custom domain can also brand the action-link pages
+  themselves. Until then, verification/reset mail legitimately comes from
+  the `firebaseapp.com` sender.
