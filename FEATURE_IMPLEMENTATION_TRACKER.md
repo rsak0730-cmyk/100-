@@ -325,3 +325,51 @@ Settings account/security controls were preserved, not replaced.
   first-launch 60s timing feel, background/recreation behaviour,
   actual fingerprint/face prompts, and visual QA (no device/emulator
   in the build environment).
+
+## Session-expiry hardening (2026-12-26, `7e4413f` + `ac98918`)
+
+Root causes found by audit (the "Session expired" screen and the bearer
+401s were the same underlying failures seen from two sides):
+
+1. **Refresh-rotation reuse revoked everything (server).** Any replay of
+   a retired refresh token revoked all sessions. A refresh whose
+   response was lost to a Render cold-start timeout, or any duplicate
+   concurrent refresh, therefore destroyed a healthy session family.
+   Fixed with a per-token reuse grace window (60s default,
+   `AUTH_REFRESH_REUSE_GRACE_SEC`; bounded ring of retired hashes with
+   retirement timestamps; immediate-predecessor replay after the window
+   still revokes all) and compare-and-swap rotation so concurrent
+   refreshes re-read and re-decide instead of clobbering each other.
+2. **Transient failures were classified as expiry (client restore).**
+   Bridge asleep/offline/timeout during restore produced the
+   "Your session expired" Login routing. Failures are now classified
+   (`BackendAuthException.isTransient`): restore retries with backoff;
+   still-unreachable lifts the gate on the verified Firebase identity
+   with the stored session untouched; only a definitive 401 from both
+   refresh and exchange clears the session and routes to Login.
+3. **No mid-session renewal (client request path).** `vaultBearer()`
+   silently swapped an expired access token for the legacy secret,
+   which breaks every vault call once `AUTH_REQUIRED=true`. It now
+   presents the stored backend token even just past expiry, and an
+   OkHttp `Authenticator` renews single-flight and retries the original
+   request once on 401 (auth endpoints excluded). Renewal itself is
+   Mutex single-flight with a generation guard: sign-out mid-refresh
+   discards the result. `freshAccessToken()` renews proactively inside
+   a 60s skew window; Profile device management uses it.
+4. **Diagnosability:** `/health` now reports the sanitized
+   account-store kind. `memory` there means `DATABASE_URL` is unset on
+   Render and sessions die on every restart — the one owner-side check
+   still outstanding (needs the legacy secret to call `/health`; no
+   credential values belong in logs or chat).
+
+Preserved: Firebase sign-in/exchange, Keystore-backed client storage
+(EncryptedSharedPreferences via SecureSettings), opaque hashed server
+tokens, ownership checks, `AUTH_REQUIRED` semantics, App Lock fully
+separate from sessions. Verified: server 237/237 locally (incl.
+clock-injected expiry/grace/concurrency/restart tests in
+`sessionRenewal.test.js`), Android CI green incl. six new renewal
+tests (transient restore, unreachable-bridge restore, genuine
+revocation, 10-way concurrent single-flight, sign-out mid-refresh,
+skew renewal), APK asset 946091350. Still pending: merge/deploy of the
+server change to Render, owner `/health` store-kind check, and
+on-device cold-start behaviour.
