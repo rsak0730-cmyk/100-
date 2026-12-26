@@ -1,7 +1,9 @@
 # TELEVAULT × Firebase — setup guide
 
 Status: **Batches 1–3 implemented and CI-verified** (backend CI
-`51928097479`, Android CI `51928311316`). Batch 1: liquid sign-in UI + auth
+`51928097479` + rerun `51930411359`, Android CI `51928311316`, real-Firebase
+build CI `51929894273` — plugin applied, Firebase resources verified inside
+the APK, signer SHA-256 matches the committed debug keystore). Batch 1: liquid sign-in UI + auth
 abstraction. Batch 2: bridge verifies Firebase ID tokens and issues
 short-lived TELEVAULT sessions. Batch 3 (below): the Android client
 exchanges Firebase ID tokens for bridge sessions, stores/refreshes them
@@ -10,11 +12,13 @@ with the legacy secret as fallback. The owner has configured Firebase
 project **`televault-2505e`** (Android app `com.aegisvault.app`, SHA-1/256
 registered, Email/Password + Google enabled).
 
-**One blocker remains:** `google-services.json` is **not in the repo**
-(the attachment never reached the workspace). Until it is placed at
-`aegisvault/android/app/google-services.json` and pushed, builds keep
-using the local demo (mock) provider. `AUTH_REQUIRED=false` stays until
-the existing-owner migration (last section) is verified.
+`google-services.json` is now in the repo (project `televault-2505e`,
+two Android clients; the `com.aegisvault.app` client's OAuth type-1
+`certificate_hash` exactly equals the committed debug keystore SHA-1, and
+CI verifies the plugin-generated Firebase resources inside the APK).
+Live Google Sign-In on a real device is still **pending owner testing** —
+not yet claimed as passed. `AUTH_REQUIRED=false` stays until the
+existing-owner migration (last section) is verified.
 
 ## Audit facts (from the repo)
 
@@ -23,7 +27,7 @@ the existing-owner migration (last section) is verified.
 | Application ID (all build types) | `com.aegisvault.app` — the old `.debug` suffix is **gone**, so debug and release register as one Firebase Android app |
 | Namespace | `com.aegisvault.app` |
 | App module path | `aegisvault/android/app` (Gradle `:app`) |
-| `google-services.json` path | `aegisvault/android/app/google-services.json` (**absent — owner to place & push; builds fall back to the mock provider without it**) |
+| `google-services.json` path | `aegisvault/android/app/google-services.json` (**present** — project `televault-2505e`; CI fails the build if its generated resources are missing from the APK) |
 | Firebase project ID | `televault-2505e` (owner-configured; baked into `render.yaml` as `FIREBASE_PROJECT_ID`) |
 | Release signing | **None configured.** The `release` build type is intentionally unsigned (`app-release-unsigned.apk` will not install) until a real release keystore exists. No release keystore, passwords, or CI signing secrets exist in the repo, and none may be committed. |
 | Debug signing | **One fixed project debug keystore**: `aegisvault/android/debug.keystore` (PKCS12, alias `androiddebugkey`, public debug password `android` — the standard Android debug credentials). Every local and CI debug build now carries the same certificate, so fingerprints are stable and Android accepts CI→CI updates. **Debug only** — never sign a distributed/release build with it; rotate it (and re-register fingerprints) if this repo is ever made public. |
@@ -67,10 +71,11 @@ SHA-1/SHA-256 fingerprints added, Email/Password + Google enabled.
    SHA-256 fingerprints from the table above (required for Google
    Sign-In; stable across your PC and CI thanks to the project debug
    keystore).
-3. **REMAINING BLOCKER:** Download `google-services.json` → place at
+3. Download `google-services.json` → place at
    `aegisvault/android/app/google-services.json` in the repo and push it
-   (upload via the GitHub web UI if needed). It was reported as attached
-   but never reached the workspace/repo. The build applies the
+   (**done** — verified: project/package match, OAuth type-1 cert hash =
+   debug keystore SHA-1, CI `51929894273` confirms plugin resources in
+   the APK). The build applies the
    google-services plugin **only when this file exists**; without it,
    builds still succeed and auth falls back to the demo provider.
 4. **Authentication → Sign-in method**: enable *Email/Password* and
