@@ -3,7 +3,7 @@ package com.aegisvault.app.data.remote.dto
 import com.google.gson.annotations.SerializedName
 
 /**
- * Bridge account-auth DTOs (`/auth/*`, Batch 2 server / Batch 3 client).
+ * Bridge account-auth DTOs (`/auth/...`, Batch 2 server / Batch 3 client).
  *
  * The account object is the bridge's own account (keyed by verified
  * Firebase UID server-side), never a client-supplied identity. The client

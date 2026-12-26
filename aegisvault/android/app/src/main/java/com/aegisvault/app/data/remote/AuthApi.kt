@@ -10,7 +10,7 @@ import retrofit2.http.Header
 import retrofit2.http.POST
 
 /**
- * Retrofit contract for the bridge's account-auth routes (`/auth/*`).
+ * Retrofit contract for the bridge's account-auth routes (`/auth/...`).
  *
  * Deliberately separate from [VaultApi]: these routes authenticate with a
  * Firebase ID token (exchange) or a TELEVAULT session token
