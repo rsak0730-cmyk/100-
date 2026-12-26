@@ -173,8 +173,12 @@ export function createItemsRouter({ store, gateway }) {
    * row — so a Telegram failure leaves the row in place to be retried rather
    * than orphaning a multi-gigabyte blob.
    *
-   * Intended to be called by a daily cron or by the client's "empty trash"
-   * action with `?force=1` to ignore the 30-day window.
+   * Two-step protocol: call with `?dryRun=1` to get the count, then repeat
+   * (with `?force=1` to ignore the 30-day window, as the client's "empty
+   * trash" action does) sending that count in the `x-purge-confirm-count`
+   * header. A call without a matching count deletes nothing (409), so an
+   * unattended cron/script can never purge on its own. An empty trash is a
+   * successful no-op and needs no confirmation.
    */
   router.post('/trash/purge', async (req, res, next) => {
     try {
@@ -195,6 +199,36 @@ export function createItemsRouter({ store, gateway }) {
         }
       } else {
         expired.push(...(await store.listExpiredTrash(30)));
+      }
+
+      const dryRun = req.query.dryRun === '1' || req.query.dryRun === 'true';
+      if (dryRun) {
+        // Count-only preview: deletes nothing and needs no confirmation.
+        // Step 1 of the two-step purge protocol below.
+        res.json({ count: expired.length, purged: 0, force, dryRun: true });
+        return;
+      }
+      if (expired.length > 0) {
+        // Step 2: the caller must echo back the exact count from the dry run.
+        // A bare POST — the shape a cron job or stray script sends — deletes
+        // nothing. On 2026-12-26 an automated purge call deleted 11 trashed
+        // items (rows AND their Telegram blobs) with no human in the loop;
+        // requiring the count turns any such unattended call into a harmless
+        // 409 while the app's confirm-dialog flow keeps working. An empty
+        // trash skips the check: a no-op purge stays a successful no-op.
+        const provided = req.get('x-purge-confirm-count');
+        if (Number(provided) !== expired.length) {
+          log.warn('trash purge refused: confirmation count mismatch', {
+            expected: expired.length,
+            provided: provided ?? null,
+            force,
+          });
+          throw new HttpError(
+            409,
+            'Refusing to permanently delete trashed items without the dry-run count confirmation',
+            { code: 'PURGE_CONFIRMATION_REQUIRED', count: expired.length },
+          );
+        }
       }
 
       const purged = [];
@@ -232,7 +266,10 @@ export function createItemsRouter({ store, gateway }) {
    *
    * Safety: if Telegram reports that *every* item is gone, that is far more likely a
    * wrong channel, a lost session or an API hiccup than a user who deleted the whole
-   * vault, so nothing is removed and the call fails with 409.
+   * vault, so nothing is removed and the call fails with 409. The same refusal
+   * applies when *most* items look gone (more than half, and more than three)
+   * unless `?force=1` is sent — a partially wrong channel map must not
+   * silently drop most of the vault's metadata.
    */
   router.post('/reconcile', async (req, res, next) => {
     try {
@@ -269,10 +306,29 @@ export function createItemsRouter({ store, gateway }) {
       }
 
       const missing = items.filter((item) => !alive.has(Number(item.tg_message_id)));
-      if (items.length > 0 && missing.length === items.length) {
-        throw new HttpError(409, 'Telegram reports every item as deleted; refusing to remove them all', {
-          code: 'RECONCILE_REFUSED',
+      const force = req.query.force === '1' || req.query.force === 'true';
+      const allGone = items.length > 0 && missing.length === items.length;
+      // A partially wrong channel map, or a session that lost access to some
+      // channels, reports most — but not all — items gone, which the all-gone
+      // guard alone waves through. Refuse bulk removals beyond a small cleanup
+      // (more than half the vault, and more than three items) unless the
+      // caller explicitly forces it. `?force=1` is an operator action; the
+      // app never sends it. The all-gone refusal stands even then.
+      const majorityGone = missing.length > 3 && missing.length * 2 > items.length;
+      if (allGone || (!force && majorityGone)) {
+        log.warn('reconcile refused', {
+          checked: items.length,
+          missing: missing.length,
+          force,
+          dryRun,
         });
+        throw new HttpError(
+          409,
+          allGone
+            ? 'Telegram reports every item as deleted; refusing to remove them all'
+            : 'Telegram reports most items as deleted; refusing bulk removal without force',
+          { code: 'RECONCILE_REFUSED', checked: items.length, missing: missing.length },
+        );
       }
 
       const removed = [];

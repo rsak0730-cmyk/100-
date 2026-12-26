@@ -130,4 +130,55 @@ describe('items deleted from the Telegram channel', () => {
     const remaining = await store.list({ limit: 50 });
     assert.deepEqual(remaining.map((item) => item.id), [kept.row.id]);
   });
+
+  test('reconcile refuses when most items look deleted', async () => {
+    const { baseUrl, auth, client, store } = await boot();
+    await seed(client, store, 'kept');
+    for (let i = 0; i < 5; i++) {
+      const seeded = await seed(client, store, `gone-${i}`);
+      client.documents.delete(seeded.messageId);
+    }
+
+    // A partially wrong channel map looks like this: most items "missing",
+    // one still reachable. The all-gone guard alone would wave it through.
+    const res = await post(baseUrl, auth, '/items/reconcile');
+    assert.equal(res.status, 409);
+    const body = await res.json();
+    assert.equal(body.error.code, 'RECONCILE_REFUSED');
+    assert.equal(body.error.checked, 6);
+    assert.equal(body.error.missing, 5);
+    assert.equal((await store.list({ limit: 50 })).length, 6, 'nothing may be removed');
+  });
+
+  test('reconcile force overrides the majority guard', async () => {
+    const { baseUrl, auth, client, store } = await boot();
+    const kept = await seed(client, store, 'kept');
+    for (let i = 0; i < 5; i++) {
+      const seeded = await seed(client, store, `gone-${i}`);
+      client.documents.delete(seeded.messageId);
+    }
+
+    const res = await post(baseUrl, auth, '/items/reconcile?force=1');
+    assert.equal(res.status, 200);
+    assert.equal((await res.json()).removed, 5);
+    const remaining = await store.list({ limit: 50 });
+    assert.deepEqual(remaining.map((item) => item.id), [kept.row.id]);
+  });
+
+  test('reconcile still cleans up three missing items from a small vault', async () => {
+    const { baseUrl, auth, client, store } = await boot();
+    const kept = await seed(client, store, 'kept');
+    for (let i = 0; i < 3; i++) {
+      const seeded = await seed(client, store, `gone-${i}`);
+      client.documents.delete(seeded.messageId);
+    }
+
+    // Three is the small-cleanup allowance: above half the vault, but never
+    // a bulk wipe, so it proceeds without force.
+    const res = await post(baseUrl, auth, '/items/reconcile');
+    assert.equal(res.status, 200);
+    assert.equal((await res.json()).removed, 3);
+    const remaining = await store.list({ limit: 50 });
+    assert.deepEqual(remaining.map((item) => item.id), [kept.row.id]);
+  });
 });

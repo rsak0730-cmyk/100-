@@ -591,12 +591,25 @@ class VaultRepository(
     suspend fun emptyTrash(): ApiResult<Int> = withContext(Dispatchers.IO) {
         val trashed = dao.getTrashed()
         if (trashed.isEmpty()) return@withContext ApiResult.Success(0)
-        // One server round-trip. The per-item `delete` loop this replaced issued a
-        // request per row, and each one makes the bridge call Telegram's
-        // deleteMessages, so a 200-item trash meant 200 sequential round-trips
-        // behind a spinner that only said "Emptying…".
+        // Two-step purge (see VaultApi.purgeTrash): a dry run returns the
+        // server's authoritative trashed count, then the real call echoes it
+        // back as confirmation. The bridge refuses any purge without the
+        // matching count, so nothing — local bug or stray script — can empty
+        // the trash in one bare call. If the count changed between the two
+        // calls (something trashed meanwhile) the bridge refuses and the
+        // local rows stay put for a retry.
+        val bearer = bearerProvider()
+        val preview = safeApiCall {
+            api.purgeTrash(bearer, dryRun = 1).toApiResult { response -> response.count }
+        }
+        if (preview !is ApiResult.Success) return@withContext preview as ApiResult<Int>
+        if (preview.value == 0) {
+            dao.deleteAllTrashed()
+            return@withContext ApiResult.Success(0)
+        }
         val result = safeApiCall {
-            api.purgeTrash(bearerProvider()).toApiResult { response -> response.purged }
+            api.purgeTrash(bearer, confirmCount = preview.value)
+                .toApiResult { response -> response.purged }
         }
         // `ApiResult.Failure` carries no type parameter, so each branch is widened
         // explicitly rather than relying on the `when` result type.

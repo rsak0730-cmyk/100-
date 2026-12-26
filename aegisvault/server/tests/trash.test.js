@@ -159,7 +159,7 @@ describe('trash', () => {
     try {
       const response = await fetch(`${baseUrl}/items/trash/purge?force=1`, {
         method: 'POST',
-        headers: auth,
+        headers: { ...auth, 'x-purge-confirm-count': '1' },
       });
       assert.equal(response.status, 200);
       const body = await response.json();
@@ -171,6 +171,62 @@ describe('trash', () => {
       assert.ok(client.deleted.includes(111), 'payload message must be deleted');
       assert.ok(client.deleted.includes(222), 'thumbnail message must be deleted');
       assert.equal(await store.getById(row().id), null, 'the row must be gone');
+    } finally {
+      await close();
+    }
+  });
+
+  test('purging without the confirmation count deletes nothing', async () => {
+    const store = createTrashStore([row({ is_trashed: true })]);
+    const { baseUrl, auth, close, client } = await build(store);
+    try {
+      // The bare-POST shape an unattended cron/script sends. On 2026-12-26
+      // exactly this shape purged 11 items unattended; it must be a 409 now.
+      const response = await fetch(`${baseUrl}/items/trash/purge?force=1`, {
+        method: 'POST',
+        headers: auth,
+      });
+      assert.equal(response.status, 409);
+      const body = await response.json();
+      assert.equal(body.error.code, 'PURGE_CONFIRMATION_REQUIRED');
+      assert.equal(body.error.count, 1);
+      assert.deepEqual(client.deleted, [], 'no Telegram message may be deleted');
+      assert.notEqual(await store.getById(row().id), null, 'the row must survive');
+    } finally {
+      await close();
+    }
+  });
+
+  test('purging with a mismatched confirmation count deletes nothing', async () => {
+    const store = createTrashStore([row({ is_trashed: true })]);
+    const { baseUrl, auth, close, client } = await build(store);
+    try {
+      const response = await fetch(`${baseUrl}/items/trash/purge?force=1`, {
+        method: 'POST',
+        headers: { ...auth, 'x-purge-confirm-count': '5' },
+      });
+      assert.equal(response.status, 409);
+      assert.deepEqual(client.deleted, []);
+      assert.notEqual(await store.getById(row().id), null, 'the row must survive');
+    } finally {
+      await close();
+    }
+  });
+
+  test('a dry-run purge reports the count and deletes nothing', async () => {
+    const store = createTrashStore([row({ is_trashed: true })]);
+    const { baseUrl, auth, close, client } = await build(store);
+    try {
+      const response = await fetch(`${baseUrl}/items/trash/purge?force=1&dryRun=1`, {
+        method: 'POST',
+        headers: auth,
+      });
+      assert.equal(response.status, 200);
+      const body = await response.json();
+      assert.equal(body.count, 1);
+      assert.equal(body.dryRun, true);
+      assert.deepEqual(client.deleted, [], 'a dry run must not touch Telegram');
+      assert.notEqual(await store.getById(row().id), null, 'a dry run must not delete rows');
     } finally {
       await close();
     }
