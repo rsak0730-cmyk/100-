@@ -285,3 +285,43 @@ Settings account/security controls were preserved, not replaced.
 - Privacy: analytics are computed on-device from existing metadata plus
   the account's own bridge endpoints. No trackers, ads, AI services, or
   new telemetry; `owner_id` DDL is additive and filters nothing yet.
+
+## Delayed optional App Lock (2026-12-26, `eb313e0` + `2b1a0ab`)
+
+- Separate optional entry layer in front of the vault PIN unlock:
+  PBKDF2-HMAC-SHA256 verifier record (100k iterations, random 16-byte
+  salt) stored in SecureSettings/EncryptedSharedPreferences. Never
+  plaintext; never wraps or derives the vault master key; fully
+  independent of Firebase credentials and the vault PIN. Forgetting it
+  cannot require key regeneration — manage mode re-creates the record
+  after a vault-PIN unlock.
+- One-time invitation: bottom sheet ("Protect your private space." /
+  "Set up App Lock" / "Maybe later") after 60s of *eligible* foreground
+  Home use — signed in, vault unlocked, on Home, nothing playing, no
+  other dialog open. Banked time pauses when eligibility ends or the
+  app backgrounds (lifecycle observer); the shown flag persists in
+  SecureSettings so it fires exactly once. Dismissal leaves only a
+  gentle, dismissible reminder card in Profile > Security & devices;
+  setup remains available there at any time.
+- Setup wizard: create PIN (6-12 digits, matching vault PIN rules) ->
+  confirm -> biometric offers (fingerprint when hardware present;
+  strong face when a strong biometric is enrolled without a fingerprint
+  sensor — Android cannot distinguish sensor types via
+  canAuthenticate) with an optional on-device test prompt -> auto-lock
+  timeout (0s/30s/1m/5m/never, wired into the existing
+  AutoLockController grace) -> confirmation summary. Manage mode:
+  current-PIN verification (same exponential lockout backoff as the
+  gate: 30s doubling from the 5th failure, capped at 15m) before
+  change or removal. No silent reset or key-regeneration path exists.
+- Entry gate at cold start when configured (per-process pass),
+  BiometricPrompt STRONG|DEVICE_CREDENTIAL via the existing
+  BiometricGate. Existing accounts/vaults are untouched: installs
+  without a record see no gate and no behaviour change beyond the
+  one-time invitation.
+- Verified by CI unit tests (verifier round-trip/salt/format,
+  malformed-record fail-closed, backoff curve, timeout mapping,
+  accumulator banking/pausing, invite decision matrix) and a green
+  debug APK build (asset 946037087). Real-device checks still pending:
+  first-launch 60s timing feel, background/recreation behaviour,
+  actual fingerprint/face prompts, and visual QA (no device/emulator
+  in the build environment).
