@@ -629,8 +629,11 @@ private fun ManageStep(
             Text("Remove App Lock", color = palette.danger)
         }
     }
-    TextButton(onClick = onDismiss, modifier = Modifier.align(Alignment.End)) {
-        Text("Done")
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.End,
+    ) {
+        TextButton(onClick = onDismiss) { Text("Done") }
     }
 }
 
