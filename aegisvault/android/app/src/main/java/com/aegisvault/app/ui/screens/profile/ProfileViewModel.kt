@@ -323,19 +323,22 @@ class ProfileViewModel(private val container: AppContainer) : ViewModel() {
             }
             return
         }
-        val token = container.authViewModel.currentAccessToken()
-        if (token == null) {
-            _state.update {
-                it.copy(
-                    sessions = SessionsUiState.Unavailable(
-                        "No active bridge session on this device.",
-                    ),
-                )
-            }
-            return
-        }
         viewModelScope.launch {
             _state.update { it.copy(sessions = SessionsUiState.Loading) }
+            // freshAccessToken renews single-flight when the stored token
+            // has expired instead of stranding the dashboard; a transient
+            // bridge outage surfaces as unreachable, never as expired.
+            val token = container.authViewModel.freshAccessToken()
+            if (token == null) {
+                _state.update {
+                    it.copy(
+                        sessions = SessionsUiState.Unavailable(
+                            "No active bridge session on this device.",
+                        ),
+                    )
+                }
+                return@launch
+            }
             try {
                 val profile = container.authBackend.me(token)
                 val devices = container.authBackend.devices(token)
@@ -355,8 +358,8 @@ class ProfileViewModel(private val container: AppContainer) : ViewModel() {
     }
 
     fun revokeDevice(deviceId: String) {
-        val token = container.authViewModel.currentAccessToken() ?: return
         viewModelScope.launch {
+            val token = container.authViewModel.freshAccessToken() ?: return@launch
             _state.update { it.copy(sessionsBusy = true, actionError = null) }
             try {
                 container.authBackend.revokeDevice(token, deviceId)
@@ -373,8 +376,8 @@ class ProfileViewModel(private val container: AppContainer) : ViewModel() {
     }
 
     fun revokeOtherDevices() {
-        val token = container.authViewModel.currentAccessToken() ?: return
         viewModelScope.launch {
+            val token = container.authViewModel.freshAccessToken() ?: return@launch
             _state.update { it.copy(sessionsBusy = true, actionError = null) }
             try {
                 val count = container.authBackend.revokeOtherDevices(token)
@@ -398,8 +401,10 @@ class ProfileViewModel(private val container: AppContainer) : ViewModel() {
     }
 
     private fun friendlyError(e: BackendAuthException): String = when {
+        // Connectivity/availability problems are not session problems: the
+        // stored session is untouched and the next attempt renews it.
+        e.isTransient -> "Couldn't reach the server. Check your connection and try again."
         e.httpStatus == 401 -> "Your session expired. Sign in again to manage devices."
-        e.httpStatus == null -> "Couldn't reach the server. Check your connection."
         else -> "Server rejected the request (${e.httpStatus}). Try again."
     }
 

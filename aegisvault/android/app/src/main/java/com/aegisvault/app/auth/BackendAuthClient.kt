@@ -17,9 +17,9 @@ import kotlinx.coroutines.CancellationException
  * presents the Firebase ID token to `POST /auth/session` → the bridge
  * verifies it server-side (RS256 + issuer/audience/expiry) and returns an
  * opaque, revocable session pair. The pair is what [AuthSessionStore]
- * persists and what vault calls present once the migration flips the
- * bridge to `AUTH_REQUIRED=true`; while the bridge still runs on the
- * legacy secret, vault calls keep using it (see `AppContainer.vaultBearer`).
+ * persists and what vault calls present; `AppContainer.vaultBearer`
+ * prefers it whenever stored and the OkHttp authenticator renews it
+ * single-flight on a 401, so access-token expiry mid-session is invisible.
  *
  * Failures are typed ([BackendAuthException]) so the ViewModel can route
  * `EMAIL_NOT_VERIFIED` back to the verify screen and treat
@@ -60,6 +60,15 @@ class BackendAuthException(
 ) : Exception(message, cause) {
     val isNotConfigured: Boolean get() = httpStatus == 501 || code == "AUTH_NOT_CONFIGURED"
     val isEmailNotVerified: Boolean get() = code == "EMAIL_NOT_VERIFIED"
+
+    /**
+     * True when the failure says nothing about the session's validity:
+     * no response at all (offline, timeout, bridge asleep), rate limited,
+     * or a server/platform error. Transient failures must NEVER be
+     * presented to the user as an expired session or trigger sign-out.
+     */
+    val isTransient: Boolean
+        get() = httpStatus == null || httpStatus == 429 || httpStatus >= 500
 }
 
 interface BackendSessionClient {

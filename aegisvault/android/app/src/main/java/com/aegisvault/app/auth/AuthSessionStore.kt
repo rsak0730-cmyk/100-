@@ -79,6 +79,27 @@ class AuthSessionStore(
     fun validAccessToken(): String? =
         current()?.let { if (clock() < it.token.expiresAtMs) it.token.value else null }
 
+    /**
+     * Stored backend access token regardless of expiry, but only for real
+     * backend sessions (ones carrying a refresh token). The OkHttp
+     * authenticator compares the rejected token against this value to
+     * decide between "retry with the token another thread just refreshed"
+     * and "refresh now". Local/mock sessions (no refresh token) return
+     * null so legacy handling there is untouched.
+     */
+    fun storedBackendAccessToken(): String? =
+        current()?.takeIf { it.refreshToken.isNotEmpty() }?.token?.value?.takeIf { it.isNotBlank() }
+
+    /** True when [uid]'s access token stays valid for at least [skewMs] more. */
+    fun isFreshFor(uid: String, skewMs: Long): Boolean {
+        val session = current() ?: return false
+        return session.uid == uid && clock() + skewMs < session.token.expiresAtMs
+    }
+
+    /** The stored access token while fresh beyond [skewMs], else null. */
+    fun freshAccessTokenValue(uid: String, skewMs: Long): String? =
+        if (isFreshFor(uid, skewMs)) current()?.token?.value else null
+
     /** The stored refresh token for [uid] while unexpired, else null. */
     fun validRefreshTokenFor(uid: String): String? =
         current()?.takeIf { it.uid == uid && it.refreshToken.isNotEmpty() }

@@ -10,7 +10,10 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 /**
  * State machine for the liquid sign-in flow.
@@ -37,7 +40,30 @@ class AuthViewModel(
      */
     private val backend: BackendSessionClient? = null,
     private val deviceLabel: String? = null,
+    /** Backoff between restore-time renewal retries; tests inject zero. */
+    private val renewalRetryDelayMs: (Int) -> Long = { attempt -> 1_000L shl attempt },
 ) {
+    /**
+     * Outcome of one renewal attempt. The Transient/Invalid split is the
+     * heart of the session-expiry fix: connectivity and bridge-availability
+     * failures are Transient and must never be shown as "session expired"
+     * or cause a sign-out; only a definitive server rejection is Invalid.
+     */
+    private sealed interface RenewalOutcome {
+        data class Fresh(val session: BackendSession) : RenewalOutcome
+        data class Transient(val error: BackendAuthException) : RenewalOutcome
+        data class Invalid(val error: BackendAuthException?) : RenewalOutcome
+    }
+
+    private enum class RestoreBackendOutcome { READY, TRANSIENT, DEAD }
+
+    // Single-flight renewal: concurrent token requests (UI calls, workers,
+    // the OkHttp authenticator) share one refresh rotation instead of
+    // racing the server-side single-use token. The generation counter
+    // invalidates a renewal that completes after an explicit sign-out, so
+    // a late response can never resurrect a cleared session.
+    private val refreshMutex = Mutex()
+    private val refreshGeneration = AtomicInteger(0)
     enum class Screen { WELCOME, LOGIN, CREATE_ACCOUNT, FORGOT_PASSWORD, VERIFY_EMAIL }
 
     data class UiState(
@@ -88,6 +114,124 @@ class AuthViewModel(
     /** Current valid backend access token for account-scoped calls, if any. */
     fun currentAccessToken(): String? = sessions.validAccessToken()
 
+    /**
+     * A backend access token that is fresh beyond [ACCESS_SKEW_MS], renewing
+     * single-flight (refresh rotation, else a fresh exchange) when it is
+     * not. This is the entry point the request path uses, so an access
+     * token expiring mid-session renews transparently instead of silently
+     * degrading. Renewal failures never sign the user out: Transient
+     * returns any still-valid stored token (or null); Invalid also returns
+     * null here — sign-out routing happens only during restore, where the
+     * user is present to act on it.
+     */
+    suspend fun freshAccessToken(): String? {
+        if (provider.kind != ProviderKind.FIREBASE || backend == null) {
+            return sessions.validAccessToken()
+        }
+        val user = _state.value.user ?: provider.currentUser() ?: return sessions.validAccessToken()
+        if (!user.emailVerified) return sessions.validAccessToken()
+        sessions.freshAccessTokenValue(user.uid, ACCESS_SKEW_MS)?.let { return it }
+        val outcome = try {
+            renewSingleFlight(user)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            null
+        }
+        return if (outcome is RenewalOutcome.Fresh) {
+            outcome.session.accessToken
+        } else {
+            sessions.validAccessToken()
+        }
+    }
+
+    /** Authenticator-facing alias of [freshAccessToken]. */
+    suspend fun refreshAccessToken(): String? = freshAccessToken()
+
+    /**
+     * One renewal attempt: refresh-token rotation when a usable refresh
+     * token is stored, otherwise (or when the server definitively rejects
+     * it) a fresh exchange with a new Firebase ID token. Caller holds
+     * [refreshMutex] and owns storing the result.
+     */
+    private suspend fun attemptRenewal(user: AuthUser): RenewalOutcome {
+        val client = backend ?: return RenewalOutcome.Invalid(null)
+        sessions.validRefreshTokenFor(user.uid)?.let { refreshToken ->
+            try {
+                return RenewalOutcome.Fresh(client.refresh(refreshToken))
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: BackendAuthException) {
+                if (e.isTransient) return RenewalOutcome.Transient(e)
+                // Definitively rejected: fall through to a fresh exchange.
+            } catch (e: Exception) {
+                return RenewalOutcome.Transient(
+                    BackendAuthException(null, null, "Backend unreachable", e),
+                )
+            }
+        }
+        val idToken = try {
+            provider.accessToken()?.value
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            return RenewalOutcome.Transient(
+                BackendAuthException(null, null, "Identity token unavailable", e),
+            )
+        } ?: return RenewalOutcome.Invalid(
+            BackendAuthException(401, null, "No identity token available"),
+        )
+        return try {
+            RenewalOutcome.Fresh(client.exchange(idToken, deviceLabel))
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: BackendAuthException) {
+            if (e.isTransient) RenewalOutcome.Transient(e) else RenewalOutcome.Invalid(e)
+        } catch (e: Exception) {
+            RenewalOutcome.Transient(
+                BackendAuthException(null, null, "Backend unreachable", e),
+            )
+        }
+    }
+
+    /**
+     * Single-flight wrapper around [attemptRenewal]: waiters re-check
+     * freshness after acquiring the lock (another caller may just have
+     * renewed), and a Fresh result is stored only if no sign-out happened
+     * while the network call was in flight.
+     */
+    private suspend fun renewSingleFlight(user: AuthUser): RenewalOutcome {
+        refreshMutex.withLock {
+            sessions.freshAccessTokenValue(user.uid, ACCESS_SKEW_MS)?.let {
+                sessions.current()?.let { stored ->
+                    return RenewalOutcome.Fresh(stored.toBackendSession())
+                }
+            }
+            val generation = refreshGeneration.get()
+            val outcome = attemptRenewal(user)
+            if (refreshGeneration.get() != generation) {
+                // Signed out mid-flight: discard whatever came back.
+                return RenewalOutcome.Invalid(null)
+            }
+            if (outcome is RenewalOutcome.Fresh) {
+                sessions.issueBackend(
+                    user.uid,
+                    AccessToken(outcome.session.accessToken, outcome.session.accessExpiresAtMs),
+                    outcome.session.refreshToken,
+                    outcome.session.refreshExpiresAtMs,
+                )
+            }
+            return outcome
+        }
+    }
+
+    private fun AuthSessionStore.Session.toBackendSession() = BackendSession(
+        accessToken = token.value,
+        accessExpiresAtMs = token.expiresAtMs,
+        refreshToken = refreshToken,
+        refreshExpiresAtMs = refreshExpiresAtMs,
+    )
+
     // --- session restoration -------------------------------------------------
 
     private fun restoreSession() {
@@ -106,18 +250,38 @@ class AuthViewModel(
         }
         scope.launch {
             if (provider.kind == ProviderKind.FIREBASE && backend != null) {
-                if (restoreBackendSession(user)) {
-                    _state.update { it.copy(user = user, authenticated = true) }
-                } else {
-                    // Identity still exists in Firebase, but no backend
-                    // session could be established/renewed: ask for a fresh
-                    // sign-in rather than silently stranding the user on the
-                    // welcome screen. No vault data is touched either way.
-                    _state.update {
-                        it.copy(
-                            user = user, screen = Screen.LOGIN,
-                            notice = "Your session expired — sign in again to continue.",
-                        )
+                when (restoreBackendSession(user)) {
+                    RestoreBackendOutcome.READY -> {
+                        _state.update { it.copy(user = user, authenticated = true) }
+                    }
+                    RestoreBackendOutcome.TRANSIENT -> {
+                        // The bridge could not be reached (asleep, offline,
+                        // timing out) — that says nothing about the
+                        // session, which stays stored untouched. Firebase
+                        // identity is verified, so the gate lifts; the
+                        // first token-needing call renews automatically.
+                        // This path used to be reported as an expired
+                        // session and forced a manual sign-in on every
+                        // cold bridge start.
+                        _state.update {
+                            it.copy(
+                                user = user, authenticated = true,
+                                notice = "Can't reach the server right now — your session is saved and renews automatically.",
+                            )
+                        }
+                    }
+                    RestoreBackendOutcome.DEAD -> {
+                        // The server definitively rejected the refresh
+                        // token AND a fresh exchange: the session really
+                        // is over. Clear the dead record and ask for a
+                        // fresh sign-in. No vault data is touched either way.
+                        sessions.clear()
+                        _state.update {
+                            it.copy(
+                                user = user, screen = Screen.LOGIN,
+                                notice = "Your session expired — sign in again to continue.",
+                            )
+                        }
                     }
                 }
             } else {
@@ -134,32 +298,26 @@ class AuthViewModel(
 
     /**
      * Tries to restore/establish a bridge session for a verified Firebase
-     * user, in order: still-valid stored access token → refresh rotation →
-     * fresh exchange with a new Firebase ID token. Returns true when a
-     * valid backend session is stored for [user] afterwards.
+     * user, in order: still-valid stored access token → single-flight
+     * renewal (refresh rotation, else fresh exchange). Connectivity and
+     * bridge-availability failures are retried with backoff and reported
+     * as [RestoreBackendOutcome.TRANSIENT] — never as expiry; only a
+     * definitive server rejection of both paths is
+     * [RestoreBackendOutcome.DEAD].
      */
-    private suspend fun restoreBackendSession(user: AuthUser): Boolean {
-        val backendClient = backend ?: return false
-        if (sessions.isValidFor(user.uid)) return true
-
-        sessions.validRefreshTokenFor(user.uid)?.let { refreshToken ->
-            try {
-                val session = backendClient.refresh(refreshToken)
-                sessions.issueBackend(
-                    user.uid,
-                    AccessToken(session.accessToken, session.accessExpiresAtMs),
-                    session.refreshToken,
-                    session.refreshExpiresAtMs,
-                )
-                return sessions.isValidFor(user.uid)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                // Refresh token rejected/expired/revoked (or bridge asleep):
-                // fall through to a fresh exchange below.
+    private suspend fun restoreBackendSession(user: AuthUser): RestoreBackendOutcome {
+        if (sessions.isValidFor(user.uid)) return RestoreBackendOutcome.READY
+        for (attempt in 0 until RESTORE_RENEW_ATTEMPTS) {
+            when (renewSingleFlight(user)) {
+                is RenewalOutcome.Fresh -> return RestoreBackendOutcome.READY
+                is RenewalOutcome.Invalid -> return RestoreBackendOutcome.DEAD
+                is RenewalOutcome.Transient ->
+                    if (attempt < RESTORE_RENEW_ATTEMPTS - 1) {
+                        delay(renewalRetryDelayMs(attempt))
+                    }
             }
         }
-        return establishBackendSession(user) == null && sessions.isValidFor(user.uid)
+        return RestoreBackendOutcome.TRANSIENT
     }
 
     /**
@@ -309,6 +467,9 @@ class AuthViewModel(
      * affects identity, never the PIN-wrapped master key.
      */
     fun signOut() {
+        // Invalidate any in-flight renewal first: its result must not be
+        // stored after the clear below resurrects the session.
+        refreshGeneration.incrementAndGet()
         val accessToken = sessions.current()?.token?.value
         val backendClient = backend
         if (backendClient != null && provider.kind == ProviderKind.FIREBASE && accessToken != null) {
@@ -402,5 +563,11 @@ class AuthViewModel(
     private companion object {
         const val MIN_PASSWORD_LENGTH = 6
         const val SUCCESS_DELAY_MS = 900L
+
+        /** Renew this long before the stored access token actually expires. */
+        const val ACCESS_SKEW_MS = 60_000L
+
+        /** Restore-time renewal attempts before declaring Transient. */
+        const val RESTORE_RENEW_ATTEMPTS = 3
     }
 }
