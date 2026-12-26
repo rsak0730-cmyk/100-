@@ -59,6 +59,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -790,13 +791,15 @@ private fun VaultOpeningOverlay(modifier: Modifier = Modifier) {
                 }
             }
             Spacer(Modifier.height(20.dp))
+            val density = LocalDensity.current
+            val risePx = with(density) { 10.dp.toPx() }
             Text(
                 text = "Welcome to TELEVAULT",
                 style = TeleVaultType.title,
                 color = TeleVaultColors.textPrimary,
                 modifier = Modifier.graphicsLayer {
                     alpha = p
-                    translationY = (1f - p) * 10.dp.toPx()
+                    translationY = (1f - p) * risePx
                 },
             )
         }

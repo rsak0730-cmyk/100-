@@ -84,6 +84,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
 import com.aegisvault.app.ui.theme.NeumTheme
 import com.aegisvault.app.ui.theme.TeleVaultColors
@@ -739,7 +740,7 @@ fun AuthErrorBanner(
             Text(
                 message,
                 modifier = Modifier.weight(1f),
-                style = TeleVaultType.caption.copy(fontSize = androidx.compose.ui.unit.sp(13f)),
+                style = TeleVaultType.caption.copy(fontSize = 13.sp),
             )
             if (onRetry != null) {
                 TextButton(onClick = onRetry) {
@@ -771,7 +772,7 @@ fun AuthNoticeBanner(message: String, modifier: Modifier = Modifier) {
         ) {
             Icon(Icons.Outlined.Lock, contentDescription = null, tint = TeleVaultColors.cyan)
             Spacer(Modifier.width(10.dp))
-            Text(message, style = TeleVaultType.caption.copy(fontSize = androidx.compose.ui.unit.sp(13f)))
+            Text(message, style = TeleVaultType.caption.copy(fontSize = 13.sp))
         }
     }
 }
