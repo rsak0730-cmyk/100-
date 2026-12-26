@@ -370,6 +370,6 @@ clock-injected expiry/grace/concurrency/restart tests in
 `sessionRenewal.test.js`), Android CI green incl. six new renewal
 tests (transient restore, unreachable-bridge restore, genuine
 revocation, 10-way concurrent single-flight, sign-out mid-refresh,
-skew renewal), APK asset 946091350. Still pending: merge/deploy of the
+skew renewal), APK asset 946083049. Still pending: merge/deploy of the
 server change to Render, owner `/health` store-kind check, and
 on-device cold-start behaviour.
