@@ -153,12 +153,24 @@ class DownloadEngineTest {
 
     @Test
     fun cancelEndsCancelledAndStaysRetryable() {
+        // The RETRY attempt is gated like the first: ungated, it sails
+        // through the fresh open gate to DONE before the QUEUED assertion
+        // below can run (the same flake as UploadEngineTest), so attempt 2
+        // blocks on retryProceed until the assertion has passed.
         val atGate = CompletableDeferred<Unit>()
         val proceed = CompletableDeferred<Unit>()
+        val attempts = AtomicInteger(0)
+        val retryAtGate = CompletableDeferred<Unit>()
+        val retryProceed = CompletableDeferred<Unit>()
         val engine = engine { job, gate, _ ->
-            atGate.complete(Unit)
-            proceed.await()
-            gate.awaitOpen()
+            if (attempts.incrementAndGet() == 1) {
+                atGate.complete(Unit)
+                proceed.await()
+                gate.awaitOpen()
+            } else {
+                retryAtGate.complete(Unit)
+                retryProceed.await()
+            }
             DownloadAttempt.Success(job.key)
         }
         val done = CompletableDeferred<DownloadBatchSummary>()
@@ -178,7 +190,9 @@ class DownloadEngineTest {
         assertEquals(DownloadStage.CANCELLED, stageOf(id))
 
         assertTrue(engine.retry(id))
+        runBlocking { withTimeout(10_000) { retryAtGate.await() } }
         assertEquals(DownloadStage.QUEUED, stageOf(id))
+        retryProceed.complete(Unit)
         awaitCondition { stageOf(id) == DownloadStage.DONE }
     }
 
