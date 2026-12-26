@@ -8,7 +8,14 @@
  *  - Refresh tokens are opaque 256-bit random strings, TTL 30d by default,
  *    single-use with rotation: every refresh mints a new pair and retires
  *    the presented token. Presenting an already-rotated token is treated
- *    as theft: every session for that account is revoked.
+ *    as theft — every session for that account is revoked — EXCEPT inside
+ *    a short reuse grace window right after rotation. A refresh whose
+ *    response was lost to a timeout, or a duplicate concurrent refresh,
+ *    legitimately re-presents the just-retired token; punishing that with
+ *    total revocation logged users out of healthy sessions whenever the
+ *    bridge was slow to wake ("Session expired" on cold start). Inside
+ *    the window the retry simply rotates again; outside it, replay is
+ *    treated as theft exactly as before.
  *  - Logout / logout-all / device list operate on these server records,
  *    so revocation is immediate — there is no long-lived credential to
  *    chase after a theft report.
@@ -31,7 +38,10 @@ function publicAccount(account) {
     email: account.email,
     emailVerified: account.emailVerified,
     providers: account.providers,
+    status: account.status,
+    quotaBytes: account.quotaBytes ?? null,
     createdAt: account.createdAt,
+    lastLoginAt: account.lastLoginAt,
   };
 }
 
@@ -42,11 +52,13 @@ function publicAccount(account) {
  * @param {ReturnType<import('../store/AccountStore.js').createMemoryAccountStore>} deps.store
  * @param {number} [deps.accessTtlSec]
  * @param {number} [deps.refreshTtlSec]
+ * @param {number} [deps.refreshReuseGraceSec] post-rotation reuse grace
  * @param {() => number} [deps.now]
  */
-export function createSessionService({ verifier, store, accessTtlSec = 3600, refreshTtlSec = 2592000, now = Date.now }) {
+export function createSessionService({ verifier, store, accessTtlSec = 3600, refreshTtlSec = 2592000, refreshReuseGraceSec = 60, now = Date.now }) {
   const accessMs = accessTtlSec * 1000;
   const refreshMs = refreshTtlSec * 1000;
+  const reuseGraceMs = Math.max(0, refreshReuseGraceSec) * 1000;
 
   function tokenPair(accessExpiresAtMs, refreshExpiresAtMs) {
     const accessToken = newToken();
@@ -122,38 +134,72 @@ export function createSessionService({ verifier, store, accessTtlSec = 3600, ref
       throw unauthorized('Invalid refresh token');
     }
     const hash = hashToken(refreshToken);
-    const session = await store.findSessionByRefreshHash(hash);
-    if (!session || session.revokedAt) throw unauthorized('Invalid refresh token');
+    // Bounded re-read loop: a lost CAS race means a concurrent refresh (or a
+    // lost-response retry) rotated first; re-reading lets this call land on
+    // the grace path below instead of failing — or worse, revoking.
+    for (let attempt = 0; attempt < 10; attempt += 1) {
+      const session = await store.findSessionByRefreshHash(hash);
+      if (!session || session.revokedAt) throw unauthorized('Invalid refresh token');
 
-    // A rotated-out token resurfacing means the token family leaked.
-    if (session.prevRefreshHash && hash === session.prevRefreshHash) {
-      await store.revokeAllSessions(session.accountId);
-      throw unauthorized('Session revoked');
+      const nowMs = now();
+      const isCurrent = session.refreshHash === hash;
+      // Recent retirees (bounded ring, newest first). A burst of concurrent
+      // refreshes chains several rotations, so a benign duplicate can hold
+      // a token more than one generation back — but only the immediate
+      // predecessor is theft evidence after the window; older ring entries
+      // are simply stale.
+      const retirees = session.prevRefreshHashes ?? [];
+      const isImmediatePrev = !isCurrent && session.prevRefreshHash === hash;
+      const retiredEntry = retirees.find((e) => e.hash === hash);
+      const isRetired = isImmediatePrev || (!isCurrent && retiredEntry !== undefined);
+      if (isRetired) {
+        // Grace is measured from THIS token's retirement, so repeatedly
+        // replaying one stolen token cannot keep extending its own window.
+        const retiredAtMs =
+          retiredEntry?.retiredAtMs ??
+          (session.refreshRotatedAt ? Date.parse(session.refreshRotatedAt) : NaN);
+        const withinGrace =
+          reuseGraceMs > 0 && Number.isFinite(retiredAtMs) && nowMs - retiredAtMs <= reuseGraceMs;
+        if (!withinGrace) {
+          if (isImmediatePrev) {
+            await store.revokeAllSessions(session.accountId);
+            throw unauthorized('Session revoked');
+          }
+          throw unauthorized('Invalid refresh token');
+        }
+        // Inside the window: benign retry (lost response / duplicate).
+      } else if (!isCurrent) {
+        throw unauthorized('Invalid refresh token');
+      }
+      if (Date.parse(session.refreshExpiresAt) <= nowMs) {
+        throw unauthorized('Refresh token expired');
+      }
+      const account = await store.getAccountById(session.accountId);
+      if (!account || account.status !== 'active') {
+        await store.revokeAllSessions(session.accountId).catch(() => {});
+        throw unauthorized('Session revoked');
+      }
+      const pair = tokenPair(nowMs + accessMs, nowMs + refreshMs);
+      const rotated = await store.rotateSession(session.id, session.refreshHash, {
+        accessHash: pair.accessHash,
+        refreshHash: pair.refreshHash,
+        accessExpiresAt: pair.accessExpiresAt,
+        refreshExpiresAt: pair.refreshExpiresAt,
+        rotatedAt: new Date(nowMs).toISOString(),
+        rotatedAtMs: nowMs,
+      });
+      if (rotated && !rotated.revokedAt) {
+        return {
+          account: publicAccount(account),
+          accessToken: pair.accessToken,
+          refreshToken: pair.refreshToken,
+          accessExpiresAt: pair.accessExpiresAt,
+          refreshExpiresAt: pair.refreshExpiresAt,
+        };
+      }
+      // CAS lost the race: loop and re-decide against the winner's row.
     }
-    const nowMs = now();
-    if (Date.parse(session.refreshExpiresAt) <= nowMs) {
-      throw unauthorized('Refresh token expired');
-    }
-    const account = await store.getAccountById(session.accountId);
-    if (!account || account.status !== 'active') {
-      await store.revokeAllSessions(session.accountId).catch(() => {});
-      throw unauthorized('Session revoked');
-    }
-    const pair = tokenPair(nowMs + accessMs, nowMs + refreshMs);
-    const rotated = await store.rotateSession(session.id, {
-      accessHash: pair.accessHash,
-      refreshHash: pair.refreshHash,
-      accessExpiresAt: pair.accessExpiresAt,
-      refreshExpiresAt: pair.refreshExpiresAt,
-    });
-    if (!rotated || rotated.revokedAt) throw unauthorized('Invalid refresh token');
-    return {
-      account: publicAccount(account),
-      accessToken: pair.accessToken,
-      refreshToken: pair.refreshToken,
-      accessExpiresAt: pair.accessExpiresAt,
-      refreshExpiresAt: pair.refreshExpiresAt,
-    };
+    throw unauthorized('Invalid refresh token');
   }
 
   /**
@@ -181,9 +227,8 @@ export function createSessionService({ verifier, store, accessTtlSec = 3600, ref
     return store.revokeAllSessions(accountId);
   }
 
-  async function listDevices(accountId) {
+  async function listDevices(accountId, currentSessionId = null) {
     const sessions = await store.listSessions(accountId);
-    const nowMs = now();
     return sessions.map((s) => ({
       id: s.id,
       deviceLabel: s.deviceLabel,
@@ -191,8 +236,29 @@ export function createSessionService({ verifier, store, accessTtlSec = 3600, ref
       lastUsedAt: s.lastUsedAt,
       accessExpiresAt: s.accessExpiresAt,
       refreshExpiresAt: s.refreshExpiresAt,
-      current: Date.parse(s.accessExpiresAt) > nowMs,
+      // "Current" is the session presenting this very request — the device
+      // in the caller's hand. Liveness is visible via the timestamps.
+      current: currentSessionId !== null && s.id === currentSessionId,
     }));
+  }
+
+  /**
+   * Revoke one device session owned by the account. Returns 'revoked',
+   * 'not-found' (unknown id, another account's session, or already revoked
+   * — deliberately indistinguishable), or 'current' when the target is the
+   * requesting session itself (that one ends via logout instead).
+   */
+  async function revokeDevice(accountId, sessionId, currentSessionId) {
+    const target = await store.getSessionById(sessionId);
+    if (!target || target.accountId !== accountId || target.revokedAt) return 'not-found';
+    if (currentSessionId && sessionId === currentSessionId) return 'current';
+    const revoked = await store.revokeSession(sessionId);
+    return revoked ? 'revoked' : 'not-found';
+  }
+
+  /** Revoke every session except the requesting one ("sign out elsewhere"). */
+  async function revokeOtherDevices(accountId, currentSessionId) {
+    return store.revokeOtherSessions(accountId, currentSessionId);
   }
 
   return {
@@ -203,6 +269,9 @@ export function createSessionService({ verifier, store, accessTtlSec = 3600, ref
     logout,
     logoutAll,
     listDevices,
+    revokeDevice,
+    revokeOtherDevices,
     publicAccount,
+    refreshReuseGraceSec,
   };
 }

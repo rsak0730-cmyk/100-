@@ -69,4 +69,18 @@ interface AuthProvider {
 
     fun currentUser(): AuthUser?
     fun signOut()
+
+    /**
+     * Sets or updates the account display name. Default: unsupported with
+     * safe copy — providers that can really do it (Firebase) override.
+     */
+    suspend fun updateDisplayName(displayName: String): AuthResult =
+        AuthResult.Error("Updating your profile name isn't available right now.")
+
+    /**
+     * Changes the password after verifying the current one (Firebase
+     * requires recent authentication). Default: unsupported with safe copy.
+     */
+    suspend fun changePassword(currentPassword: String, newPassword: String): AuthResult =
+        AuthResult.Error("Password change isn't available right now.")
 }

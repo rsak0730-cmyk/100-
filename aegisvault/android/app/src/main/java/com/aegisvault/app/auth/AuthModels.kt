@@ -13,6 +13,13 @@ data class AuthUser(
     val email: String?,
     val emailVerified: Boolean,
     val providers: List<String> = emptyList(),
+    /** Profile fields reported by the provider (Firebase profile/metadata). */
+    val displayName: String? = null,
+    val photoUrl: String? = null,
+    /** Account creation time (epoch ms), when the provider reports it. */
+    val createdAtMs: Long? = null,
+    /** Last successful sign-in (epoch ms), when the provider reports it. */
+    val lastSignInMs: Long? = null,
 )
 
 /** Short-lived access token for the TELEVAULT backend session. */

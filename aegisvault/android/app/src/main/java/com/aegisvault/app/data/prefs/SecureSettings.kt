@@ -55,6 +55,30 @@ class SecureSettings(context: Context) {
         val downloadTreeUri: String = "",
         /** Simultaneous uploads/downloads (1–10), read live by both engines. */
         val transferConcurrency: Int = 3,
+        /** Welcome/onboarding finished (or skipped for an existing install). */
+        val introCompleted: Boolean = false,
+        /** Default range for profile transfer analytics (DAY/WEEK/MONTH/YEAR). */
+        val analyticsRange: String = "WEEK",
+        /** User accent override (packed ARGB); 0 = follow the theme palette. */
+        val accentColorArgb: Int = 0,
+        /**
+         * App Lock verifier record ("v1:iterations:salt:hash", PBKDF2).
+         * Empty means App Lock is not set up. This guards app entry only;
+         * it never wraps or derives the vault master key.
+         */
+        val appLockPinRecord: String = "",
+        /** Whether fingerprint unlock is offered at the App Lock gate. */
+        val appLockBiometricFingerprint: Boolean = false,
+        /** Whether strong face unlock is offered at the App Lock gate. */
+        val appLockBiometricFace: Boolean = false,
+        /** Auto-lock grace in seconds (-1 = never). Default 30 keeps prior behaviour. */
+        val appLockTimeoutSeconds: Int = 30,
+        /** The one-time App Lock invitation has been displayed. */
+        val appLockInviteShown: Boolean = false,
+        /** Consecutive failed App Lock PIN attempts (rate-limit input). */
+        val appLockFailCount: Int = 0,
+        /** Epoch ms before which App Lock PIN entry is locked out. */
+        val appLockLockedUntilMs: Long = 0L,
     ) {
         val isConfigured: Boolean
             // The factory placeholder is not a server: counting it as configured sent
@@ -62,6 +86,10 @@ class SecureSettings(context: Context) {
             get() = apiSecret.isNotBlank() &&
                 baseUrl.startsWith("http") &&
                 !baseUrl.contains("your-service.onrender.com", ignoreCase = true)
+
+        /** True once the user has set up a separate App Lock PIN. */
+        val appLockConfigured: Boolean
+            get() = appLockPinRecord.isNotBlank()
     }
 
     private val prefs: SharedPreferences = runCatching {
@@ -105,6 +133,16 @@ class SecureSettings(context: Context) {
         transferConcurrency = prefs.getInt(KEY_TRANSFER_CONCURRENCY, 3).coerceIn(1, 10),
         liquidAuthPreview = prefs.getBoolean(KEY_LIQUID_AUTH_PREVIEW, false),
         authGateMandatory = prefs.getBoolean(KEY_AUTH_GATE_MANDATORY, false),
+        introCompleted = prefs.getBoolean(KEY_INTRO_COMPLETED, false),
+        analyticsRange = prefs.getString(KEY_ANALYTICS_RANGE, "WEEK") ?: "WEEK",
+        accentColorArgb = prefs.getInt(KEY_ACCENT_COLOR, 0),
+        appLockPinRecord = prefs.getString(KEY_APP_LOCK_PIN_RECORD, "") ?: "",
+        appLockBiometricFingerprint = prefs.getBoolean(KEY_APP_LOCK_BIO_FINGERPRINT, false),
+        appLockBiometricFace = prefs.getBoolean(KEY_APP_LOCK_BIO_FACE, false),
+        appLockTimeoutSeconds = prefs.getInt(KEY_APP_LOCK_TIMEOUT, 30),
+        appLockInviteShown = prefs.getBoolean(KEY_APP_LOCK_INVITE_SHOWN, false),
+        appLockFailCount = prefs.getInt(KEY_APP_LOCK_FAIL_COUNT, 0),
+        appLockLockedUntilMs = prefs.getLong(KEY_APP_LOCK_LOCKED_UNTIL, 0L),
     )
 
     val baseUrl: String get() = _state.value.baseUrl
@@ -120,6 +158,13 @@ class SecureSettings(context: Context) {
     val virtualDrive: Boolean get() = _state.value.virtualDrive
     val liquidAuthPreview: Boolean get() = _state.value.liquidAuthPreview
     val authGateMandatory: Boolean get() = _state.value.authGateMandatory
+    val introCompleted: Boolean get() = _state.value.introCompleted
+    val analyticsRange: String get() = _state.value.analyticsRange
+    val accentColorArgb: Int get() = _state.value.accentColorArgb
+    val appLockBiometricFingerprint: Boolean get() = _state.value.appLockBiometricFingerprint
+    val appLockBiometricFace: Boolean get() = _state.value.appLockBiometricFace
+    val appLockTimeoutSeconds: Int get() = _state.value.appLockTimeoutSeconds
+    val appLockInviteShown: Boolean get() = _state.value.appLockInviteShown
     val cacheLimitBytes: Long get() = _state.value.cacheLimitBytes
     val wifiOnlyTransfers: Boolean get() = _state.value.wifiOnlyTransfers
     val chargingOnlyTransfers: Boolean get() = _state.value.chargingOnlyTransfers
@@ -187,6 +232,86 @@ class SecureSettings(context: Context) {
     fun setAuthGateMandatory(enabled: Boolean) {
         prefs.edit().putBoolean(KEY_AUTH_GATE_MANDATORY, enabled).apply()
         _state.value = _state.value.copy(authGateMandatory = enabled)
+    }
+
+    fun setIntroCompleted(completed: Boolean) {
+        prefs.edit().putBoolean(KEY_INTRO_COMPLETED, completed).apply()
+        _state.value = _state.value.copy(introCompleted = completed)
+    }
+
+    /** Sets (or clears, with 0) the user's accent-color override. */
+    fun setAccentColorArgb(argb: Int) {
+        prefs.edit().putInt(KEY_ACCENT_COLOR, argb).apply()
+        _state.value = _state.value.copy(accentColorArgb = argb)
+    }
+
+    /** Persists the profile analytics default range (DAY/WEEK/MONTH/YEAR). */
+    fun setAnalyticsRange(range: String) {
+        val clean = range.uppercase()
+        prefs.edit().putString(KEY_ANALYTICS_RANGE, clean).apply()
+        _state.value = _state.value.copy(analyticsRange = clean)
+    }
+
+    // --- App Lock (separate optional entry gate; never touches vault keys) ---
+
+    fun setAppLockPinRecord(record: String) {
+        prefs.edit().putString(KEY_APP_LOCK_PIN_RECORD, record).apply()
+        _state.value = _state.value.copy(appLockPinRecord = record)
+    }
+
+    fun setAppLockBiometrics(fingerprint: Boolean, face: Boolean) {
+        prefs.edit()
+            .putBoolean(KEY_APP_LOCK_BIO_FINGERPRINT, fingerprint)
+            .putBoolean(KEY_APP_LOCK_BIO_FACE, face)
+            .apply()
+        _state.value = _state.value.copy(
+            appLockBiometricFingerprint = fingerprint,
+            appLockBiometricFace = face,
+        )
+    }
+
+    fun setAppLockTimeoutSeconds(seconds: Int) {
+        prefs.edit().putInt(KEY_APP_LOCK_TIMEOUT, seconds).apply()
+        _state.value = _state.value.copy(appLockTimeoutSeconds = seconds)
+    }
+
+    fun setAppLockInviteShown() {
+        prefs.edit().putBoolean(KEY_APP_LOCK_INVITE_SHOWN, true).apply()
+        _state.value = _state.value.copy(appLockInviteShown = true)
+    }
+
+    fun setAppLockFailureState(failCount: Int, lockedUntilMs: Long) {
+        prefs.edit()
+            .putInt(KEY_APP_LOCK_FAIL_COUNT, failCount)
+            .putLong(KEY_APP_LOCK_LOCKED_UNTIL, lockedUntilMs)
+            .apply()
+        _state.value = _state.value.copy(
+            appLockFailCount = failCount,
+            appLockLockedUntilMs = lockedUntilMs,
+        )
+    }
+
+    /**
+     * Removes App Lock entirely (record + biometric offers + counters).
+     * The auto-lock timeout and the invite-shown flag are kept: removing
+     * the gate is a policy choice, not a reason to re-nag or to change
+     * how quickly the vault locks in the background.
+     */
+    fun clearAppLock() {
+        prefs.edit()
+            .remove(KEY_APP_LOCK_PIN_RECORD)
+            .putBoolean(KEY_APP_LOCK_BIO_FINGERPRINT, false)
+            .putBoolean(KEY_APP_LOCK_BIO_FACE, false)
+            .putInt(KEY_APP_LOCK_FAIL_COUNT, 0)
+            .putLong(KEY_APP_LOCK_LOCKED_UNTIL, 0L)
+            .apply()
+        _state.value = _state.value.copy(
+            appLockPinRecord = "",
+            appLockBiometricFingerprint = false,
+            appLockBiometricFace = false,
+            appLockFailCount = 0,
+            appLockLockedUntilMs = 0L,
+        )
     }
 
     /** Generic string slots for the auth layer (mock accounts, sessions). */
@@ -457,6 +582,16 @@ class SecureSettings(context: Context) {
         private const val KEY_VIRTUAL_DRIVE = "virtual_drive"
         private const val KEY_LIQUID_AUTH_PREVIEW = "liquid_auth_preview"
         private const val KEY_AUTH_GATE_MANDATORY = "auth_gate_mandatory"
+        private const val KEY_INTRO_COMPLETED = "intro_completed_v1"
+        private const val KEY_ANALYTICS_RANGE = "analytics_range_v1"
+        private const val KEY_ACCENT_COLOR = "accent_color_argb_v1"
+        private const val KEY_APP_LOCK_PIN_RECORD = "app_lock_pin_record_v1"
+        private const val KEY_APP_LOCK_BIO_FINGERPRINT = "app_lock_bio_fingerprint_v1"
+        private const val KEY_APP_LOCK_BIO_FACE = "app_lock_bio_face_v1"
+        private const val KEY_APP_LOCK_TIMEOUT = "app_lock_timeout_v1"
+        private const val KEY_APP_LOCK_INVITE_SHOWN = "app_lock_invite_shown_v1"
+        private const val KEY_APP_LOCK_FAIL_COUNT = "app_lock_fail_count_v1"
+        private const val KEY_APP_LOCK_LOCKED_UNTIL = "app_lock_locked_until_v1"
         private const val KEY_CACHE_LIMIT = "cache_limit_bytes"
         private const val KEY_WIFI_ONLY_TRANSFERS = "wifi_only_transfers"
         private const val KEY_CHARGING_ONLY_TRANSFERS = "charging_only_transfers"

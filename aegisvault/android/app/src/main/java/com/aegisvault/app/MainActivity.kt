@@ -22,8 +22,10 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.ui.unit.dp
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.lifecycle.ViewModelProvider
@@ -45,6 +47,11 @@ import com.aegisvault.app.ui.theme.NeumTheme
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
+import androidx.compose.ui.graphics.Color
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.aegisvault.app.di.AppContainer
+import com.aegisvault.app.core.security.AppLockVerifier
+import com.aegisvault.app.ui.screens.applock.AppLockGateScreen
 
 /**
  * The single Activity.
@@ -56,6 +63,23 @@ import kotlinx.coroutines.launch
  *  - auto-lock timing (it tracks window lifecycle, which Compose does not own),
  *  - collecting the persisted theme before the first composition.
  */
+/**
+ * The user's accent override (Profile -> Personalization) as a Compose
+ * color, or null when the theme palette should be used untouched.
+ */
+@Composable
+private fun containerAccentOverride(container: AppContainer): Color? {
+    val settingsState by container.settings.state.collectAsStateWithLifecycle()
+    val argb = settingsState.accentColorArgb
+    if (argb == 0) return null
+    return Color(
+        red = ((argb shr 16) and 0xFF) / 255f,
+        green = ((argb shr 8) and 0xFF) / 255f,
+        blue = (argb and 0xFF) / 255f,
+        alpha = ((argb ushr 24) and 0xFF) / 255f,
+    )
+}
+
 class MainActivity : AppCompatActivity() {
 
     private lateinit var biometricGate: BiometricGate
@@ -145,7 +169,7 @@ class MainActivity : AppCompatActivity() {
             // composed outside AegisVaultTheme and read the static default
             // (dark) palette locals even on a light system.
             setContent {
-                AegisVaultTheme(mode = themeMode ?: ThemeMode.SYSTEM) {
+                AegisVaultTheme(mode = themeMode ?: ThemeMode.SYSTEM, accentOverride = containerAccentOverride(container)) {
                     TamperedBuildScreen(signatureVerdict.reason)
                 }
             }
@@ -159,7 +183,7 @@ class MainActivity : AppCompatActivity() {
         // recreation would immediately show the calculator again.
         if (container.settings.stealthMode && !container.session.isUnlocked) {
             setContent {
-                AegisVaultTheme(mode = themeMode ?: ThemeMode.SYSTEM) {
+                AegisVaultTheme(mode = themeMode ?: ThemeMode.SYSTEM, accentOverride = containerAccentOverride(container)) {
                     CalculatorScreen(
                         pinLength = 6,
                         onUnlock = ::tryUnlockFromCalculator,
@@ -170,7 +194,19 @@ class MainActivity : AppCompatActivity() {
         }
 
         biometricGate = BiometricGate(this)
-        autoLock = AutoLockController()
+        autoLock = AutoLockController(
+            graceMillis = AppLockVerifier.timeoutSecondsToGraceMs(
+                container.settings.state.value.appLockTimeoutSeconds,
+            ),
+        )
+        // Keep the background grace in step with the App Lock timeout setting.
+        lifecycleScope.launch {
+            container.settings.state.collect { settings ->
+                autoLock.setGraceMillis(
+                    AppLockVerifier.timeoutSecondsToGraceMs(settings.appLockTimeoutSeconds),
+                )
+            }
+        }
 
         unlockViewModel = obtainUnlockViewModel()
         // The intruder capture needs a LifecycleOwner for CameraX, and a ViewModel
@@ -190,13 +226,25 @@ class MainActivity : AppCompatActivity() {
         // DataStore read on the main thread to avoid it is not worth the jank.
         setContent {
             val active = themeMode ?: ThemeMode.default
-            AegisVaultTheme(mode = active) {
+            AegisVaultTheme(mode = active, accentOverride = containerAccentOverride(container)) {
                 Box(
                     Modifier
                         .fillMaxSize()
                         .background(MaterialTheme.colorScheme.background),
                 ) {
-                    AegisNavHost(
+                    // App Lock gate: when configured, nothing else renders —
+                    // not even the intro or auth flow — until the separate
+                    // App Lock PIN (or chosen biometrics) passes. Passing is
+                    // per-process: a cold start always gates again.
+                    val appLockSettings by container.settings.state.collectAsStateWithLifecycle()
+                    var appLockPassed by remember { mutableStateOf(false) }
+                    if (appLockSettings.appLockConfigured && !appLockPassed) {
+                        AppLockGateScreen(
+                            container = container,
+                            onUnlocked = { appLockPassed = true },
+                        )
+                    } else {
+                        AegisNavHost(
                         container = container,
                         unlockViewModel = unlockViewModel,
                         themeMode = active,
@@ -208,7 +256,8 @@ class MainActivity : AppCompatActivity() {
                         onConsumeExternalTab = { externalTab = null },
                         sharedUris = sharedUris,
                         onConsumeSharedUris = { sharedUris = emptyList() },
-                    )
+                        )
+                    }
                 }
             }
         }

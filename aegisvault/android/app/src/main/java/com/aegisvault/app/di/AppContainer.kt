@@ -127,13 +127,12 @@ class AppContainer(context: Context) {
     /**
      * Authorization header for vault routes, read fresh on every call.
      *
-     * Prefers the TELEVAULT backend session token when a real Firebase
-     * sign-in has established one (the bridge accepts session tokens on
-     * vault routes in transitional mode, and requires them once
-     * `AUTH_REQUIRED=true`). Falls back to the legacy shared secret —
-     * mock/demo sign-ins, signed-out expiration, and every pre-migration
-     * install behave exactly as before. Never returns a mock token: the
-     * bridge would (rightly) reject it.
+     * Prefers the stored TELEVAULT backend session token whenever one
+     * exists — even just past expiry, because the OkHttp authenticator
+     * renews single-flight and retries once on a 401. Falls back to the
+     * legacy shared secret only when no backend session is stored
+     * (mock/demo sign-ins, pre-migration installs). Never returns a mock
+     * token: the bridge would (rightly) reject it.
      *
      * Deploy order matters: the bridge must be redeployed with
      * transitional dual-accept BEFORE an APK preferring session tokens is
@@ -142,6 +141,14 @@ class AppContainer(context: Context) {
      */
     fun vaultBearer(): String {
         if (authProvider.kind == com.aegisvault.app.auth.ProviderKind.FIREBASE) {
+            // Present the stored backend session token even when it has
+            // just expired: the OkHttp authenticator then renews
+            // single-flight and retries the call once on a 401. The old
+            // behaviour (valid-token-or-legacy-secret) silently swapped an
+            // expired session for the legacy secret — invisible while
+            // AUTH_REQUIRED=false, a hard 401 on every vault call after
+            // the migration flip, with no renewal path anywhere.
+            authSessions.storedBackendAccessToken()?.let { return "Bearer $it" }
             authSessions.validAccessToken()?.let { return "Bearer $it" }
         }
         return "Bearer ${settings.apiSecret}"
@@ -155,7 +162,13 @@ class AppContainer(context: Context) {
     val authGateActive: Boolean
         get() = settings.state.value.authGateMandatory || settings.state.value.liquidAuthPreview
     val database: AegisDatabase by lazy { AegisDatabase.build(appContext) }
-    val network: NetworkModule by lazy { NetworkModule(settings) }
+    val network: NetworkModule by lazy {
+        NetworkModule(
+            settings,
+            tokenRefresher = { authViewModel.refreshAccessToken() },
+            currentAccessToken = { authSessions.storedBackendAccessToken() },
+        )
+    }
     /**
      * Work that must outlive any one screen.
      *

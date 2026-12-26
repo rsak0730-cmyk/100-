@@ -214,6 +214,27 @@ data class CachedBlobEntity(
     @ColumnInfo(name = "last_used_at") val lastUsedAt: Long,
 )
 
+/**
+ * Lightweight projection of `vault_items` for profile storage analytics:
+ * every column the dashboard aggregates and nothing else (no ciphertext
+ * names, no IVs, no tags) so the query stays cheap on large vaults.
+ */
+data class ItemAnalyticsRow(
+    @ColumnInfo(name = "id") val id: String,
+    @ColumnInfo(name = "display_name") val displayName: String,
+    @ColumnInfo(name = "category") val category: String,
+    @ColumnInfo(name = "mime_type") val mimeType: String,
+    @ColumnInfo(name = "size_bytes") val sizeBytes: Long,
+    @ColumnInfo(name = "plain_size_bytes") val plainSizeBytes: Long?,
+    @ColumnInfo(name = "total_plain_size_bytes") val totalPlainSizeBytes: Long?,
+    @ColumnInfo(name = "folder_id") val folderId: String?,
+    @ColumnInfo(name = "created_at") val createdAt: Long,
+    @ColumnInfo(name = "updated_at") val updatedAt: Long,
+    @ColumnInfo(name = "is_trashed") val isTrashed: Boolean,
+    @ColumnInfo(name = "group_id") val groupId: String?,
+    @ColumnInfo(name = "part_index") val partIndex: Int?,
+)
+
 /** Row exposing a playlist with its aggregate track count and duration. */
 data class PlaylistSummary(
     @ColumnInfo(name = "id") val id: String,

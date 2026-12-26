@@ -16,7 +16,36 @@ data class AuthAccountDto(
     @SerializedName("email") val email: String? = null,
     @SerializedName("emailVerified") val emailVerified: Boolean = false,
     @SerializedName("providers") val providers: List<String> = emptyList(),
+    @SerializedName("status") val status: String? = null,
+    @SerializedName("quotaBytes") val quotaBytes: Long? = null,
     @SerializedName("createdAt") val createdAt: String? = null,
+    @SerializedName("lastLoginAt") val lastLoginAt: String? = null,
+)
+
+/** GET /auth/me payload: { account } and nothing else. */
+data class MeResponse(
+    @SerializedName("account") val account: AuthAccountDto? = null,
+)
+
+/** One bridge session from GET /auth/devices. NEVER carries tokens. */
+data class BackendDeviceResponse(
+    @SerializedName("id") val id: String = "",
+    @SerializedName("deviceLabel") val deviceLabel: String? = null,
+    @SerializedName("createdAt") val createdAt: String? = null,
+    @SerializedName("lastUsedAt") val lastUsedAt: String? = null,
+    @SerializedName("current") val current: Boolean = false,
+)
+
+data class DeviceListResponse(
+    @SerializedName("devices") val devices: List<BackendDeviceResponse> = emptyList(),
+)
+
+data class RevokeDeviceResponse(
+    @SerializedName("revoked") val revoked: Boolean = false,
+)
+
+data class RevokeOthersResponse(
+    @SerializedName("revoked") val revoked: Int = 0,
 )
 
 data class BackendSessionResponse(

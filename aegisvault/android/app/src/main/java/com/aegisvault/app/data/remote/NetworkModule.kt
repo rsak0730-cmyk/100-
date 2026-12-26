@@ -1,6 +1,9 @@
 package com.aegisvault.app.data.remote
 
 import com.aegisvault.app.data.prefs.SecureSettings
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeoutOrNull
+import okhttp3.Authenticator
 import okhttp3.Interceptor
 import okhttp3.OkHttpClient
 import okhttp3.Response
@@ -19,7 +22,17 @@ import kotlin.jvm.Volatile
  * interceptor: `/ping` must stay unauthenticated and the secret can be updated
  * without rebuilding the client.
  */
-class NetworkModule(private val settings: SecureSettings) {
+class NetworkModule(
+    private val settings: SecureSettings,
+    /**
+     * Single-flight session renewal supplied by the auth layer: returns a
+     * fresh backend access token, or null when renewal is impossible or
+     * unnecessary. Null (the default) disables 401-retry entirely.
+     */
+    private val tokenRefresher: (suspend () -> String?)? = null,
+    /** Latest stored backend access token (any expiry), for retry compare. */
+    private val currentAccessToken: () -> String? = { null },
+) {
 
     @Volatile
     private var cached: Retrofit? = null
@@ -91,6 +104,7 @@ class NetworkModule(private val settings: SecureSettings) {
             .callTimeout(0, TimeUnit.MILLISECONDS)
             // Range requests and resumptions rely on retrying a dropped socket.
             .retryOnConnectionFailure(true)
+            .authenticator(sessionAuthenticator())
             // Keep the pool warm between a stream and the image loads that
             // follow it; Render's cold start makes a fresh handshake expensive.
             .connectionPool(okhttp3.ConnectionPool(8, 5, TimeUnit.MINUTES))
@@ -180,7 +194,60 @@ class NetworkModule(private val settings: SecureSettings) {
             path.contains("/backup-index") ||
             path.contains("/trash/purge")
 
+    /**
+     * 401 → renew → retry once. Vault calls attach their Authorization
+     * header per call site (see [AppContainer.vaultBearer]) with whatever
+     * token was stored when the call began; when that token has since
+     * expired or been rotated, the bridge answers 401 and this
+     * authenticator either retries with the token another thread already
+     * refreshed, or runs the single-flight renewal and retries with its
+     * result. The /auth/ endpoints are excluded (a rejected refresh must
+     * surface to its own caller, and the refresher itself calls them), as
+     * is /ping. Termination is guaranteed by token-value comparison: once
+     * the stored token equals the rejected one and renewal yields that
+     * same token, we give up instead of looping.
+     */
+    private fun sessionAuthenticator(): Authenticator {
+        val refresher = tokenRefresher
+        return Authenticator { _, response ->
+            val path = response.request.url.encodedPath
+            when {
+                refresher == null -> null
+                path.startsWith("/auth/") || path == "/ping" -> null
+                else -> {
+                    val prior = response.request.header("Authorization")
+                        ?.removePrefix("Bearer")?.trim()?.takeIf { it.isNotEmpty() }
+                    val current = currentAccessToken()
+                    if (!current.isNullOrBlank() && prior != current) {
+                        // The request carried an older token (or the legacy
+                        // secret); another thread already renewed. Retry
+                        // with the stored token without refreshing again.
+                        response.request.newBuilder()
+                            .header("Authorization", "Bearer $current")
+                            .build()
+                    } else {
+                        val refreshed = try {
+                            runBlocking {
+                                withTimeoutOrNull(AUTH_REFRESH_TIMEOUT_MS) { refresher() }
+                            }
+                        } catch (e: Exception) {
+                            null
+                        }
+                        if (!refreshed.isNullOrBlank() && refreshed != prior) {
+                            response.request.newBuilder()
+                                .header("Authorization", "Bearer $refreshed")
+                                .build()
+                        } else {
+                            null
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     private companion object {
+        const val AUTH_REFRESH_TIMEOUT_MS = 30_000L
         const val SHORT_READ_TIMEOUT_S = 40
         const val MAX_ATTEMPTS = 3
         const val RETRY_BASE_DELAY_MS = 2_000L

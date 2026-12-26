@@ -91,6 +91,12 @@ import com.aegisvault.app.ui.components.SecureDialogWindow
 import com.aegisvault.app.core.upload.formatEta
 import com.aegisvault.app.ui.screens.downloads.DownloadViewModel
 import com.aegisvault.app.ui.theme.NeumTheme
+import coil.compose.AsyncImage
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 
 /**
  * The vault hub: search, category filters, folders and the file grid.
@@ -122,6 +128,9 @@ fun VaultScreen(
     onOpenMusic: () -> Unit = {},
     container: AppContainer? = null,
     onAddToPlaylists: (VaultItem) -> Unit = {},
+    onOpenProfile: () -> Unit = {},
+    profileInitials: String = "",
+    profilePhotoUrl: String? = null,
 ) {
     LaunchedEffect(Unit) {
         // The channel is the ViewModel's only out-of-band channel; nothing else
@@ -283,6 +292,29 @@ fun VaultScreen(
                             tint = palette.textSecondary,
                             modifier = Modifier.size(19.dp),
                         )
+                    }
+                }
+                NeumCircleButton(diameter = 42.dp, onClick = onOpenProfile) {
+                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        if (profilePhotoUrl != null) {
+                            AsyncImage(
+                                model = profilePhotoUrl,
+                                contentDescription = "Your profile",
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .clip(CircleShape),
+                                contentScale = ContentScale.Crop,
+                            )
+                        } else {
+                            Text(
+                                text = profileInitials.ifBlank { "T" },
+                                style = MaterialTheme.typography.labelLarge,
+                                color = palette.accent,
+                                modifier = Modifier.semantics {
+                                    contentDescription = "Your profile"
+                                },
+                            )
+                        }
                     }
                 }
                 Spacer(Modifier.width(9.dp))

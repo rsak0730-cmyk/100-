@@ -34,6 +34,7 @@ class MockAuthProvider(
         val createdAtMs: Long,
         /** Simulated: a verification mail is "in flight" to the inbox. */
         val verificationPending: Boolean = false,
+        val displayName: String? = null,
     ) {
         fun encode(): String = listOf(
             "v1", uid, email, saltHex, hashHex,
@@ -41,20 +42,37 @@ class MockAuthProvider(
             providers.joinToString("+"),
             createdAtMs.toString(),
             if (verificationPending) "1" else "0",
+            displayName?.let { escape(it) } ?: "",
         ).joinToString("|")
 
-        fun toUser() = AuthUser(uid, email, verified, providers)
+        fun toUser() = AuthUser(
+            uid = uid,
+            email = email,
+            emailVerified = verified,
+            providers = providers,
+            displayName = displayName,
+            createdAtMs = createdAtMs.takeIf { it > 0 },
+        )
 
         companion object {
+            /** Escapes a free-text field for the pipe-delimited v1 record. */
+            fun escape(value: String): String =
+                value.replace("%", "%25").replace("|", "%7C")
+
+            fun unescape(value: String): String =
+                value.replace("%7C", "|").replace("%25", "%")
+
             fun decode(raw: String): Record? {
                 val p = raw.split("|")
-                if (p.size != 9 || p[0] != "v1") return null
+                // v1 records predate displayName (9 fields); read both.
+                if ((p.size != 9 && p.size != 10) || p[0] != "v1") return null
                 return Record(
                     uid = p[1], email = p[2], saltHex = p[3], hashHex = p[4],
                     verified = p[5] == "1",
                     providers = p[6].split("+").filter { it.isNotEmpty() },
                     createdAtMs = p[7].toLongOrNull() ?: 0L,
                     verificationPending = p[8] == "1",
+                    displayName = p.getOrNull(9)?.takeIf { it.isNotEmpty() }?.let { unescape(it) },
                 )
             }
         }
@@ -174,6 +192,33 @@ class MockAuthProvider(
             current
         }
         return AuthResult.Success(refreshed.toUser())
+    }
+
+    override suspend fun updateDisplayName(displayName: String): AuthResult {
+        val current = currentRecord()
+            ?: return AuthResult.Error("Your session has expired. Please sign in again.")
+        val clean = displayName.trim().take(80)
+        val updated = current.copy(displayName = clean.takeIf { it.isNotEmpty() })
+        save(updated)
+        return AuthResult.Success(updated.toUser())
+    }
+
+    override suspend fun changePassword(currentPassword: String, newPassword: String): AuthResult {
+        val current = currentRecord()
+            ?: return AuthResult.Error("Your session has expired. Please sign in again.")
+        if (newPassword.length < MIN_PASSWORD_LENGTH) {
+            return AuthResult.Error(
+                "Password is too short — use at least $MIN_PASSWORD_LENGTH characters.",
+            )
+        }
+        val matches = MessageDigest.isEqual(
+            current.hashHex.toByteArray(Charsets.UTF_8),
+            hashPassword(current.saltHex, currentPassword).toByteArray(Charsets.UTF_8),
+        )
+        if (!matches) return AuthResult.Error("Current password is incorrect.")
+        val updated = current.copy(hashHex = hashPassword(current.saltHex, newPassword))
+        save(updated)
+        return AuthResult.Success(updated.toUser())
     }
 
     override suspend fun accessToken(): AccessToken? {

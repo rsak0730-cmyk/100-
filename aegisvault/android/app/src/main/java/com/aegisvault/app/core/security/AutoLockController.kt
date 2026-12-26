@@ -8,7 +8,12 @@ import android.os.SystemClock
  * [graceMillis] allows quick app switches (sharing a file, checking a link)
  * without re-authenticating, while anything longer wipes the in-memory keys.
  */
-class AutoLockController(private val graceMillis: Long = DEFAULT_GRACE_MILLIS) {
+class AutoLockController(private var graceMillis: Long = DEFAULT_GRACE_MILLIS) {
+
+    /** Updates the grace period (wired to the App Lock timeout setting). */
+    fun setGraceMillis(value: Long) {
+        graceMillis = value.coerceAtLeast(0L)
+    }
 
     private var backgroundedAt: Long? = null
 

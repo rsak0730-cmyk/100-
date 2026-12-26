@@ -16,7 +16,8 @@
     "check": "node scripts/syntax-check.mjs",
     "generate-session": "node scripts/generate-session.js",
     "resolve-channel": "node scripts/resolve-channel.js",
-    "smoke": "node scripts/smoke-test.mjs"
+    "smoke": "node scripts/smoke-test.mjs",
+    "migrate-owner": "node scripts/owner-migration.mjs"
   },
   "keywords": [
     "telegram",

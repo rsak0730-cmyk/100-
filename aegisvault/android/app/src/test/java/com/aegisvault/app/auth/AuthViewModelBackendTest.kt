@@ -1,10 +1,16 @@
 package com.aegisvault.app.auth
 
 import android.content.Context
+import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -71,12 +77,18 @@ private class FakeFirebaseProvider(
 private class FakeBackend(
     var exchangeError: BackendAuthException? = null,
 ) : BackendSessionClient {
-    @Volatile var exchangeCalls: Int = 0
-    @Volatile var refreshCalls: Int = 0
+    val exchangeCalls = AtomicInteger(0)
+    val refreshCalls = AtomicInteger(0)
     val logoutTokens = CopyOnWriteArrayList<String>()
 
+    /** Errors thrown by successive refresh calls before it starts succeeding. */
+    val refreshFailures = ConcurrentLinkedQueue<BackendAuthException>()
+
+    /** When set, refresh blocks until released (concurrency/sign-out tests). */
+    @Volatile var refreshGate: CountDownLatch? = null
+
     override suspend fun exchange(idToken: String, deviceLabel: String?): BackendSession {
-        exchangeCalls++
+        exchangeCalls.incrementAndGet()
         exchangeError?.let { throw it }
         check(idToken == "firebase-id-token") { "must exchange the Firebase ID token, got: $idToken" }
         return BackendSession(
@@ -88,8 +100,14 @@ private class FakeBackend(
     }
 
     override suspend fun refresh(refreshToken: String): BackendSession {
-        refreshCalls++
-        check(refreshToken == "backend-refresh-1" || refreshToken == "old-refresh") {
+        refreshCalls.incrementAndGet()
+        refreshGate?.await(10, TimeUnit.SECONDS)
+        refreshFailures.poll()?.let { throw it }
+        check(
+            refreshToken == "backend-refresh-1" ||
+                refreshToken == "backend-refresh-2" ||
+                refreshToken == "old-refresh"
+        ) {
             "unexpected refresh token: $refreshToken"
         }
         return BackendSession(
@@ -130,6 +148,23 @@ class AuthViewModelBackendTest {
         scope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
         backend = backend,
         deviceLabel = "Test Phone",
+        renewalRetryDelayMs = { 0L },
+    )
+
+    private fun transient(message: String = "Backend unreachable") =
+        BackendAuthException(null, null, message)
+
+    private fun seedExpiredSession(sessions: AuthSessionStore) {
+        sessions.issueBackend(
+            uid = "uid-1",
+            access = AccessToken("old-access", expiresAtMs = 5_000L),
+            refreshToken = "old-refresh",
+            refreshExpiresAtMs = 50_000L,
+        )
+    }
+
+    private fun verifiedProvider() = FakeFirebaseProvider(
+        initialUser = AuthUser("uid-1", "ada@example.com", emailVerified = true),
     )
 
     private fun signIn(vm: AuthViewModel) {
@@ -149,8 +184,8 @@ class AuthViewModelBackendTest {
         signIn(vm)
 
         awaitCondition { vm.state.value.authenticated }
-        assertEquals(1, backend.exchangeCalls)
-        assertEquals(0, backend.refreshCalls)
+        assertEquals(1, backend.exchangeCalls.get())
+        assertEquals(0, backend.refreshCalls.get())
         val stored = sessions.current()
         assertEquals("backend-access-1", stored?.token?.value)
         assertEquals("backend-refresh-1", stored?.refreshToken)
@@ -174,7 +209,7 @@ class AuthViewModelBackendTest {
         signIn(vm)
 
         awaitCondition { vm.state.value.authenticated }
-        assertEquals(1, backend.exchangeCalls)
+        assertEquals(1, backend.exchangeCalls.get())
         assertNull(sessions.current())
     }
 
@@ -196,8 +231,8 @@ class AuthViewModelBackendTest {
         val vm = viewModel(provider, backend, sessions)
 
         awaitCondition { vm.state.value.authenticated }
-        assertEquals(1, backend.refreshCalls)
-        assertEquals(0, backend.exchangeCalls)
+        assertEquals(1, backend.refreshCalls.get())
+        assertEquals(0, backend.exchangeCalls.get())
         assertEquals("backend-access-2", sessions.current()?.token?.value)
         assertEquals("backend-refresh-2", sessions.current()?.refreshToken)
         now = 20_000L // silence unused warnings; clock stays injectable
@@ -216,7 +251,7 @@ class AuthViewModelBackendTest {
         // Restore runs synchronously up to the verify routing.
         assertFalse(vm.state.value.authenticated)
         assertEquals(AuthViewModel.Screen.VERIFY_EMAIL, vm.state.value.screen)
-        assertEquals(0, backend.exchangeCalls)
+        assertEquals(0, backend.exchangeCalls.get())
     }
 
     @Test
@@ -238,5 +273,126 @@ class AuthViewModelBackendTest {
         assertNull(sessions.current())
         assertFalse(vm.state.value.authenticated)
         assertNull(vm.state.value.user)
+    }
+
+    // --- session renewal hardening ----------------------------------------
+    // Transient bridge failures (asleep/offline/timing out) must never be
+    // reported as an expired session; only definitive server rejection is.
+
+    @Test
+    fun restoreRetriesTransientRefreshFailuresThenSucceeds() {
+        val kv = BackendMemoryStore()
+        val sessions = AuthSessionStore(kv, clock = { 10_000L })
+        seedExpiredSession(sessions)
+        val backend = FakeBackend()
+        backend.refreshFailures += transient()
+        backend.refreshFailures += transient()
+        val vm = viewModel(verifiedProvider(), backend, sessions)
+
+        awaitCondition { vm.state.value.authenticated }
+        assertEquals(3, backend.refreshCalls.get())
+        assertEquals(0, backend.exchangeCalls.get())
+        assertEquals("backend-access-2", sessions.current()?.token?.value)
+    }
+
+    @Test
+    fun restoreStaysSignedInAndKeepsStoredSessionWhenBridgeUnreachable() {
+        val kv = BackendMemoryStore()
+        val sessions = AuthSessionStore(kv, clock = { 10_000L })
+        seedExpiredSession(sessions)
+        val backend = FakeBackend()
+        repeat(10) { backend.refreshFailures += transient() }
+        val vm = viewModel(verifiedProvider(), backend, sessions)
+
+        // Firebase identity is verified, so the gate lifts even though no
+        // backend renewal succeeded yet; the stored session is untouched
+        // and the next token-needing call retries the renewal.
+        awaitCondition { vm.state.value.authenticated }
+        assertEquals("old-refresh", sessions.current()?.refreshToken)
+        assertFalse(vm.state.value.notice?.contains("expired") == true)
+        assertEquals(AuthViewModel.Screen.WELCOME, vm.state.value.screen)
+        assertTrue(backend.refreshCalls.get() >= 3)
+        assertEquals(0, backend.exchangeCalls.get())
+    }
+
+    @Test
+    fun restoreDeclaresExpiryOnlyWhenServerDefinitivelyRejects() {
+        val kv = BackendMemoryStore()
+        val sessions = AuthSessionStore(kv, clock = { 10_000L })
+        seedExpiredSession(sessions)
+        val backend = FakeBackend(
+            exchangeError = BackendAuthException(401, null, "Invalid or expired sign-in token"),
+        )
+        backend.refreshFailures += BackendAuthException(401, null, "Invalid refresh token")
+        val vm = viewModel(verifiedProvider(), backend, sessions)
+
+        awaitCondition { vm.state.value.screen == AuthViewModel.Screen.LOGIN }
+        assertFalse(vm.state.value.authenticated)
+        assertNull(sessions.current())
+        assertTrue(vm.state.value.notice?.contains("expired") == true)
+    }
+
+    @Test
+    fun concurrentFreshAccessTokenCallsShareOneRefresh() {
+        val kv = BackendMemoryStore()
+        val sessions = AuthSessionStore(kv, clock = { 10_000L })
+        seedExpiredSession(sessions)
+        val backend = FakeBackend()
+        backend.refreshGate = CountDownLatch(1)
+        val vm = viewModel(verifiedProvider(), backend, sessions)
+
+        // Restore's renewal is blocked inside refresh; pile ten more
+        // token requests onto the same single flight.
+        runBlocking {
+            val calls = (1..10).map { async(Dispatchers.Default) { vm.freshAccessToken() } }
+            Thread.sleep(300)
+            backend.refreshGate?.countDown()
+            val results = calls.map { it.await() }
+            assertEquals(1, backend.refreshCalls.get())
+            assertTrue(results.all { it == "backend-access-2" })
+        }
+    }
+
+    @Test
+    fun signOutDuringInFlightRefreshDoesNotResurrectSession() {
+        val kv = BackendMemoryStore()
+        val sessions = AuthSessionStore(kv, clock = { 10_000L })
+        seedExpiredSession(sessions)
+        val backend = FakeBackend()
+        backend.refreshGate = CountDownLatch(1)
+        val vm = viewModel(verifiedProvider(), backend, sessions)
+
+        awaitCondition { backend.refreshCalls.get() >= 1 }
+        vm.signOut()
+        backend.refreshGate?.countDown()
+
+        // The late refresh response must be discarded, not stored.
+        Thread.sleep(300)
+        assertNull(sessions.current())
+        assertFalse(vm.state.value.authenticated)
+        assertTrue(backend.refreshCalls.get() == 1)
+    }
+
+    @Test
+    fun freshAccessTokenRenewsInsideSkewWindow() {
+        val kv = BackendMemoryStore()
+        val sessions = AuthSessionStore(kv, clock = { 10_000L })
+        // Access token still valid, but for only 30s more — inside the
+        // 60s renewal skew, so token-needing calls renew proactively.
+        sessions.issueBackend(
+            uid = "uid-1",
+            access = AccessToken("old-access", expiresAtMs = 40_000L),
+            refreshToken = "old-refresh",
+            refreshExpiresAtMs = 50_000L,
+        )
+        val backend = FakeBackend()
+        val vm = viewModel(verifiedProvider(), backend, sessions)
+
+        awaitCondition { vm.state.value.authenticated }
+        assertEquals(0, backend.refreshCalls.get()) // restore needed no renewal
+
+        val token = runBlocking { vm.freshAccessToken() }
+        assertEquals("backend-access-2", token)
+        assertEquals(1, backend.refreshCalls.get())
     }
 }

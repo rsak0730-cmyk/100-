@@ -244,6 +244,37 @@ interface VaultDao {
     suspend fun unassignPlaylistTracks(playlistId: String)
 
     // ------------------------------------------------------------------
+    // Profile analytics (aggregated on-device; indexed columns only)
+    // ------------------------------------------------------------------
+
+    /**
+     * Lightweight projection for storage analytics. One row per vault item
+     * (split parts included); logical-file grouping happens in the
+     * aggregator. Never selects ciphertext names or key material.
+     */
+    @Query(
+        "SELECT id, display_name, category, mime_type, size_bytes, plain_size_bytes, " +
+            "total_plain_size_bytes, folder_id, created_at, updated_at, is_trashed, " +
+            "group_id, part_index FROM vault_items",
+    )
+    suspend fun analyticsItems(): List<ItemAnalyticsRow>
+
+    /** Measured transfer history within a window, oldest first. */
+    @Query(
+        "SELECT * FROM transfer_history WHERE started_at >= :sinceMs " +
+            "ORDER BY started_at ASC LIMIT :limit",
+    )
+    suspend fun transferHistorySince(sinceMs: Long, limit: Int = 5000): List<TransferHistoryEntity>
+
+    /** Currently queued transfers (restart-safe intents). */
+    @Query("SELECT * FROM transfer_intents ORDER BY enqueued_at ASC")
+    suspend fun transferIntentsAll(): List<TransferIntentEntity>
+
+    /** Privacy control: wipes measured transfer history (rows only). */
+    @Query("DELETE FROM transfer_history")
+    suspend fun clearTransferHistory()
+
+    // ------------------------------------------------------------------
     // Privacy
     // ------------------------------------------------------------------
 

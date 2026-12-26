@@ -30,6 +30,7 @@ import androidx.compose.material.icons.outlined.Wifi
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.CloudDownload
 import androidx.compose.material.icons.outlined.CloudOff
+import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.CloudQueue
 import androidx.compose.material.icons.outlined.CloudUpload
 import androidx.compose.material.icons.outlined.Calculate
@@ -48,6 +49,7 @@ import androidx.compose.material.icons.outlined.Storage
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Text
 import androidx.compose.material3.Switch
 import androidx.compose.runtime.Composable
@@ -85,6 +87,7 @@ import com.aegisvault.app.ui.theme.NeumTheme
 import com.aegisvault.app.ui.theme.ThemeMode
 import com.aegisvault.app.ui.theme.VaultDarkPalette
 import com.aegisvault.app.ui.theme.VaultLightPalette
+import androidx.compose.material.icons.outlined.AccountCircle
 
 /**
  * Settings: connection, appearance, security and key facts.
@@ -101,6 +104,8 @@ fun SettingsScreen(
     keyFingerprint: String,
     onBack: () -> Unit,
     onLockNow: () -> Unit,
+    onReplayOnboarding: () -> Unit = {},
+    onOpenProfile: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val palette = NeumTheme.colors
@@ -187,6 +192,37 @@ fun SettingsScreen(
                             selected = mode == themeMode,
                             onClick = { onSelectTheme(mode) },
                             modifier = Modifier.weight(1f),
+                        )
+                    }
+                }
+                Spacer(Modifier.height(16.dp))
+                HorizontalDivider(color = palette.shadow)
+                Spacer(Modifier.height(4.dp))
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .clickable(onClick = onReplayOnboarding)
+                        .padding(vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Refresh,
+                        contentDescription = null,
+                        tint = palette.accent,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Spacer(Modifier.width(10.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            text = "Welcome tour",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = palette.textPrimary,
+                        )
+                        Text(
+                            text = "Replay the introduction",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = palette.textTertiary,
                         )
                     }
                 }
@@ -407,6 +443,26 @@ fun SettingsScreen(
                     onCheckedChange = viewModel::setLiquidAuthPreview,
                 )
                 if (state.showAccountSignOut) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { onOpenProfile() }
+                            .padding(vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.AccountCircle,
+                            contentDescription = null,
+                            tint = palette.accent,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(Modifier.width(12.dp))
+                        Text(
+                            text = "Profile & analytics",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = palette.textPrimary,
+                        )
+                    }
                     NeumDivider(Modifier.padding(vertical = 12.dp))
                     Row(
                         modifier = Modifier

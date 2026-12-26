@@ -7,7 +7,7 @@ import { logger } from '../lib/logger.js';
 
 const log = logger.child({ mod: 'health' });
 
-export function createHealthHandlers({ store, gateway, config, startedAt = Date.now() }) {
+export function createHealthHandlers({ store, gateway, config, startedAt = Date.now(), accountStoreKind = 'unknown' }) {
   const ping = (req, res) => {
     res.set('Cache-Control', 'no-store');
     res.status(200).json({
@@ -22,6 +22,9 @@ export function createHealthHandlers({ store, gateway, config, startedAt = Date.
     try {
       const deep = req.query.deep === '1' || req.query.deep === 'true';
       const checks = { store: 'skipped', telegram: 'skipped' };
+      // Sanitized session-storage kind only (never credentials): 'memory'
+      // here means DATABASE_URL is unset and sessions die on every restart.
+      checks.accountStore = accountStoreKind;
       const telegram = typeof gateway.status === 'function' ? await gateway.status() : {};
 
       try {

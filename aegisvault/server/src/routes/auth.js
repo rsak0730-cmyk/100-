@@ -110,9 +110,35 @@ export function createAuthRouter({ config, sessionService }) {
 
   router.get('/devices', async (req, res, next) => {
     try {
-      const { account } = await requireSession(req);
-      const devices = await sessionService.listDevices(account.id);
+      const { account, session } = await requireSession(req);
+      const devices = await sessionService.listDevices(account.id, session.id);
       res.status(200).json({ devices });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  // Revoke one other device. The current session cannot be revoked this
+  // way (it ends via /logout); another account's session id reads as 404.
+  router.delete('/devices/:id', async (req, res, next) => {
+    try {
+      const { account, session } = await requireSession(req);
+      const outcome = await sessionService.revokeDevice(account.id, req.params.id, session.id);
+      if (outcome === 'not-found') throw notFound('Device session not found');
+      if (outcome === 'current') throw badRequest('Sign out to end the current session');
+      res.status(200).json({ revoked: true });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  // Sign out everywhere else: revoke all of the account's sessions except
+  // the one presenting this request.
+  router.post('/devices/revoke-others', async (req, res, next) => {
+    try {
+      const { account, session } = await requireSession(req);
+      const revoked = await sessionService.revokeOtherDevices(account.id, session.id);
+      res.status(200).json({ revoked });
     } catch (error) {
       next(error);
     }

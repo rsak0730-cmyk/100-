@@ -14,7 +14,9 @@ import com.google.firebase.FirebaseNetworkException
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseAuthException
 import com.google.firebase.auth.FirebaseUser
+import com.google.firebase.auth.EmailAuthProvider
 import com.google.firebase.auth.GoogleAuthProvider
+import com.google.firebase.auth.UserProfileChangeRequest
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -174,7 +176,55 @@ class FirebaseAuthProvider(context: Context) : AuthProvider {
         email = email,
         emailVerified = isEmailVerified,
         providers = providerData.map { it.providerId },
+        displayName = displayName,
+        photoUrl = photoUrl?.toString(),
+        createdAtMs = metadata?.creationTimestamp?.takeIf { it > 0 },
+        lastSignInMs = metadata?.lastSignInTimestamp?.takeIf { it > 0 },
     )
+
+    override suspend fun updateDisplayName(displayName: String): AuthResult {
+        val user = auth?.currentUser
+            ?: return AuthResult.Error("Your session has expired. Please sign in again.")
+        return try {
+            val request = UserProfileChangeRequest.Builder()
+                .setDisplayName(displayName.trim())
+                .build()
+            user.updateProfile(request).await()
+            AuthResult.Success(user.toAuthUser())
+        } catch (e: Exception) {
+            AuthResult.Error(mapFirebaseError(e))
+        }
+    }
+
+    override suspend fun changePassword(currentPassword: String, newPassword: String): AuthResult {
+        val user = auth?.currentUser
+            ?: return AuthResult.Error("Your session has expired. Please sign in again.")
+        val email = user.email
+            ?: return AuthResult.Error("Password change needs an email account. Google accounts are managed by Google.")
+        return try {
+            val credential = EmailAuthProvider.getCredential(email, currentPassword)
+            user.reauthenticate(credential).await()
+            user.updatePassword(newPassword).await()
+            AuthResult.Success(user.toAuthUser())
+        } catch (e: Exception) {
+            AuthResult.Error(mapPasswordChangeError(e))
+        }
+    }
+
+    /** Reauth-first password change gets its own copy for wrong-current. */
+    private fun mapPasswordChangeError(error: Throwable): String {
+        if (error is FirebaseAuthException) {
+            return when (error.errorCode) {
+                "ERROR_WRONG_PASSWORD",
+                "ERROR_INVALID_CREDENTIAL",
+                "ERROR_INVALID_LOGIN_CREDENTIALS" -> "Current password is incorrect."
+                "ERROR_REQUIRES_RECENT_LOGIN" ->
+                    "For security, sign in again and then change your password here."
+                else -> mapFirebaseError(error)
+            }
+        }
+        return mapFirebaseError(error)
+    }
 
     companion object {
         private const val GENERIC_ERROR = "Something went wrong. Please try again."
@@ -197,6 +247,7 @@ class FirebaseAuthProvider(context: Context) : AuthProvider {
                 "ERROR_TOO_MANY_REQUESTS" -> "Too many attempts. Wait a few minutes and try again."
                 "ERROR_NETWORK_REQUEST_FAILED" -> "Network error. Check your connection and try again."
                 "ERROR_OPERATION_NOT_ALLOWED" -> "Email sign-in isn't enabled for this app yet."
+                "ERROR_REQUIRES_RECENT_LOGIN" -> "For security, sign in again and then try that again."
                 "ERROR_USER_DISABLED" -> "This account has been disabled. Contact support."
                 else -> GENERIC_ERROR
             }

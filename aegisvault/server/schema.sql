@@ -56,6 +56,11 @@ alter table public.vault_items add column if not exists total_parts integer;
 alter table public.vault_items add column if not exists channel_id text;
 alter table public.vault_items add column if not exists content_sha256 text;
 alter table public.vault_items add column if not exists is_trashed boolean not null default false;
+-- Account ownership (added for per-account isolation). Nullable on purpose:
+-- rows written before the owner migration stays NULL and remain reachable
+-- under the legacy bridge secret until backfilled (see docs/AUTH_OWNER_MIGRATION.md).
+-- No FK here: the Supabase pair-store deployment has no vault_accounts table.
+alter table public.vault_items add column if not exists owner_id text;
 
 -- Composite uniqueness: the same Telegram message id can legitimately exist
 -- in two channels. NULL channel rows stay distinct under the default
@@ -88,6 +93,9 @@ create index if not exists vault_items_folder_idx
 
 create index if not exists vault_items_created_idx
     on public.vault_items (created_at desc);
+
+create index if not exists vault_items_owner_idx
+    on public.vault_items (owner_id, created_at desc);
 
 create index if not exists vault_items_tags_idx
     on public.vault_items using gin (tags);

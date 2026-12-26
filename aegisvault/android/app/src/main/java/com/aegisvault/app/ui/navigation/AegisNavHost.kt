@@ -97,12 +97,41 @@ import com.aegisvault.app.ui.screens.viewer.ViewerViewModel
 import com.aegisvault.app.ui.theme.Motion
 import com.aegisvault.app.ui.theme.NeumTheme
 import com.aegisvault.app.ui.theme.ThemeMode
+import com.aegisvault.app.ui.screens.entry.TeleVaultIntroHost
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import com.aegisvault.app.ui.screens.profile.ProfileScreen
+import com.aegisvault.app.ui.screens.profile.ProfileViewModel
+import android.os.SystemClock
+import androidx.compose.runtime.DisposableEffect
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.aegisvault.app.ui.screens.applock.AppLockInviteAccumulator
+import com.aegisvault.app.ui.screens.applock.AppLockInviteSheet
+import com.aegisvault.app.ui.screens.applock.AppLockSetupDialog
+import com.aegisvault.app.ui.screens.applock.AppLockDialogMode
+import com.aegisvault.app.ui.screens.applock.appLockInviteDue
+import kotlinx.coroutines.delay
 
 /** Route names. Kept as constants so a typo is a compile error, not a crash. */
+/** Two-letter avatar monogram from display name, else email, else "T". */
+private fun profileInitials(user: com.aegisvault.app.auth.AuthUser?): String {
+    val source = user?.displayName?.trim().takeIf { !it.isNullOrEmpty() }
+        ?: user?.email?.substringBefore('@')?.trim().takeIf { !it.isNullOrEmpty() }
+        ?: return "T"
+    val parts = source.split(Regex("[^\\p{L}]+")).filter { it.isNotEmpty() }
+    if (parts.isEmpty()) return "T"
+    val initials = if (parts.size >= 2) {
+        "${parts[0].first()}${parts[1].first()}"
+    } else {
+        parts[0].take(2)
+    }
+    return initials.uppercase()
+}
+
 object Routes {
     const val UNLOCK = "unlock"
     /** Home: the smart dashboard + library hub (route name kept for saved state). */
@@ -117,6 +146,7 @@ object Routes {
     const val TRASH = "trash"
     const val TIMELINE = "timeline"
     const val DOWNLOAD = "download"
+    const val PROFILE = "profile"
 
     const val ARG_ITEM_ID = "itemId"
     const val ARG_PLAYLIST_ID = "playlistId"
@@ -182,6 +212,38 @@ fun AegisNavHost(
     // the vault — authentication identifies the user, it unlocks nothing.
     val vaultSettings by container.settings.state.collectAsStateWithLifecycle()
     val authState by container.authViewModel.state.collectAsStateWithLifecycle()
+
+    // First-launch intro (welcome + onboarding), in front of every other gate.
+    // decideIntro keeps established installs out of it entirely: completed
+    // intros, live/pending sessions, and pre-intro installs that already
+    // configured their server (apiSecret set) all skip straight to the flow
+    // they had before. SKIP also persists completion once, so the check
+    // runs a single time per install. Settings can replay the tour.
+    var replayIntro by remember { mutableStateOf(false) }
+    val showIntro = decideIntro(
+        onboardingCompleted = vaultSettings.introCompleted,
+        existingVaultSignal = vaultSettings.apiSecret.isNotBlank(),
+        authenticatedOrPending = authState.authenticated || authState.user != null,
+        replay = replayIntro,
+    ) == IntroDecision.SHOW
+    LaunchedEffect(showIntro, vaultSettings.introCompleted) {
+        if (!showIntro && !vaultSettings.introCompleted) {
+            container.settings.setIntroCompleted(true)
+        }
+    }
+    if (showIntro) {
+        TeleVaultIntroHost(
+            isReplay = replayIntro,
+            onFinished = {
+                container.settings.setIntroCompleted(true)
+                replayIntro = false
+            },
+            onCancelReplay = { replayIntro = false },
+            modifier = modifier,
+        )
+        return
+    }
+
     if ((vaultSettings.authGateMandatory || vaultSettings.liquidAuthPreview) &&
         !authState.authenticated
     ) {
@@ -358,11 +420,97 @@ fun AegisNavHost(
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = backStackEntry?.destination?.route
 
+    // ---- App Lock invitation --------------------------------------------
+    // One-time, optional prompt after 60 seconds of *eligible* foreground
+    // Home use: vault unlocked (hence signed in), on Home, nothing playing,
+    // and no other dialog or sheet in the way. Banking pauses the moment
+    // eligibility ends and resumes when it returns; backgrounding banks via
+    // the lifecycle observer. The shown flag persists in SecureSettings, so
+    // the sheet can never fire twice — dismissal leaves only the gentle
+    // Profile reminder.
+    val appLockInviteTimer = remember { AppLockInviteAccumulator() }
+    var appLockInviteForeground by remember { mutableStateOf(true) }
+    var appLockInviteOpen by remember { mutableStateOf(false) }
+    var appLockSetupOpen by remember { mutableStateOf(false) }
+    val appLockLifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(appLockLifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_START -> appLockInviteForeground = true
+                Lifecycle.Event.ON_STOP -> {
+                    appLockInviteForeground = false
+                    appLockInviteTimer.endSegment(SystemClock.elapsedRealtime())
+                }
+                else -> Unit
+            }
+        }
+        appLockLifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            appLockLifecycleOwner.lifecycle.removeObserver(observer)
+            appLockInviteTimer.endSegment(SystemClock.elapsedRealtime())
+        }
+    }
+    val appLockEligible = unlocked &&
+        currentRoute == Routes.VAULT &&
+        !playbackState.isPlaying &&
+        playlistTarget == null &&
+        renameTargetId == null &&
+        createPrompt == null &&
+        !appLockInviteOpen &&
+        !appLockSetupOpen &&
+        appLockInviteForeground
+    LaunchedEffect(appLockEligible) {
+        if (!appLockEligible) return@LaunchedEffect
+        appLockInviteTimer.beginSegment(SystemClock.elapsedRealtime())
+        try {
+            while (true) {
+                delay(1_000L)
+                val settingsNow = container.settings.state.value
+                if (appLockInviteDue(
+                        accumulatedMs = appLockInviteTimer.accumulatedMs(SystemClock.elapsedRealtime()),
+                        inviteShown = settingsNow.appLockInviteShown,
+                        appLockConfigured = settingsNow.appLockConfigured,
+                        eligible = true,
+                    )
+                ) {
+                    appLockInviteTimer.reset()
+                    container.settings.setAppLockInviteShown()
+                    appLockInviteOpen = true
+                    break
+                }
+            }
+        } finally {
+            appLockInviteTimer.endSegment(SystemClock.elapsedRealtime())
+        }
+    }
+
     val showChrome = unlockState.unlocked &&
         currentRoute != Routes.NOW_PLAYING &&
         currentRoute != Routes.QUEUE &&
         currentRoute != Routes.SETTINGS &&
         !currentRoute.orEmpty().startsWith(Routes.VIEWER)
+
+    // The one-time App Lock invitation (and its setup wizard) float above
+    // the graph as popups; eligibility above guarantees they only ever
+    // appear over an idle, unlocked Home — never over previews, playback
+    // controls, or blocking work.
+    if (appLockInviteOpen) {
+        AppLockInviteSheet(
+            onSetup = {
+                appLockInviteOpen = false
+                appLockSetupOpen = true
+            },
+            onDismiss = { appLockInviteOpen = false },
+        )
+    }
+    if (appLockSetupOpen) {
+        AppLockSetupDialog(
+            container = container,
+            mode = AppLockDialogMode.SETUP,
+            onDismiss = { appLockSetupOpen = false },
+            onConfigured = { appLockSetupOpen = false },
+        )
+    }
 
     // The backdrop wraps the whole graph, so every destination inherits the same
     // artwork without any screen needing to know about it. A screen that wants a
@@ -443,6 +591,9 @@ fun AegisNavHost(
                     onOpenMusic = { navController.navigate(Routes.MUSIC) },
                     container = container,
                     onAddToPlaylists = { item -> playlistTarget = item },
+                    onOpenProfile = { navController.navigate(Routes.PROFILE) },
+                    profileInitials = profileInitials(authState.user),
+                    profilePhotoUrl = authState.user?.photoUrl,
                 )
             }
 
@@ -548,6 +699,22 @@ fun AegisNavHost(
                         unlockViewModel.lock()
                         navController.popBackStack()
                     },
+                    onReplayOnboarding = { replayIntro = true },
+                    onOpenProfile = { navController.navigate(Routes.PROFILE) },
+                )
+            }
+
+            composable(Routes.PROFILE) {
+                val profileViewModel: ProfileViewModel = viewModel(
+                    factory = containerFactory(container) { ProfileViewModel(it) },
+                )
+                ProfileScreen(
+                    container = container,
+                    viewModel = profileViewModel,
+                    themeMode = themeMode,
+                    onSelectTheme = onSelectTheme,
+                    onBack = { navController.popBackStack() },
+                    onReplayOnboarding = { replayIntro = true },
                 )
             }
 
