@@ -1,6 +1,7 @@
 package com.aegisvault.app.auth
 
 import android.content.Context
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -28,6 +29,14 @@ class AuthViewModel(
     private val sessions: AuthSessionStore,
     private val scope: CoroutineScope =
         CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate),
+    /**
+     * Firebase → bridge session exchange (Batch 3). Null in demo/mock wiring
+     * and JVM tests that don't exercise the backend; when present it is
+     * only ever called for the real Firebase provider — the mock provider's
+     * local sessions never leave the device.
+     */
+    private val backend: BackendSessionClient? = null,
+    private val deviceLabel: String? = null,
 ) {
     enum class Screen { WELCOME, LOGIN, CREATE_ACCOUNT, FORGOT_PASSWORD, VERIFY_EMAIL }
 
@@ -73,17 +82,102 @@ class AuthViewModel(
 
     private fun restoreSession() {
         val user = provider.currentUser() ?: return
-        scope.launch {
-            val token = provider.accessToken()
-            if (token != null) {
-                sessions.issue(user.uid, token)
-                _state.update { it.copy(user = user, authenticated = sessions.isValidFor(user.uid)) }
-            } else if (sessions.isValidFor(user.uid)) {
-                _state.update { it.copy(user = user, authenticated = true) }
+        // An unverified email identity must NEVER skip the gate on restore
+        // (closing the app between registration and verification used to
+        // land here authenticated). Route it back to the verify screen.
+        if (!user.emailVerified) {
+            _state.update {
+                it.copy(
+                    user = user, screen = Screen.VERIFY_EMAIL,
+                    notice = "One more step: verify your email to continue.",
+                )
             }
-            // A live identity without a renewable session is treated as
-            // signed out: the user simply signs in again (no data is lost —
-            // the vault layer below is untouched either way).
+            return
+        }
+        scope.launch {
+            if (provider.kind == ProviderKind.FIREBASE && backend != null) {
+                if (restoreBackendSession(user)) {
+                    _state.update { it.copy(user = user, authenticated = true) }
+                } else {
+                    // Identity still exists in Firebase, but no backend
+                    // session could be established/renewed: ask for a fresh
+                    // sign-in rather than silently stranding the user on the
+                    // welcome screen. No vault data is touched either way.
+                    _state.update {
+                        it.copy(
+                            user = user, screen = Screen.LOGIN,
+                            notice = "Your session expired — sign in again to continue.",
+                        )
+                    }
+                }
+            } else {
+                val token = provider.accessToken()
+                if (token != null) {
+                    sessions.issue(user.uid, token)
+                    _state.update { it.copy(user = user, authenticated = sessions.isValidFor(user.uid)) }
+                } else if (sessions.isValidFor(user.uid)) {
+                    _state.update { it.copy(user = user, authenticated = true) }
+                }
+            }
+        }
+    }
+
+    /**
+     * Tries to restore/establish a bridge session for a verified Firebase
+     * user, in order: still-valid stored access token → refresh rotation →
+     * fresh exchange with a new Firebase ID token. Returns true when a
+     * valid backend session is stored for [user] afterwards.
+     */
+    private suspend fun restoreBackendSession(user: AuthUser): Boolean {
+        val backendClient = backend ?: return false
+        if (sessions.isValidFor(user.uid)) return true
+
+        sessions.validRefreshTokenFor(user.uid)?.let { refreshToken ->
+            try {
+                val session = backendClient.refresh(refreshToken)
+                sessions.issueBackend(
+                    user.uid,
+                    AccessToken(session.accessToken, session.accessExpiresAtMs),
+                    session.refreshToken,
+                    session.refreshExpiresAtMs,
+                )
+                return sessions.isValidFor(user.uid)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                // Refresh token rejected/expired/revoked (or bridge asleep):
+                // fall through to a fresh exchange below.
+            }
+        }
+        return establishBackendSession(user) == null && sessions.isValidFor(user.uid)
+    }
+
+    /**
+     * Exchanges a fresh Firebase ID token for a backend session pair and
+     * stores it. Returns null on success, or the failure for routing
+     * (`EMAIL_NOT_VERIFIED` → verify screen; everything else is handled by
+     * the caller as a soft legacy-secret fallback while the bridge runs
+     * with `AUTH_REQUIRED=false`).
+     */
+    private suspend fun establishBackendSession(user: AuthUser): BackendAuthException? {
+        val backendClient = backend ?: return null
+        val idToken = provider.accessToken()?.value
+            ?: return BackendAuthException(null, null, "No identity token available")
+        return try {
+            val session = backendClient.exchange(idToken, deviceLabel)
+            sessions.issueBackend(
+                user.uid,
+                AccessToken(session.accessToken, session.accessExpiresAtMs),
+                session.refreshToken,
+                session.refreshExpiresAtMs,
+            )
+            null
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: BackendAuthException) {
+            e
+        } catch (e: Exception) {
+            BackendAuthException(null, null, "Backend session exchange failed", e)
         }
     }
 
@@ -197,8 +291,19 @@ class AuthViewModel(
         }
     }
 
-    /** Explicit sign-out: provider session + stored backend session both go. */
+    /**
+     * Explicit sign-out: provider session + stored backend session both go,
+     * and the bridge session is revoked server-side (best-effort, async —
+     * local state resets immediately so a sleeping bridge can never strand
+     * the user signed in). Vault keys/files are untouched: sign-out only
+     * affects identity, never the PIN-wrapped master key.
+     */
     fun signOut() {
+        val accessToken = sessions.current()?.token?.value
+        val backendClient = backend
+        if (backendClient != null && provider.kind == ProviderKind.FIREBASE && accessToken != null) {
+            scope.launch { runCatching { backendClient.logout(accessToken) } }
+        }
         provider.signOut()
         sessions.clear()
         _state.value = UiState(
@@ -221,7 +326,30 @@ class AuthViewModel(
             return
         }
         scope.launch {
-            provider.accessToken()?.let { token -> sessions.issue(user.uid, token) }
+            if (provider.kind == ProviderKind.FIREBASE && backend != null) {
+                val failure = establishBackendSession(user)
+                if (failure?.isEmailNotVerified == true) {
+                    // The bridge refused an unverified identity even though
+                    // the local flag said otherwise (defense in depth):
+                    // send the user to verification, do not lift the gate.
+                    _state.update {
+                        it.copy(
+                            busy = false, password = "", user = user,
+                            screen = Screen.VERIFY_EMAIL,
+                            notice = "One more step: verify your email to continue.",
+                        )
+                    }
+                    return@launch
+                }
+                // Any other exchange failure (bridge not configured yet,
+                // Render asleep, offline) must not lock the owner out of
+                // their own vault: Firebase identity is already verified,
+                // and while the bridge runs with AUTH_REQUIRED=false vault
+                // calls still authorize with the legacy secret. The next
+                // app launch retries establishment via restoreSession().
+            } else {
+                provider.accessToken()?.let { token -> sessions.issue(user.uid, token) }
+            }
             _state.update { it.copy(busy = false, password = "", user = user, showSuccess = true) }
             delay(SUCCESS_DELAY_MS)
             _state.update { it.copy(showSuccess = false, authenticated = true) }

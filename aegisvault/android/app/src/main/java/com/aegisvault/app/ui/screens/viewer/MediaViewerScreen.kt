@@ -612,7 +612,7 @@ private fun ExoVideoSurface(
             httpClient = container.httpClient,
             // Providers, matching the service: the viewer can outlive a Settings
             // edit, and lambda capture keeps the current secret without a rebuild.
-            bearer = { "Bearer ${container.settings.apiSecret}" },
+            bearer = { container.vaultBearer() },
             aesKey = { keys.aesKey },
             baseUrl = { container.settings.normalizedBaseUrl() },
         )

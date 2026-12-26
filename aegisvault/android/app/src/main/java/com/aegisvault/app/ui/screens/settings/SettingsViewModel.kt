@@ -6,7 +6,6 @@ import com.aegisvault.app.core.crypto.VaultCryptoEngine
 import com.aegisvault.app.core.network.ApiResult
 import com.aegisvault.app.domain.usecase.UploadFileUseCase
 import com.aegisvault.app.data.prefs.SecureSettings
-import com.aegisvault.app.data.remote.VaultApi
 import com.aegisvault.app.di.AppContainer
 import com.aegisvault.app.di.ConnectionStatus
 import com.aegisvault.app.domain.backup.IndexBackupService
@@ -88,7 +87,7 @@ class SettingsViewModel(private val container: AppContainer) : ViewModel() {
             dao = container.database.vaultDao(),
             api = container.api,
             session = container.session,
-            bearer = { VaultApi.bearer(settings.apiSecret) },
+            bearer = { container.vaultBearer() },
         )
     }
 

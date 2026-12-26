@@ -102,8 +102,49 @@ class AppContainer(context: Context) {
         )
     }
 
+    /**
+     * Firebase → bridge session exchange client (Batch 3). Talks to the
+     * same user-configured base URL as every other bridge call, so changing
+     * the server in Settings retargets account auth too.
+     */
+    val authBackend: com.aegisvault.app.auth.BackendSessionClient by lazy {
+        com.aegisvault.app.auth.RetrofitBackendSessionClient(
+            // AuthApi rides the same Retrofit instance/client as VaultApi.
+            api = network.retrofit().create(com.aegisvault.app.data.remote.AuthApi::class.java),
+            defaultDeviceLabel = "${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL}".trim(),
+        )
+    }
+
     val authViewModel: com.aegisvault.app.auth.AuthViewModel by lazy {
-        com.aegisvault.app.auth.AuthViewModel(authProvider, authSessions)
+        com.aegisvault.app.auth.AuthViewModel(
+            provider = authProvider,
+            sessions = authSessions,
+            backend = authBackend,
+            deviceLabel = "${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL}".trim(),
+        )
+    }
+
+    /**
+     * Authorization header for vault routes, read fresh on every call.
+     *
+     * Prefers the TELEVAULT backend session token when a real Firebase
+     * sign-in has established one (the bridge accepts session tokens on
+     * vault routes in transitional mode, and requires them once
+     * `AUTH_REQUIRED=true`). Falls back to the legacy shared secret —
+     * mock/demo sign-ins, signed-out expiration, and every pre-migration
+     * install behave exactly as before. Never returns a mock token: the
+     * bridge would (rightly) reject it.
+     *
+     * Deploy order matters: the bridge must be redeployed with
+     * transitional dual-accept BEFORE an APK preferring session tokens is
+     * installed, or vault calls 401 until the deploy lands (no data is
+     * affected by a 401 — files and keys are untouched).
+     */
+    fun vaultBearer(): String {
+        if (authProvider.kind == com.aegisvault.app.auth.ProviderKind.FIREBASE) {
+            authSessions.validAccessToken()?.let { return "Bearer $it" }
+        }
+        return "Bearer ${settings.apiSecret}"
     }
 
     /**
@@ -248,12 +289,12 @@ class AppContainer(context: Context) {
             dao = database.vaultDao(),
             api = api,
             settings = settings,
-            bearerProvider = { "Bearer ${settings.apiSecret}" },
+            bearerProvider = { vaultBearer() },
         )
     }
 
     val uploadUseCase: UploadFileUseCase by lazy {
-        UploadFileUseCase(appContext, api) { "Bearer ${settings.apiSecret}" }
+        UploadFileUseCase(appContext, api) { vaultBearer() }
     }
 
     /**
@@ -354,7 +395,7 @@ class AppContainer(context: Context) {
                         aesKey = job.aesKey,
                         fileName = job.item.displayName,
                         mimeType = job.mimeType,
-                        bearerProvider = { "Bearer ${settings.apiSecret}" },
+                        bearerProvider = { vaultBearer() },
                         baseUrlProvider = { settings.normalizedBaseUrl() },
                         onProgress = { progress ->
                             emit(
@@ -594,11 +635,13 @@ class AppContainer(context: Context) {
     /**
      * The encrypted master-key backup carrier (see MasterKeyBackupService).
      * Used by first-run setup, reinstall restore, PIN-change re-wrapping and
-     * Settings. The bearer lambda reads the CURRENT secret so a secret typed
-     * into the restore form applies immediately.
+     * Settings. The bearer lambda reads [vaultBearer] fresh on every call:
+     * a backend session token when signed in, otherwise the CURRENT secret,
+     * so a secret typed into the restore form (signed-out reinstall) applies
+     * immediately.
      */
     val masterKeyBackup: MasterKeyBackupService by lazy {
-        MasterKeyBackupService(api) { VaultApi.bearer(settings.apiSecret) }
+        MasterKeyBackupService(api) { vaultBearer() }
     }
 
     val deleteOriginalUseCase: DeleteOriginalUseCase by lazy { DeleteOriginalUseCase(appContext) }
@@ -704,7 +747,7 @@ class AppContainer(context: Context) {
         MutableStateFlow(null)
 
     val imageLoader: RemoteImageLoader by lazy {
-        RemoteImageLoader(appContext, httpClient, { "Bearer ${settings.apiSecret}" }) {
+        RemoteImageLoader(appContext, httpClient, { vaultBearer() }) {
             settings.normalizedBaseUrl()
         }
     }

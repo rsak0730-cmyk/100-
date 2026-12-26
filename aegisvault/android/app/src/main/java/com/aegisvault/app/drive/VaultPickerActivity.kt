@@ -322,7 +322,7 @@ class VaultPickerActivity : ComponentActivity() {
                             .url(streamUrlFor(container.settings.normalizedBaseUrl(), part))
                             .header(
                                 "Authorization",
-                                "Bearer ${container.settings.apiSecret}",
+                                container.vaultBearer(),
                             )
                             .build(),
                     ).execute()

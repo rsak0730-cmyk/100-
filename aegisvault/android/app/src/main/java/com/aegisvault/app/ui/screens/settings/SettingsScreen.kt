@@ -399,9 +399,9 @@ fun SettingsScreen(
                     icon = Icons.Outlined.WaterDrop,
                     title = "Liquid sign-in preview",
                     subtitle = if (state.liquidAuthPreview) {
-                        "Demo sign-in stands in front of vault unlock"
+                        "Sign-in stands in front of vault unlock"
                     } else {
-                        "Try the new sign-in flow (demo, no server account)"
+                        "Try the new sign-in flow"
                     },
                     checked = state.liquidAuthPreview,
                     onCheckedChange = viewModel::setLiquidAuthPreview,
