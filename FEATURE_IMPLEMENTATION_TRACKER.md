@@ -399,3 +399,34 @@ on-device cold-start behaviour.
   the `AUTH_REQUIRED` env value (runbook verdict remains NOT READY
   pending owner-migration gates; flipping it true before the
   migration would lock out legacy-secret clients).
+
+## Live schema migration failure fix (2026-12-26, PR #11 -> `8e7aae3`)
+
+- **Root cause:** embedded `SCHEMA_SQL` created indexes over newer
+  columns (`idx_vault_items_owner` on `owner_id`, composite on
+  `channel_id`, `is_trashed`, ...) BEFORE the
+  `ALTER TABLE ... ADD COLUMN IF NOT EXISTS` statements. On the live
+  Supabase table (created by an older build) `CREATE TABLE IF NOT
+  EXISTS` was a no-op, so the owner index died with 42703, `migrate()`
+  threw on every call, and the metadata store never initialized —
+  while `/ping` (unconditional by design) kept reporting live.
+  `/health` did fail 503 STORE_UNAVAILABLE throughout; Render's own
+  liveness only checks the port.
+- **Fix:** reorder to CREATE TABLE -> column ALTERs -> tombstones ->
+  indexes. Idempotent on fresh and existing databases; the manual
+  `schema.sql` already had the correct order and is unchanged. No
+  data touched; `owner_id` stays NULL (no invented assignments).
+- **Tests:** ordering + SCHEMA_FAILED-retry regressions in
+  `postgresStore.test.js`; new `postgresMigration.test.js` runs
+  against a real PostgreSQL service container in CI (fresh init,
+  pre-`owner_id` upgrade with row preservation, idempotent re-runs),
+  with a CI assertion step that fails the build if those tests are
+  ever skipped. Local run: 239 pass / 2 skipped (PG absent locally).
+- **Deployment:** PR #11 merged to `arena/6a310c89-100` as `8e7aae3`
+  (13:46:22Z); post-merge backend CI (with real PG) and a dispatched
+  Android build both green (APK asset 946698544). Render had not
+  restarted onto it within ~8 minutes of polling (process start
+  remained 13:40:40Z, the failing `02e9228` deploy) — matching the
+  previous deploy's pattern, a manual deploy trigger in the Render
+  dashboard is likely required. Expected log confirmation after
+  deploy: `postgres schema ready`, no 42703.
