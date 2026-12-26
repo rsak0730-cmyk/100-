@@ -22,6 +22,7 @@ jobs:
           # Wake the instance first (free tier sleeps); cold start can be slow.
           for i in 1 2 3 4; do
             code=$(curl -s -o /tmp/pingbody -w "%{http_code}" -m 90 "$B/ping" || echo ERR)
+            echo "::notice::WAKE$i HTTP $code $(head -c 200 /tmp/pingbody | tr -d '\n')"
             echo "wake attempt $i: GET /ping -> HTTP $code $(head -c 200 /tmp/pingbody | tr -d '\n')"
             [ "$code" = "200" ] && break
             sleep 15
@@ -33,9 +34,15 @@ jobs:
               code=$(curl -s -o /tmp/body -w "%{http_code}" -m 60 -X "$1" "$B$2" || echo ERR)
             fi
             err=$(head -c 400 /tmp/body 2>/dev/null | tr -d '\n')
+            echo "::notice::PROBE $1 $2 HTTP $code body: $err"
             echo "$1 $2 -> HTTP $code body: $err"
           }
           probe GET /auth/devices
           probe GET /auth/me
           probe POST /auth/refresh '{"refreshToken":"invalid-probe-token"}'
           probe POST /auth/session '{}'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: live-probe-results
+          path: /tmp/body
+          if-no-files-found: ignore
