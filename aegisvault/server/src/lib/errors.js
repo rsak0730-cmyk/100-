@@ -42,6 +42,11 @@ const PUBLIC_DETAIL_KEYS = new Set([
   'tgMessageId',
   'attempts',
   'reason',
+  // Counts the client needs to act on a refusal (purge confirmation,
+  // reconcile quorum) — numbers only, never internal state.
+  'count',
+  'checked',
+  'missing',
 ]);
 
 export function publicDetails(details) {
