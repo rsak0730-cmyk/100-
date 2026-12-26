@@ -22,7 +22,6 @@ import { PostgresVaultStore } from '../src/store/PostgresVaultStore.js';
 
 const PG_URL = process.env.TEST_POSTGRES_URL || process.env.DATABASE_URL || '';
 const SKIP = !PG_URL;
-console.log(`::notice::postgres-migration tests configured=${!SKIP}`);
 
 async function resetSchema(pool) {
   await pool.query('DROP TABLE IF EXISTS vault_items, vault_tombstones CASCADE');

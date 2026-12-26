@@ -74,6 +74,15 @@ jobs:
           set -o pipefail
           npm test 2>&1 | tee "$HOME/server-test.log"
 
+      # The PostgreSQL service above must actually be exercised: without
+      # TEST_POSTGRES_URL the migration tests skip silently, which would
+      # let a green run mean "never tested". Fail loudly if so.
+      - name: Assert PostgreSQL migration tests actually ran
+        run: |
+          grep -q "upgrade: pre-owner_id table migrates" "$HOME/server-test.log"
+          grep -q "^# skipped 0" "$HOME/server-test.log"
+          echo "real-PostgreSQL migration tests ran (0 skipped)"
+
       # Failure output as a plain file on a throwaway branch, readable with git.
       - name: Save error summary to ci-logs-server branch
         if: failure()
