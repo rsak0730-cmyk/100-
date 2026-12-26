@@ -227,3 +227,61 @@ Hardening shipped with this entry:
   (operator-only; the app never sends it). The all-gone refusal is unconditional.
 - Error-details whitelist now exposes `count`/`checked`/`missing`.
 - Server tests 225/225 (6 new guard tests in `trash.test.js`/`reconcile.test.js`).
+
+## 2026-12-26 — Profile & Analytics dashboard + owner-migration groundwork
+
+Shipped on `arena/26202a43-100` (server commit `66d503e` + Android commits
+on top). Bottom navigation is unchanged (Home / Upload / Download); a
+circular profile avatar in the Home header opens the new Profile dashboard
+(route `profile`, also linked from Settings → account section). Existing
+Settings account/security controls were preserved, not replaced.
+
+- **Profile**: provider photo or initials avatar, display name (editable via
+  Firebase `updateProfile`; mock provider equivalent), email, provider
+  labels (Google/Email), verification pill, account created + last sign-in
+  (Firebase metadata, bridge `/auth/me` fallback), account status. No
+  tokens/secrets rendered anywhere.
+- **Storage analytics** (local Room projection, indexed columns only; no
+  file contents read): logical file count (split parts folded into one
+  file), original vs encrypted bytes kept distinct (whole-file plaintext
+  via `total_plain_size_bytes`/segment sums vs stored ciphertext =
+  Telegram blob bytes, thumbnails excluded and footnoted), by-category and
+  by-folder breakdowns, largest files, recent uploads/modifications, trash
+  usage, and the bridge `quota_bytes` when configured (null quota reads
+  "No quota is set").
+- **Transfer analytics**: Day/Week/Month/Year/Custom (Material3 date-range
+  picker) over the existing `transfer_history` rows — uploaded/downloaded
+  bytes, DONE/FAILED/DUPLICATE/CANCELLED outcomes, DONE/(DONE+FAILED)
+  success rate, avg/peak speeds derived only from finished transfers with
+  positive duration, adaptive buckets (hourly/daily/weekly/monthly, zero-filled),
+  per-type breakdown via vault-item category join, queued/resumable counts
+  from `transfer_intents`, and a privacy "clear history" action. Empty
+  ranges render "No data available" with null metrics — nothing fabricated.
+- **Security & devices**: bridge device sessions (`GET /auth/devices` with
+  the requesting session flagged current, `DELETE /auth/devices/:id`,
+  `POST /auth/devices/revoke-others` — all account-scoped, foreign ids are
+  404s), current-device indicator, last-active times, email-verification
+  status, biometric-unlock toggle (existing setting), master-key recovery
+  envelope status (existing key-backup probe), and password change with
+  reauthentication (Firebase) shown only for password-provider accounts.
+- **Personalization**: display-name edit, accent-color override (persisted
+  packed ARGB in SecureSettings, applied in `AegisVaultTheme`; 0 = palette
+  default), theme mode (same hoisted state as Settings), notification
+  status + deep link to system settings, analytics default range persisted
+  (`analytics_range_v1`), replay-onboarding (existing flow).
+- **Server**: `AccountStore.getSessionById`/`revokeOtherSessions` (memory +
+  Postgres), device revoke endpoints, `publicAccount` gains
+  status/quotaBytes/lastLoginAt (recovery-envelope fields still excluded),
+  `vault_items.owner_id` nullable column + index in both bootstraps, and
+  `scripts/owner-migration.mjs` — dry-run default, apply only with explicit
+  `--owner-uid` + `--confirm-count` echoed from the reviewed report, single
+  transaction with drift rollback. Runbook + readiness gates:
+  `docs/AUTH_OWNER_MIGRATION.md`. **`AUTH_REQUIRED` remains `false`** —
+  verdict NOT READY until owner identity, migration apply, DB persistence
+  probe, and live device checks pass (see runbook table).
+- Tests: server 229/229 (4 new device/profile cases); Android JVM
+  `ProfileAnalyticsTest` pins split-folding, trash separation, bucketing,
+  speed/rate derivation and empty-data nulls.
+- Privacy: analytics are computed on-device from existing metadata plus
+  the account's own bridge endpoints. No trackers, ads, AI services, or
+  new telemetry; `owner_id` DDL is additive and filters nothing yet.
