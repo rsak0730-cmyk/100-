@@ -345,9 +345,14 @@ private fun OnboardingPager(
                 .weight(1f)
                 .fillMaxWidth(),
         ) { page ->
+            // Per-page offset in page-widths (positive = page sits to the
+            // right), derived from the pager's settled page + in-flight
+            // fraction; continuous across the halfway page flip.
+            val pageOffset = (page - pagerState.currentPage).toFloat() -
+                pagerState.currentPageOffsetFraction
             OnboardingPageContent(
                 page = INTRO_PAGES[page],
-                fraction = pagerState.getOffsetFractionForPage(page),
+                fraction = pageOffset,
                 reducedMotion = reducedMotion,
             )
         }
