@@ -31,8 +31,10 @@ const TABLE = 'vault_items';
 /**
  * The schema.
  *
- * Idempotent by construction: `IF NOT EXISTS` everywhere, and the table is
- * created before its indexes. Kept as a single string so it can be asserted on
+ * Idempotent by construction: `IF NOT EXISTS` everywhere; the table is
+ * created first, then every column-adding ALTER, then indexes — an index
+ * over a column an older table lacks fails with 42703 if it runs before
+ * that column's ALTER. Kept as a single string so it can be asserted on
  * in tests and replayed by hand if someone prefers to run it in the Supabase SQL
  * editor.
  *
@@ -61,6 +63,27 @@ CREATE TABLE IF NOT EXISTS ${TABLE} (
   created_at        timestamptz NOT NULL DEFAULT now(),
   updated_at        timestamptz NOT NULL DEFAULT now()
 );
+--
+-- CREATE TABLE IF NOT EXISTS is a no-op on an existing table, so a deployment
+-- created by an earlier build never receives the newer columns. These ALTERs
+-- make the schema self-healing on upgrade as well as on first install, and
+-- they MUST run before the indexes below: on an older table the CREATE above
+-- adds nothing, so an index over a newer column (owner_id, channel_id,
+-- is_trashed, ...) fails with 42703 undefined_column before its ALTER is
+-- ever reached. (That ordering bug took the live bridge down on deploy.)
+ALTER TABLE ${TABLE} ADD COLUMN IF NOT EXISTS channel_id     text;
+ALTER TABLE ${TABLE} ADD COLUMN IF NOT EXISTS content_sha256 text;
+ALTER TABLE ${TABLE} ADD COLUMN IF NOT EXISTS part_index     integer;
+ALTER TABLE ${TABLE} ADD COLUMN IF NOT EXISTS total_parts    integer;
+ALTER TABLE ${TABLE} ADD COLUMN IF NOT EXISTS is_trashed     boolean NOT NULL DEFAULT false;
+ALTER TABLE ${TABLE} ADD COLUMN IF NOT EXISTS owner_id        text;
+--
+-- Hard-delete tombstones feed the client's incremental sync: without them a
+-- deletion made on one device could never reach another device's cache.
+CREATE TABLE IF NOT EXISTS vault_tombstones (
+  id         uuid PRIMARY KEY,
+  deleted_at timestamptz NOT NULL DEFAULT now()
+);
 CREATE INDEX IF NOT EXISTS idx_vault_items_category   ON ${TABLE} (category);
 CREATE INDEX IF NOT EXISTS idx_vault_items_folder_id  ON ${TABLE} (folder_id);
 CREATE INDEX IF NOT EXISTS idx_vault_items_created_at ON ${TABLE} (created_at DESC);
@@ -75,22 +98,6 @@ CREATE INDEX IF NOT EXISTS idx_vault_items_tg_message_id ON ${TABLE} (tg_message
 CREATE INDEX IF NOT EXISTS idx_vault_items_trashed ON ${TABLE} (is_trashed) WHERE is_trashed;
 CREATE INDEX IF NOT EXISTS idx_vault_items_updated_at ON ${TABLE} (updated_at, id);
 CREATE INDEX IF NOT EXISTS idx_vault_items_owner ON ${TABLE} (owner_id, created_at DESC);
--- Hard-delete tombstones feed the client's incremental sync: without them a
--- deletion made on one device could never reach another device's cache.
-CREATE TABLE IF NOT EXISTS vault_tombstones (
-  id         uuid PRIMARY KEY,
-  deleted_at timestamptz NOT NULL DEFAULT now()
-);
---
--- CREATE TABLE IF NOT EXISTS is a no-op on an existing table, so a deployment
--- created by an earlier build never receives the newer columns. These ALTERs
--- make the schema self-healing on upgrade as well as on first install.
-ALTER TABLE ${TABLE} ADD COLUMN IF NOT EXISTS channel_id     text;
-ALTER TABLE ${TABLE} ADD COLUMN IF NOT EXISTS content_sha256 text;
-ALTER TABLE ${TABLE} ADD COLUMN IF NOT EXISTS part_index     integer;
-ALTER TABLE ${TABLE} ADD COLUMN IF NOT EXISTS total_parts    integer;
-ALTER TABLE ${TABLE} ADD COLUMN IF NOT EXISTS is_trashed     boolean NOT NULL DEFAULT false;
-ALTER TABLE ${TABLE} ADD COLUMN IF NOT EXISTS owner_id        text;
 `;
 
 /** Column order used by inserts, so values and placeholders cannot drift. */

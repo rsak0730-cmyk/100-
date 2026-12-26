@@ -31,6 +31,24 @@ jobs:
       matrix:
         node-version: ["22"]
 
+    # Real PostgreSQL for the migration regression tests
+    # (tests/postgresMigration.test.js). No credentials are printed; the
+    # service is throwaway CI infrastructure only.
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: televault_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d televault_test"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+
     steps:
       - uses: actions/checkout@v4
 
@@ -50,9 +68,20 @@ jobs:
           npm run check 2>&1 | tee "$HOME/server-check.log"
 
       - name: Unit + HTTP contract tests
+        env:
+          TEST_POSTGRES_URL: postgres://postgres:postgres@127.0.0.1:5432/televault_test
         run: |
           set -o pipefail
           npm test 2>&1 | tee "$HOME/server-test.log"
+
+      # The PostgreSQL service above must actually be exercised: without
+      # TEST_POSTGRES_URL the migration tests skip silently, which would
+      # let a green run mean "never tested". Fail loudly if so.
+      - name: Assert PostgreSQL migration tests actually ran
+        run: |
+          grep -q "upgrade: pre-owner_id table migrates" "$HOME/server-test.log"
+          grep -q "^# skipped 0" "$HOME/server-test.log"
+          echo "real-PostgreSQL migration tests ran (0 skipped)"
 
       # Failure output as a plain file on a throwaway branch, readable with git.
       - name: Save error summary to ci-logs-server branch
