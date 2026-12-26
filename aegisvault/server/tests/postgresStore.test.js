@@ -56,6 +56,23 @@ function row(overrides = {}) {
 }
 
 describe('schema', () => {
+  test('adds every newer column before any index references it (42703 regression)', () => {
+    // Regression: on an existing table created by an older build,
+    // CREATE TABLE IF NOT EXISTS is a no-op, so an index over a newer
+    // column (owner_id) failed with 42703 before its ALTER ever ran —
+    // the live bridge deployed with a permanently broken metadata store.
+    const firstIndexAt = SCHEMA_SQL.indexOf('CREATE INDEX');
+    assert.ok(firstIndexAt > 0);
+    for (const column of ['channel_id', 'content_sha256', 'part_index', 'total_parts', 'is_trashed', 'owner_id']) {
+      const alterAt = SCHEMA_SQL.indexOf(`ADD COLUMN IF NOT EXISTS ${column}`);
+      assert.ok(alterAt > -1, `missing ALTER for ${column}`);
+      assert.ok(alterAt < firstIndexAt, `ALTER for ${column} must precede the first CREATE INDEX`);
+    }
+    const ownerIndexAt = SCHEMA_SQL.indexOf('idx_vault_items_owner');
+    const ownerAlterAt = SCHEMA_SQL.indexOf('ADD COLUMN IF NOT EXISTS owner_id');
+    assert.ok(ownerAlterAt < ownerIndexAt, 'owner_id ALTER must precede its index');
+  });
+
   test('is idempotent and creates the table before its indexes', () => {
     assert.match(SCHEMA_SQL, /CREATE TABLE IF NOT EXISTS vault_items/);
     assert.match(SCHEMA_SQL, /CREATE INDEX IF NOT EXISTS idx_vault_items_category/);
@@ -99,6 +116,32 @@ describe('migrate', () => {
 
     const schemaCalls = pool.calls.filter((call) => call.sql.includes('CREATE TABLE'));
     assert.equal(schemaCalls.length, 1, 'DDL must not be replayed on every request');
+  });
+
+  test('surfaces a DDL failure as SCHEMA_FAILED and stays un-migrated for retry', async () => {
+    let failDdl = true;
+    const pool = createRecordingPool(() => {
+      if (failDdl) {
+        const error = new Error('column "owner_id" does not exist');
+        error.code = '42703';
+        throw error;
+      }
+      return { rows: [] };
+    });
+    const store = new PostgresVaultStore(pool);
+
+    await assert.rejects(() => store.migrate(), (error) => {
+      assert.equal(error.status, 500);
+      assert.equal(error.details.code, 'SCHEMA_FAILED');
+      return true;
+    });
+    assert.equal(store.migrated, false, 'a failed migration must not be cached as done');
+
+    // Once the database is fixed (e.g. corrected DDL deployed), the next
+    // call retries instead of serving a permanently broken store.
+    failDdl = false;
+    await store.migrate();
+    assert.equal(store.migrated, true);
   });
 
   test('heals itself when a later query reports a missing table', async () => {
