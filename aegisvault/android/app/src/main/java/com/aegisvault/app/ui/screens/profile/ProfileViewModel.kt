@@ -11,6 +11,7 @@ import com.aegisvault.app.core.network.ApiResult
 import com.aegisvault.app.di.AppContainer
 import com.aegisvault.app.domain.backup.isNoBackup
 import com.aegisvault.app.domain.model.VaultCategory
+import com.aegisvault.app.ui.screens.applock.AppLockDialogMode
 import com.aegisvault.app.ui.screens.profile.ProfileAnalytics.AnalyticsRange
 import java.time.ZoneId
 import kotlinx.coroutines.CancellationException
@@ -63,11 +64,26 @@ class ProfileViewModel(private val container: AppContainer) : ViewModel() {
         val accentColorArgb: Int = 0,
         /** Human-readable master-key recovery status; null until checked. */
         val recoveryStatus: String? = null,
+        /** App Lock (separate optional entry gate) state, mirrored for the UI. */
+        val appLockConfigured: Boolean = false,
+        val appLockInviteShown: Boolean = false,
+        val appLockBiometricFingerprint: Boolean = false,
+        val appLockBiometricFace: Boolean = false,
+        val appLockTimeoutSeconds: Int = 30,
+        /** Session-only dismissal of the non-intrusive Profile reminder. */
+        val appLockReminderDismissed: Boolean = false,
+        /** Non-null while the App Lock setup/manage dialog is open. */
+        val appLockDialogMode: AppLockDialogMode? = null,
         val nameBusy: Boolean = false,
         val passwordBusy: Boolean = false,
         val actionMessage: String? = null,
         val actionError: String? = null,
-    )
+    ) {
+        /** True while the gentle Profile reminder should show (invited via the
+         * one-time sheet, not set up yet, not dismissed this session). */
+        val appLockReminderVisible: Boolean
+            get() = !appLockConfigured && appLockInviteShown && !appLockReminderDismissed
+    }
 
     private val _state = MutableStateFlow(
         UiState(
@@ -76,6 +92,11 @@ class ProfileViewModel(private val container: AppContainer) : ViewModel() {
             range = ProfileAnalytics.rangeFromName(container.settings.state.value.analyticsRange),
             biometricEnabled = container.settings.state.value.biometricUnlock,
             accentColorArgb = container.settings.state.value.accentColorArgb,
+            appLockConfigured = container.settings.state.value.appLockConfigured,
+            appLockInviteShown = container.settings.state.value.appLockInviteShown,
+            appLockBiometricFingerprint = container.settings.state.value.appLockBiometricFingerprint,
+            appLockBiometricFace = container.settings.state.value.appLockBiometricFace,
+            appLockTimeoutSeconds = container.settings.state.value.appLockTimeoutSeconds,
         ),
     )
     val state: StateFlow<UiState> = _state.asStateFlow()
@@ -95,6 +116,11 @@ class ProfileViewModel(private val container: AppContainer) : ViewModel() {
                     it.copy(
                         biometricEnabled = settings.biometricUnlock,
                         accentColorArgb = settings.accentColorArgb,
+                        appLockConfigured = settings.appLockConfigured,
+                        appLockInviteShown = settings.appLockInviteShown,
+                        appLockBiometricFingerprint = settings.appLockBiometricFingerprint,
+                        appLockBiometricFace = settings.appLockBiometricFace,
+                        appLockTimeoutSeconds = settings.appLockTimeoutSeconds,
                     )
                 }
             }
@@ -103,6 +129,27 @@ class ProfileViewModel(private val container: AppContainer) : ViewModel() {
         refreshProfileFromProvider()
         refreshSessions()
         loadRecoveryStatus()
+    }
+
+    // --- App Lock -----------------------------------------------------------
+
+    /** Opens the first-time setup wizard (from the reminder or the row). */
+    fun openAppLockSetup() {
+        _state.update { it.copy(appLockDialogMode = AppLockDialogMode.SETUP) }
+    }
+
+    /** Opens the manage wizard for an already-configured App Lock. */
+    fun openAppLockManage() {
+        _state.update { it.copy(appLockDialogMode = AppLockDialogMode.MANAGE) }
+    }
+
+    fun dismissAppLockDialog() {
+        _state.update { it.copy(appLockDialogMode = null) }
+    }
+
+    /** Hides the Profile reminder for this session only (setup stays one tap away). */
+    fun dismissAppLockReminder() {
+        _state.update { it.copy(appLockReminderDismissed = true) }
     }
 
     // --- analytics ---------------------------------------------------------

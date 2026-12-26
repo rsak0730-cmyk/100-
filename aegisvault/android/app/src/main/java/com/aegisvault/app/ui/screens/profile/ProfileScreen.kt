@@ -25,6 +25,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Android
+import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.Close
@@ -95,6 +96,8 @@ import com.aegisvault.app.domain.model.VaultCategory
 import com.aegisvault.app.ui.components.formatBytes
 import com.aegisvault.app.ui.screens.auth.PasswordVisibilityState
 import com.aegisvault.app.ui.screens.profile.ProfileAnalytics.AnalyticsRange
+import com.aegisvault.app.di.AppContainer
+import com.aegisvault.app.ui.screens.applock.AppLockSetupDialog
 import com.aegisvault.app.ui.theme.NeumPalette
 import com.aegisvault.app.ui.theme.NeumTheme
 import com.aegisvault.app.ui.theme.ThemeMode
@@ -115,6 +118,7 @@ import java.time.format.FormatStyle
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ProfileScreen(
+    container: AppContainer,
     viewModel: ProfileViewModel,
     themeMode: ThemeMode,
     onSelectTheme: (ThemeMode) -> Unit,
@@ -224,6 +228,15 @@ fun ProfileScreen(
                 )
             }
         }
+    }
+
+    state.appLockDialogMode?.let { mode ->
+        AppLockSetupDialog(
+            container = container,
+            mode = mode,
+            onDismiss = viewModel::dismissAppLockDialog,
+            onConfigured = viewModel::dismissAppLockDialog,
+        )
     }
 
     if (showNameDialog) {
@@ -1104,6 +1117,96 @@ private fun SecurityCard(
     val hasPasswordProvider = user?.providers?.contains("password") == true
 
     SectionCard(title = "Security & devices", palette = palette) {
+        // --- App Lock ---------------------------------------------------
+        Text(
+            text = "App Lock",
+            style = MaterialTheme.typography.titleSmall,
+            color = palette.textPrimary,
+        )
+        if (state.appLockReminderVisible) {
+            Surface(
+                color = palette.accentSoft,
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(
+                    modifier = Modifier.padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Text(
+                        text = "Protect your private space.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = palette.textPrimary,
+                        fontWeight = FontWeight.Medium,
+                    )
+                    Text(
+                        text = "Set an app password and enable supported biometrics to protect your vault.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = palette.textSecondary,
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(onClick = viewModel::openAppLockSetup) {
+                            Text("Set up App Lock")
+                        }
+                        TextButton(onClick = viewModel::dismissAppLockReminder) {
+                            Text("Not now", color = palette.textSecondary)
+                        }
+                    }
+                }
+            }
+        }
+        Surface(
+            color = palette.base,
+            shape = RoundedCornerShape(14.dp),
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Row(
+                modifier = Modifier.padding(12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(
+                    Icons.Outlined.Lock,
+                    contentDescription = null,
+                    tint = palette.textSecondary,
+                    modifier = Modifier.size(22.dp),
+                )
+                Spacer(Modifier.width(10.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        text = "App Lock",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = palette.textPrimary,
+                        fontWeight = FontWeight.Medium,
+                    )
+                    Text(
+                        text = if (state.appLockConfigured) {
+                            val bios = buildList {
+                                if (state.appLockBiometricFingerprint) add("fingerprint")
+                                if (state.appLockBiometricFace) add("face")
+                            }
+                            if (bios.isEmpty()) {
+                                "On · PIN only"
+                            } else {
+                                "On · PIN + ${bios.joinToString(" + ")}"
+                            }
+                        } else {
+                            "Off · optional extra lock before your vault PIN"
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = palette.textTertiary,
+                    )
+                }
+                TextButton(
+                    onClick = {
+                        if (state.appLockConfigured) viewModel.openAppLockManage()
+                        else viewModel.openAppLockSetup()
+                    },
+                ) {
+                    Text(if (state.appLockConfigured) "Manage" else "Set up")
+                }
+            }
+        }
+
         Text(
             text = "Active sessions",
             style = MaterialTheme.typography.titleSmall,

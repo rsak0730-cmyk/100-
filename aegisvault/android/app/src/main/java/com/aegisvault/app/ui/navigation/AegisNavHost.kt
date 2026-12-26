@@ -104,6 +104,17 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import com.aegisvault.app.ui.screens.profile.ProfileScreen
 import com.aegisvault.app.ui.screens.profile.ProfileViewModel
+import android.os.SystemClock
+import androidx.compose.runtime.DisposableEffect
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.aegisvault.app.ui.screens.applock.AppLockInviteAccumulator
+import com.aegisvault.app.ui.screens.applock.AppLockInviteSheet
+import com.aegisvault.app.ui.screens.applock.AppLockSetupDialog
+import com.aegisvault.app.ui.screens.applock.AppLockDialogMode
+import com.aegisvault.app.ui.screens.applock.appLockInviteDue
+import kotlinx.coroutines.delay
 
 /** Route names. Kept as constants so a typo is a compile error, not a crash. */
 /** Two-letter avatar monogram from display name, else email, else "T". */
@@ -409,11 +420,97 @@ fun AegisNavHost(
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = backStackEntry?.destination?.route
 
+    // ---- App Lock invitation --------------------------------------------
+    // One-time, optional prompt after 60 seconds of *eligible* foreground
+    // Home use: vault unlocked (hence signed in), on Home, nothing playing,
+    // and no other dialog or sheet in the way. Banking pauses the moment
+    // eligibility ends and resumes when it returns; backgrounding banks via
+    // the lifecycle observer. The shown flag persists in SecureSettings, so
+    // the sheet can never fire twice — dismissal leaves only the gentle
+    // Profile reminder.
+    val appLockInviteTimer = remember { AppLockInviteAccumulator() }
+    var appLockInviteForeground by remember { mutableStateOf(true) }
+    var appLockInviteOpen by remember { mutableStateOf(false) }
+    var appLockSetupOpen by remember { mutableStateOf(false) }
+    val appLockLifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(appLockLifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_START -> appLockInviteForeground = true
+                Lifecycle.Event.ON_STOP -> {
+                    appLockInviteForeground = false
+                    appLockInviteTimer.endSegment(SystemClock.elapsedRealtime())
+                }
+                else -> Unit
+            }
+        }
+        appLockLifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            appLockLifecycleOwner.lifecycle.removeObserver(observer)
+            appLockInviteTimer.endSegment(SystemClock.elapsedRealtime())
+        }
+    }
+    val appLockEligible = unlocked &&
+        currentRoute == Routes.VAULT &&
+        !playbackState.isPlaying &&
+        playlistTarget == null &&
+        renameTargetId == null &&
+        createPrompt == null &&
+        !appLockInviteOpen &&
+        !appLockSetupOpen &&
+        appLockInviteForeground
+    LaunchedEffect(appLockEligible) {
+        if (!appLockEligible) return@LaunchedEffect
+        appLockInviteTimer.beginSegment(SystemClock.elapsedRealtime())
+        try {
+            while (true) {
+                delay(1_000L)
+                val settingsNow = container.settings.state.value
+                if (appLockInviteDue(
+                        accumulatedMs = appLockInviteTimer.accumulatedMs(SystemClock.elapsedRealtime()),
+                        inviteShown = settingsNow.appLockInviteShown,
+                        appLockConfigured = settingsNow.appLockConfigured,
+                        eligible = true,
+                    )
+                ) {
+                    appLockInviteTimer.reset()
+                    container.settings.setAppLockInviteShown()
+                    appLockInviteOpen = true
+                    break
+                }
+            }
+        } finally {
+            appLockInviteTimer.endSegment(SystemClock.elapsedRealtime())
+        }
+    }
+
     val showChrome = unlockState.unlocked &&
         currentRoute != Routes.NOW_PLAYING &&
         currentRoute != Routes.QUEUE &&
         currentRoute != Routes.SETTINGS &&
         !currentRoute.orEmpty().startsWith(Routes.VIEWER)
+
+    // The one-time App Lock invitation (and its setup wizard) float above
+    // the graph as popups; eligibility above guarantees they only ever
+    // appear over an idle, unlocked Home — never over previews, playback
+    // controls, or blocking work.
+    if (appLockInviteOpen) {
+        AppLockInviteSheet(
+            onSetup = {
+                appLockInviteOpen = false
+                appLockSetupOpen = true
+            },
+            onDismiss = { appLockInviteOpen = false },
+        )
+    }
+    if (appLockSetupOpen) {
+        AppLockSetupDialog(
+            container = container,
+            mode = AppLockDialogMode.SETUP,
+            onDismiss = { appLockSetupOpen = false },
+            onConfigured = { appLockSetupOpen = false },
+        )
+    }
 
     // The backdrop wraps the whole graph, so every destination inherits the same
     // artwork without any screen needing to know about it. A screen that wants a
@@ -612,6 +709,7 @@ fun AegisNavHost(
                     factory = containerFactory(container) { ProfileViewModel(it) },
                 )
                 ProfileScreen(
+                    container = container,
                     viewModel = profileViewModel,
                     themeMode = themeMode,
                     onSelectTheme = onSelectTheme,

@@ -25,6 +25,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.lifecycle.ViewModelProvider
@@ -49,6 +50,8 @@ import kotlinx.coroutines.launch
 import androidx.compose.ui.graphics.Color
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.aegisvault.app.di.AppContainer
+import com.aegisvault.app.core.security.AppLockVerifier
+import com.aegisvault.app.ui.screens.applock.AppLockGateScreen
 
 /**
  * The single Activity.
@@ -191,7 +194,19 @@ class MainActivity : AppCompatActivity() {
         }
 
         biometricGate = BiometricGate(this)
-        autoLock = AutoLockController()
+        autoLock = AutoLockController(
+            graceMillis = AppLockVerifier.timeoutSecondsToGraceMs(
+                container.settings.state.value.appLockTimeoutSeconds,
+            ),
+        )
+        // Keep the background grace in step with the App Lock timeout setting.
+        lifecycleScope.launch {
+            container.settings.state.collect { settings ->
+                autoLock.setGraceMillis(
+                    AppLockVerifier.timeoutSecondsToGraceMs(settings.appLockTimeoutSeconds),
+                )
+            }
+        }
 
         unlockViewModel = obtainUnlockViewModel()
         // The intruder capture needs a LifecycleOwner for CameraX, and a ViewModel
@@ -217,7 +232,19 @@ class MainActivity : AppCompatActivity() {
                         .fillMaxSize()
                         .background(MaterialTheme.colorScheme.background),
                 ) {
-                    AegisNavHost(
+                    // App Lock gate: when configured, nothing else renders —
+                    // not even the intro or auth flow — until the separate
+                    // App Lock PIN (or chosen biometrics) passes. Passing is
+                    // per-process: a cold start always gates again.
+                    val appLockSettings by container.settings.state.collectAsStateWithLifecycle()
+                    var appLockPassed by remember { mutableStateOf(false) }
+                    if (appLockSettings.appLockConfigured && !appLockPassed) {
+                        AppLockGateScreen(
+                            container = container,
+                            onUnlocked = { appLockPassed = true },
+                        )
+                    } else {
+                        AegisNavHost(
                         container = container,
                         unlockViewModel = unlockViewModel,
                         themeMode = active,
@@ -229,7 +256,8 @@ class MainActivity : AppCompatActivity() {
                         onConsumeExternalTab = { externalTab = null },
                         sharedUris = sharedUris,
                         onConsumeSharedUris = { sharedUris = emptyList() },
-                    )
+                        )
+                    }
                 }
             }
         }
