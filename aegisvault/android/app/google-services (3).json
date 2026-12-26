@@ -1,0 +1,76 @@
+{
+  "project_info": {
+    "project_number": "748213562489",
+    "project_id": "televault-2505e",
+    "storage_bucket": "televault-2505e.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:748213562489:android:3a9d55e643c7f6f67b38a8",
+        "android_client_info": {
+          "package_name": "com.aegisvault.app"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "748213562489-r8udmc46k57lhpaj2pc9d217sems4f36.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.aegisvault.app",
+            "certificate_hash": "5c94cf1f3bbe50ca9dab922ffc8c0f5dd325465c"
+          }
+        },
+        {
+          "client_id": "748213562489-ckupb7u39dnafc6mmte17fsclfam62nt.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyA8_KwcZvALlBT2te7WGPOVUfdjakTEEmI"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "748213562489-ckupb7u39dnafc6mmte17fsclfam62nt.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
+    },
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:748213562489:android:96a286504721f07e7b38a8",
+        "android_client_info": {
+          "package_name": "com.aegisvault.app.debug"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "748213562489-ckupb7u39dnafc6mmte17fsclfam62nt.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyA8_KwcZvALlBT2te7WGPOVUfdjakTEEmI"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "748213562489-ckupb7u39dnafc6mmte17fsclfam62nt.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
