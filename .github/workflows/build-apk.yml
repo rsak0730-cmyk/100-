@@ -143,6 +143,75 @@ jobs:
           set -o pipefail
           ./gradlew --no-daemon assembleDebug 2>&1 | tee "$HOME/gradle-assemble.log"
 
+      # Prove WHICH auth provider got compiled in. The google-services plugin
+      # only applies when google-services.json exists (app/build.gradle.kts),
+      # so without this step a green build cannot distinguish the real
+      # Firebase build from the mock-provider fallback. With the file present
+      # this FAILS the build if the generated Firebase resources are missing
+      # from the APK, and always annotates the signer fingerprints (readable
+      # through the API even when raw job logs are not). The debug password
+      # below is the standard PUBLIC Android debug password, already committed
+      # in build.gradle.kts — not a secret.
+      - name: Verify Firebase config and APK signer
+        if: success()
+        working-directory: ${{ github.workspace }}
+        run: |
+          set -eu
+          APK=aegisvault/android/app/build/outputs/apk/debug/app-debug.apk
+          test -s "$APK"
+          if [ -f aegisvault/android/app/google-services.json ]; then
+            python3 - "$APK" <<'PYEOF'
+          import json, sys, zipfile
+          apk = sys.argv[1]
+          cfg = json.load(open("aegisvault/android/app/google-services.json"))
+          with zipfile.ZipFile(apk) as z:
+              arsc = z.read("resources.arsc")
+          def present(needle):
+              return needle.encode() in arsc or needle.encode("utf-16le") in arsc
+          web_client = None
+          for c in cfg.get("client", []):
+              if c["client_info"]["android_client_info"]["package_name"] == "com.aegisvault.app":
+                  for o in c.get("oauth_client", []):
+                      if o.get("client_type") == 3:
+                          web_client = o.get("client_id")
+          checks = {
+              "default_web_client_id resource": present("default_web_client_id"),
+              "google_app_id resource": present("google_app_id"),
+              "com.aegisvault.app package": present("com.aegisvault.app"),
+              "web client id value from google-services.json": bool(web_client) and present(web_client),
+          }
+          for k, v in checks.items():
+              print(("OK   " if v else "MISS ") + k)
+          failed = [k for k, v in checks.items() if not v]
+          if failed:
+              sys.exit("Firebase resources missing from APK: " + ", ".join(failed))
+          print("Firebase resources present in APK: real provider build")
+          PYEOF
+            echo "::notice title=Firebase build::google-services.json present; Firebase resources verified inside APK (real provider)"
+          else
+            echo "::warning title=Firebase build::google-services.json ABSENT; APK uses the local mock auth provider"
+          fi
+          APKSIGNER=$(find "${ANDROID_HOME:-/usr/local/lib/android/sdk}/build-tools" -name apksigner -type f 2>/dev/null | sort -V | tail -1 || true)
+          if [ -n "${APKSIGNER:-}" ]; then
+            "$APKSIGNER" verify --print-certs "$APK" > "$HOME/apksigner.log" 2>&1 || true
+            grep -i "SHA-256 digest" "$HOME/apksigner.log" | sed 's/^/::notice title=APK signer SHA-256::/' || true
+            grep -i "SHA-1 digest" "$HOME/apksigner.log" | sed 's/^/::notice title=APK signer SHA-1::/' || true
+            EXPECTED=$(keytool -list -v -keystore aegisvault/android/debug.keystore -storepass android -alias androiddebugkey 2>/dev/null | awk '/SHA256:/{print $2}' | tr -d ':' | tr 'A-F' 'a-f' | head -1 || true)
+            ACTUAL=$(grep -i "SHA-256 digest" "$HOME/apksigner.log" | awk '{print $NF}' | tr -d ':' | tr 'A-F' 'a-f' | head -1 || true)
+            if [ -n "$EXPECTED" ] && [ -n "$ACTUAL" ]; then
+              if [ "$EXPECTED" = "$ACTUAL" ]; then
+                echo "::notice title=APK signer::SHA-256 matches committed aegisvault/android/debug.keystore"
+              else
+                echo "::error title=APK signer::SHA-256 mismatch expected=$EXPECTED actual=$ACTUAL"
+                exit 1
+              fi
+            else
+              echo "::warning title=APK signer::could not compare signer fingerprint with debug.keystore"
+            fi
+          else
+            echo "::warning title=APK signer::apksigner not found on runner; fingerprint annotation skipped"
+          fi
+
       # The APK as a release asset. Actions artifacts count against a storage quota
       # (27 MB per build, kept 30 days) and the upload started failing once it was
       # used up, so a green build produced no downloadable file. Release assets are
