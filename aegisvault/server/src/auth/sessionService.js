@@ -31,7 +31,10 @@ function publicAccount(account) {
     email: account.email,
     emailVerified: account.emailVerified,
     providers: account.providers,
+    status: account.status,
+    quotaBytes: account.quotaBytes ?? null,
     createdAt: account.createdAt,
+    lastLoginAt: account.lastLoginAt,
   };
 }
 
@@ -181,9 +184,8 @@ export function createSessionService({ verifier, store, accessTtlSec = 3600, ref
     return store.revokeAllSessions(accountId);
   }
 
-  async function listDevices(accountId) {
+  async function listDevices(accountId, currentSessionId = null) {
     const sessions = await store.listSessions(accountId);
-    const nowMs = now();
     return sessions.map((s) => ({
       id: s.id,
       deviceLabel: s.deviceLabel,
@@ -191,8 +193,29 @@ export function createSessionService({ verifier, store, accessTtlSec = 3600, ref
       lastUsedAt: s.lastUsedAt,
       accessExpiresAt: s.accessExpiresAt,
       refreshExpiresAt: s.refreshExpiresAt,
-      current: Date.parse(s.accessExpiresAt) > nowMs,
+      // "Current" is the session presenting this very request — the device
+      // in the caller's hand. Liveness is visible via the timestamps.
+      current: currentSessionId !== null && s.id === currentSessionId,
     }));
+  }
+
+  /**
+   * Revoke one device session owned by the account. Returns 'revoked',
+   * 'not-found' (unknown id, another account's session, or already revoked
+   * — deliberately indistinguishable), or 'current' when the target is the
+   * requesting session itself (that one ends via logout instead).
+   */
+  async function revokeDevice(accountId, sessionId, currentSessionId) {
+    const target = await store.getSessionById(sessionId);
+    if (!target || target.accountId !== accountId || target.revokedAt) return 'not-found';
+    if (currentSessionId && sessionId === currentSessionId) return 'current';
+    const revoked = await store.revokeSession(sessionId);
+    return revoked ? 'revoked' : 'not-found';
+  }
+
+  /** Revoke every session except the requesting one ("sign out elsewhere"). */
+  async function revokeOtherDevices(accountId, currentSessionId) {
+    return store.revokeOtherSessions(accountId, currentSessionId);
   }
 
   return {
@@ -203,6 +226,8 @@ export function createSessionService({ verifier, store, accessTtlSec = 3600, ref
     logout,
     logoutAll,
     listDevices,
+    revokeDevice,
+    revokeOtherDevices,
     publicAccount,
   };
 }

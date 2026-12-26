@@ -218,6 +218,22 @@ export function createMemoryAccountStore() {
       return copySession(s);
     },
 
+    async getSessionById(id) {
+      return copySession(sessionsById.get(id) ?? null);
+    },
+
+    async revokeOtherSessions(accountId, keepSessionId) {
+      const nowIso = new Date().toISOString();
+      let count = 0;
+      for (const s of sessionsById.values()) {
+        if (s.accountId === accountId && s.id !== keepSessionId && !s.revokedAt) {
+          s.revokedAt = nowIso;
+          count += 1;
+        }
+      }
+      return count;
+    },
+
     async revokeAllSessions(accountId) {
       const nowIso = new Date().toISOString();
       let count = 0;
@@ -353,6 +369,21 @@ function createPostgresAccountStore(pool) {
       return sessionRowToRecord(rows[0] ?? null);
     },
 
+    async getSessionById(id) {
+      await ensureSchema();
+      const { rows } = await pool.query('SELECT * FROM vault_sessions WHERE id = $1', [id]);
+      return sessionRowToRecord(rows[0] ?? null);
+    },
+
+    async revokeOtherSessions(accountId, keepSessionId) {
+      await ensureSchema();
+      const { rowCount } = await pool.query(
+        'UPDATE vault_sessions SET revoked_at = now() WHERE account_id = $1 AND id <> $2 AND revoked_at IS NULL',
+        [accountId, keepSessionId],
+      );
+      return rowCount ?? 0;
+    },
+
     async revokeAllSessions(accountId) {
       await ensureSchema();
       const { rowCount } = await pool.query(
@@ -409,6 +440,8 @@ export function createAccountStore(config) {
     touchSession: lazy('touchSession'),
     revokeSession: lazy('revokeSession'),
     revokeAllSessions: lazy('revokeAllSessions'),
+    getSessionById: lazy('getSessionById'),
+    revokeOtherSessions: lazy('revokeOtherSessions'),
     listSessions: lazy('listSessions'),
   };
 }

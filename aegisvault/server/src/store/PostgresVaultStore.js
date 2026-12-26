@@ -53,6 +53,7 @@ CREATE TABLE IF NOT EXISTS ${TABLE} (
   tg_message_id     bigint      NOT NULL,
   thumb_message_id  bigint,
   channel_id        text,
+  owner_id          text,
   content_sha256    text,
   part_index        integer,
   total_parts       integer,
@@ -73,6 +74,7 @@ DROP INDEX IF EXISTS idx_vault_items_tg_message_id;
 CREATE INDEX IF NOT EXISTS idx_vault_items_tg_message_id ON ${TABLE} (tg_message_id);
 CREATE INDEX IF NOT EXISTS idx_vault_items_trashed ON ${TABLE} (is_trashed) WHERE is_trashed;
 CREATE INDEX IF NOT EXISTS idx_vault_items_updated_at ON ${TABLE} (updated_at, id);
+CREATE INDEX IF NOT EXISTS idx_vault_items_owner ON ${TABLE} (owner_id, created_at DESC);
 -- Hard-delete tombstones feed the client's incremental sync: without them a
 -- deletion made on one device could never reach another device's cache.
 CREATE TABLE IF NOT EXISTS vault_tombstones (
@@ -88,6 +90,7 @@ ALTER TABLE ${TABLE} ADD COLUMN IF NOT EXISTS content_sha256 text;
 ALTER TABLE ${TABLE} ADD COLUMN IF NOT EXISTS part_index     integer;
 ALTER TABLE ${TABLE} ADD COLUMN IF NOT EXISTS total_parts    integer;
 ALTER TABLE ${TABLE} ADD COLUMN IF NOT EXISTS is_trashed     boolean NOT NULL DEFAULT false;
+ALTER TABLE ${TABLE} ADD COLUMN IF NOT EXISTS owner_id        text;
 `;
 
 /** Column order used by inserts, so values and placeholders cannot drift. */

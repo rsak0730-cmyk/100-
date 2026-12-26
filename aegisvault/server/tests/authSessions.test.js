@@ -327,3 +327,132 @@ test('default mode keeps legacy secret behaviour on vault routes', async () => {
     await close();
   }
 });
+
+test('devices: current flag marks only the requesting session', async () => {
+  const { app } = buildApp({}, {
+    accountStore: createMemoryAccountStore(),
+    idTokenVerifier: fakeVerifier(),
+  });
+  const { baseUrl, close } = await listen(app);
+  try {
+    const first = await exchange(baseUrl, 'token-ada');
+    const second = await exchange(baseUrl, 'token-ada');
+    const list = await call(baseUrl, '/auth/devices', { token: first.body.accessToken });
+    assert.equal(list.status, 200);
+    assert.equal(list.body.devices.length, 2);
+    const currents = list.body.devices.filter((d) => d.current);
+    assert.equal(currents.length, 1);
+    assert.equal(currents[0].deviceLabel, 'Galaxy A14 5G');
+    // No token material ever leaves the server in a device listing.
+    for (const d of list.body.devices) {
+      assert.equal(d.accessHash, undefined);
+      assert.equal(d.refreshHash, undefined);
+      assert.ok(d.id && d.createdAt && d.lastUsedAt);
+    }
+    // The second session sees ITSELF as current, not the first.
+    const list2 = await call(baseUrl, '/auth/devices', { token: second.body.accessToken });
+    const currents2 = list2.body.devices.filter((d) => d.current);
+    assert.equal(currents2.length, 1);
+    assert.notEqual(currents2[0].id, currents[0].id);
+  } finally {
+    await close();
+  }
+});
+
+test('devices: revoke another device; current-session and cross-account guards', async () => {
+  const { app } = buildApp({}, {
+    accountStore: createMemoryAccountStore(),
+    idTokenVerifier: fakeVerifier(),
+  });
+  const { baseUrl, close } = await listen(app);
+  try {
+    const ada1 = await exchange(baseUrl, 'token-ada');
+    const ada2 = await exchange(baseUrl, 'token-ada');
+    const grace = await exchange(baseUrl, 'token-grace');
+
+    const list = await call(baseUrl, '/auth/devices', { token: ada1.body.accessToken });
+    const other = list.body.devices.find((d) => !d.current);
+    const mine = list.body.devices.find((d) => d.current);
+    assert.ok(other && mine);
+
+    // Revoking the requesting session itself is refused (use /logout).
+    const selfRevoke = await call(baseUrl, `/auth/devices/${mine.id}`, {
+      method: 'DELETE',
+      token: ada1.body.accessToken,
+    });
+    assert.equal(selfRevoke.status, 400);
+
+    // Another account cannot revoke (or even detect) this session.
+    const foreign = await call(baseUrl, `/auth/devices/${mine.id}`, {
+      method: 'DELETE',
+      token: grace.body.accessToken,
+    });
+    assert.equal(foreign.status, 404);
+
+    // Unauthenticated requests are refused outright.
+    const anon = await call(baseUrl, `/auth/devices/${other.id}`, { method: 'DELETE' });
+    assert.equal(anon.status, 401);
+
+    // Legitimate revoke works and kills the other device's access.
+    const revoked = await call(baseUrl, `/auth/devices/${other.id}`, {
+      method: 'DELETE',
+      token: ada1.body.accessToken,
+    });
+    assert.equal(revoked.status, 200);
+    const killed = await call(baseUrl, '/auth/me', { token: ada2.body.accessToken });
+    assert.equal(killed.status, 401);
+    const after = await call(baseUrl, '/auth/devices', { token: ada1.body.accessToken });
+    assert.equal(after.body.devices.length, 1);
+
+    // Re-revoking the same id is a clean 404, not an error leak.
+    const again = await call(baseUrl, `/auth/devices/${other.id}`, {
+      method: 'DELETE',
+      token: ada1.body.accessToken,
+    });
+    assert.equal(again.status, 404);
+  } finally {
+    await close();
+  }
+});
+
+test('devices: revoke-others keeps the requesting session only', async () => {
+  const { app } = buildApp({}, {
+    accountStore: createMemoryAccountStore(),
+    idTokenVerifier: fakeVerifier(),
+  });
+  const { baseUrl, close } = await listen(app);
+  try {
+    const keep = await exchange(baseUrl, 'token-ada');
+    const elsewhere = await exchange(baseUrl, 'token-ada');
+    const res = await call(baseUrl, '/auth/devices/revoke-others', {
+      method: 'POST',
+      token: keep.body.accessToken,
+    });
+    assert.equal(res.status, 200);
+    assert.equal(res.body.revoked, 1);
+    assert.equal((await call(baseUrl, '/auth/me', { token: keep.body.accessToken })).status, 200);
+    assert.equal((await call(baseUrl, '/auth/me', { token: elsewhere.body.accessToken })).status, 401);
+  } finally {
+    await close();
+  }
+});
+
+test('me exposes account status/quota metadata without recovery material', async () => {
+  const { app } = buildApp({}, {
+    accountStore: createMemoryAccountStore(),
+    idTokenVerifier: fakeVerifier(),
+  });
+  const { baseUrl, close } = await listen(app);
+  try {
+    const good = await exchange(baseUrl, 'token-ada');
+    const me = await call(baseUrl, '/auth/me', { token: good.body.accessToken });
+    assert.equal(me.status, 200);
+    assert.equal(me.body.account.status, 'active');
+    assert.equal(me.body.account.quotaBytes, null);
+    assert.ok(me.body.account.lastLoginAt);
+    assert.equal(me.body.account.recoveryEnvelopeRef, undefined);
+    assert.equal(me.body.account.recoveryEnvelopeSha256, undefined);
+  } finally {
+    await close();
+  }
+});
