@@ -430,3 +430,29 @@ on-device cold-start behaviour.
   previous deploy's pattern, a manual deploy trigger in the Render
   dashboard is likely required. Expected log confirmation after
   deploy: `postgres schema ready`, no 42703.
+
+## Live verification after owner env configuration (2026-12-26, ~13:57Z)
+
+Sanitized unauthenticated probe (temporary workflow, removed again in
+the same PR) against the live bridge:
+
+- Process start 13:56:09Z is after both fix merges (`8e7aae3`
+  13:46:22Z, `d0e5b2d` 13:54:30Z): Render is running the deployment
+  tip lineage, which contains the session-renewal and schema-ordering
+  fixes. `GET /auth/devices -> 401` confirms the lineage.
+- `POST /auth/session` with an invalid ID token -> 401
+  "Invalid or expired sign-in token" (not 501): the Firebase verifier
+  is configured and rejecting bad tokens. Empty body -> 400.
+  Invalid refresh token -> 401. `/health` unauthenticated -> 401
+  (gate intact).
+- **Blocked on owner credentials (not claimed as verified):**
+  `accountStore` kind via authenticated `/health`, session
+  persistence/rotation across a backend restart, and authenticated
+  smoke (login/refresh/metadata/upload/download/stream). Owner
+  checks: authenticated `/health` shows
+  `checks.accountStore = "postgres-lazy"`; boot log shows
+  `postgres schema ready` with no 42703; sign in, restart service
+  from the dashboard, confirm the session restores without
+  re-verification.
+- `AUTH_REQUIRED` unchanged (still pending runbook gates in
+  `docs/AUTH_OWNER_MIGRATION.md`).
