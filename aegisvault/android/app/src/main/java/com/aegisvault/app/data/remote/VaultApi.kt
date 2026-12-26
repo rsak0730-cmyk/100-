@@ -100,14 +100,20 @@ interface VaultApi {
      * Permanently deletes every trashed item.
      *
      * `force=1` ignores the server's 30-day window, which is what the user means
-     * by "empty trash". One round-trip instead of one per item: each per-item
-     * delete costs a Telegram `deleteMessages` call, so a large trash used to mean
-     * minutes of sequential requests.
+     * by "empty trash". Two-step protocol: first a `dryRun=1` call returns the
+     * authoritative count (deleting nothing), then the real call echoes that
+     * count in `X-Purge-Confirm-Count`. The bridge refuses a purge without a
+     * matching count, so no unattended caller can empty the trash. One
+     * round-trip per step instead of one per item: each per-item delete costs
+     * a Telegram `deleteMessages` call, so a large trash used to mean minutes
+     * of sequential requests.
      */
     @POST("items/trash/purge")
     suspend fun purgeTrash(
         @Header("Authorization") bearer: String,
         @Query("force") force: Int = 1,
+        @Query("dryRun") dryRun: Int = 0,
+        @Header("X-Purge-Confirm-Count") confirmCount: Int = -1,
     ): Response<TrashPurgeResponse>
 
     /**

@@ -139,6 +139,8 @@ data class DeleteResponse(
 data class TrashPurgeResponse(
     @SerializedName("purged") val purged: Int = 0,
     @SerializedName("ids") val ids: List<String> = emptyList(),
+    /** Dry-run preview count (step 1 of the two-step purge); unused on a real purge. */
+    @SerializedName("count") val count: Int = 0,
 )
 
 data class PatchItemRequest(

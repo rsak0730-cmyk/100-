@@ -199,3 +199,31 @@ Deferred — with reasons (not silently dropped):
   hardening tracked in Phase 7.
 - Bridge deploy: `render.yaml` pins branch `arena/6a310c89-100` (service `aegisvault-bridge`, https://one00-hrzf.onrender.com). The owner must trigger Manual Deploy in the Render dashboard after each server batch — as of this writing the latest server changes (stats parity, producer guard) are **not live** until that deploy happens.
 - Legacy CTR payloads have no integrity verification (by design, forever); v2 payloads verify before release.
+
+## 2026-12-26 — Incident: unattended trash purge + hardening
+
+At 10:25:53Z an automated `POST /items/trash/purge` call permanently deleted
+11 long-trashed items **and their Telegram blobs** (tombstones 10:25:53–10:26:08Z
+in `vault_items`/`vault_tombstones`, og-host). No scheduler exists in server or
+app code, `render.yaml` defines no cron, and the owner did not touch Trash —
+the caller must have held the app secret (e.g. an external cron added outside
+the blueprint). The Firebase merge was not involved: purge/reconcile paths are
+unchanged by it, and with 0 `vault_accounts` rows all traffic used the legacy
+bearer fallback (`AUTH_REQUIRED=false`, untouched). Telegram-side deletion is
+permanent; a DB-tracked index backup does not exist (`server_backups` = 0
+rows), so recovery means re-uploading originals held outside Telegram. Master
+key intact (`vault_key_backup` row present); vault healthy (new upload
+10:28:25Z succeeded).
+
+Hardening shipped with this entry:
+
+- **Purge is two-step:** `?dryRun=1` returns the count and deletes nothing;
+  the real call must echo it in `x-purge-confirm-count` or it is refused
+  (`409 PURGE_CONFIRMATION_REQUIRED`). Empty trash stays a no-op. The app's
+  Empty trash now performs both steps; older APKs fail safe (409, rows kept).
+  Any external cron must adopt dryRun→confirm or it stops purging (intended).
+- **Reconcile quorum:** refuses bulk removal when most items look deleted
+  (>50% and >3 items) with `409 RECONCILE_REFUSED`, unless `?force=1`
+  (operator-only; the app never sends it). The all-gone refusal is unconditional.
+- Error-details whitelist now exposes `count`/`checked`/`missing`.
+- Server tests 225/225 (6 new guard tests in `trash.test.js`/`reconcile.test.js`).
