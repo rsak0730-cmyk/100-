@@ -51,12 +51,15 @@ services:
       # Bearer token the Android app sends. 16+ chars; any random hex is fine.
       - key: VAULT_API_SECRET
         sync: false
-      # Firebase project id for Batch 2 account auth (/auth/session).
-      # Optional now: leave unset until Firebase is configured; the bridge
-      # answers AUTH_NOT_CONFIGURED and keeps the shared-secret gate.
+      # Firebase project id for account auth (/auth/session). A project id
+      # is a public identifier, not a secret, so it is baked in: the bridge
+      # verifies ID tokens against this project's audience. Without it the
+      # exchange endpoint answers AUTH_NOT_CONFIGURED.
       - key: FIREBASE_PROJECT_ID
-        sync: false
-      # Only set true after the existing-owner migration (FIREBASE_SETUP.md).
+        value: "televault-2505e"
+      # Keep false until the existing-owner migration + item-owner backfill
+      # are verified (FIREBASE_SETUP.md). While false, vault routes accept
+      # the legacy secret AND/OR a TELEVAULT session token.
       - key: AUTH_REQUIRED
         value: "false"
 

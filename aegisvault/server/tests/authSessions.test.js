@@ -21,6 +21,14 @@ function fakeVerifier() {
       emailVerified: true,
       providers: ['google.com'],
     },
+    // Registered with email/password but never clicked the verification
+    // link: the bridge must refuse to mint a session for this identity.
+    'token-unverified': {
+      uid: 'uid-unverified',
+      email: 'new@example.com',
+      emailVerified: false,
+      providers: ['password'],
+    },
   };
   return {
     async verifyIdToken(token) {
@@ -253,6 +261,54 @@ test('AUTH_REQUIRED mode rejects the legacy secret on vault routes', async () =>
     assert.equal(session.status, 200);
     const withSession = await call(baseUrl, '/items', { token: session.body.accessToken });
     assert.equal(withSession.status, 200);
+  } finally {
+    await close();
+  }
+});
+
+test('unverified email identities get no session (403 EMAIL_NOT_VERIFIED)', async () => {
+  const { app } = buildApp({}, {
+    accountStore: createMemoryAccountStore(),
+    idTokenVerifier: fakeVerifier(),
+  });
+  const { baseUrl, close } = await listen(app);
+  try {
+    const res = await exchange(baseUrl, 'token-unverified');
+    assert.equal(res.status, 403);
+    assert.equal(res.body.error.code, 'EMAIL_NOT_VERIFIED');
+  } finally {
+    await close();
+  }
+});
+
+test('transitional mode accepts a session token on vault routes alongside the legacy secret', async () => {
+  const { app } = buildApp({}, {
+    accountStore: createMemoryAccountStore(),
+    idTokenVerifier: fakeVerifier(),
+  });
+  const { baseUrl, close } = await listen(app);
+  try {
+    const session = await exchange(baseUrl, 'token-ada');
+    assert.equal(session.status, 200);
+
+    // Session token works on a vault route even with AUTH_REQUIRED=false:
+    // this is the bridge half of the client migration (deploy first, then
+    // the APK may prefer session tokens) while existing secret-based
+    // installs keep working unchanged.
+    const withSession = await call(baseUrl, '/items', { token: session.body.accessToken });
+    assert.equal(withSession.status, 200);
+
+    const legacy = await call(baseUrl, '/items', { token: TEST_SECRET });
+    assert.equal(legacy.status, 200);
+
+    // A revoked session token no longer works anywhere.
+    const out = await call(baseUrl, '/auth/logout', {
+      method: 'POST',
+      token: session.body.accessToken,
+    });
+    assert.equal(out.status, 204);
+    const afterLogout = await call(baseUrl, '/items', { token: session.body.accessToken });
+    assert.equal(afterLogout.status, 401);
   } finally {
     await close();
   }
