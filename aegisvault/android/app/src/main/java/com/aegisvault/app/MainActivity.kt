@@ -45,6 +45,9 @@ import com.aegisvault.app.ui.theme.NeumTheme
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
+import androidx.compose.ui.graphics.Color
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.aegisvault.app.di.AppContainer
 
 /**
  * The single Activity.
@@ -56,6 +59,23 @@ import kotlinx.coroutines.launch
  *  - auto-lock timing (it tracks window lifecycle, which Compose does not own),
  *  - collecting the persisted theme before the first composition.
  */
+/**
+ * The user's accent override (Profile -> Personalization) as a Compose
+ * color, or null when the theme palette should be used untouched.
+ */
+@Composable
+private fun containerAccentOverride(container: AppContainer): Color? {
+    val settingsState by container.settings.state.collectAsStateWithLifecycle()
+    val argb = settingsState.accentColorArgb
+    if (argb == 0) return null
+    return Color(
+        red = ((argb shr 16) and 0xFF) / 255f,
+        green = ((argb shr 8) and 0xFF) / 255f,
+        blue = (argb and 0xFF) / 255f,
+        alpha = ((argb ushr 24) and 0xFF) / 255f,
+    )
+}
+
 class MainActivity : AppCompatActivity() {
 
     private lateinit var biometricGate: BiometricGate
@@ -145,7 +165,7 @@ class MainActivity : AppCompatActivity() {
             // composed outside AegisVaultTheme and read the static default
             // (dark) palette locals even on a light system.
             setContent {
-                AegisVaultTheme(mode = themeMode ?: ThemeMode.SYSTEM) {
+                AegisVaultTheme(mode = themeMode ?: ThemeMode.SYSTEM, accentOverride = containerAccentOverride(container)) {
                     TamperedBuildScreen(signatureVerdict.reason)
                 }
             }
@@ -159,7 +179,7 @@ class MainActivity : AppCompatActivity() {
         // recreation would immediately show the calculator again.
         if (container.settings.stealthMode && !container.session.isUnlocked) {
             setContent {
-                AegisVaultTheme(mode = themeMode ?: ThemeMode.SYSTEM) {
+                AegisVaultTheme(mode = themeMode ?: ThemeMode.SYSTEM, accentOverride = containerAccentOverride(container)) {
                     CalculatorScreen(
                         pinLength = 6,
                         onUnlock = ::tryUnlockFromCalculator,
@@ -190,7 +210,7 @@ class MainActivity : AppCompatActivity() {
         // DataStore read on the main thread to avoid it is not worth the jank.
         setContent {
             val active = themeMode ?: ThemeMode.default
-            AegisVaultTheme(mode = active) {
+            AegisVaultTheme(mode = active, accentOverride = containerAccentOverride(container)) {
                 Box(
                     Modifier
                         .fillMaxSize()

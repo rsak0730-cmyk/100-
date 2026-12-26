@@ -57,6 +57,10 @@ class SecureSettings(context: Context) {
         val transferConcurrency: Int = 3,
         /** Welcome/onboarding finished (or skipped for an existing install). */
         val introCompleted: Boolean = false,
+        /** Default range for profile transfer analytics (DAY/WEEK/MONTH/YEAR). */
+        val analyticsRange: String = "WEEK",
+        /** User accent override (packed ARGB); 0 = follow the theme palette. */
+        val accentColorArgb: Int = 0,
     ) {
         val isConfigured: Boolean
             // The factory placeholder is not a server: counting it as configured sent
@@ -108,6 +112,8 @@ class SecureSettings(context: Context) {
         liquidAuthPreview = prefs.getBoolean(KEY_LIQUID_AUTH_PREVIEW, false),
         authGateMandatory = prefs.getBoolean(KEY_AUTH_GATE_MANDATORY, false),
         introCompleted = prefs.getBoolean(KEY_INTRO_COMPLETED, false),
+        analyticsRange = prefs.getString(KEY_ANALYTICS_RANGE, "WEEK") ?: "WEEK",
+        accentColorArgb = prefs.getInt(KEY_ACCENT_COLOR, 0),
     )
 
     val baseUrl: String get() = _state.value.baseUrl
@@ -124,6 +130,8 @@ class SecureSettings(context: Context) {
     val liquidAuthPreview: Boolean get() = _state.value.liquidAuthPreview
     val authGateMandatory: Boolean get() = _state.value.authGateMandatory
     val introCompleted: Boolean get() = _state.value.introCompleted
+    val analyticsRange: String get() = _state.value.analyticsRange
+    val accentColorArgb: Int get() = _state.value.accentColorArgb
     val cacheLimitBytes: Long get() = _state.value.cacheLimitBytes
     val wifiOnlyTransfers: Boolean get() = _state.value.wifiOnlyTransfers
     val chargingOnlyTransfers: Boolean get() = _state.value.chargingOnlyTransfers
@@ -196,6 +204,19 @@ class SecureSettings(context: Context) {
     fun setIntroCompleted(completed: Boolean) {
         prefs.edit().putBoolean(KEY_INTRO_COMPLETED, completed).apply()
         _state.value = _state.value.copy(introCompleted = completed)
+    }
+
+    /** Sets (or clears, with 0) the user's accent-color override. */
+    fun setAccentColorArgb(argb: Int) {
+        prefs.edit().putInt(KEY_ACCENT_COLOR, argb).apply()
+        _state.value = _state.value.copy(accentColorArgb = argb)
+    }
+
+    /** Persists the profile analytics default range (DAY/WEEK/MONTH/YEAR). */
+    fun setAnalyticsRange(range: String) {
+        val clean = range.uppercase()
+        prefs.edit().putString(KEY_ANALYTICS_RANGE, clean).apply()
+        _state.value = _state.value.copy(analyticsRange = clean)
     }
 
     /** Generic string slots for the auth layer (mock accounts, sessions). */
@@ -467,6 +488,8 @@ class SecureSettings(context: Context) {
         private const val KEY_LIQUID_AUTH_PREVIEW = "liquid_auth_preview"
         private const val KEY_AUTH_GATE_MANDATORY = "auth_gate_mandatory"
         private const val KEY_INTRO_COMPLETED = "intro_completed_v1"
+        private const val KEY_ANALYTICS_RANGE = "analytics_range_v1"
+        private const val KEY_ACCENT_COLOR = "accent_color_argb_v1"
         private const val KEY_CACHE_LIMIT = "cache_limit_bytes"
         private const val KEY_WIFI_ONLY_TRANSFERS = "wifi_only_transfers"
         private const val KEY_CHARGING_ONLY_TRANSFERS = "charging_only_transfers"

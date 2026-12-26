@@ -78,6 +78,16 @@ class AuthViewModel(
 
     fun dismissError() = _state.update { it.copy(error = null) }
 
+    /**
+     * Syncs [UiState.user] after a profile operation performed elsewhere
+     * (display-name edit, password change) so every observer — the Home
+     * header avatar included — sees the same identity.
+     */
+    fun syncCurrentUser(user: AuthUser) = _state.update { it.copy(user = user) }
+
+    /** Current valid backend access token for account-scoped calls, if any. */
+    fun currentAccessToken(): String? = sessions.validAccessToken()
+
     // --- session restoration -------------------------------------------------
 
     private fun restoreSession() {

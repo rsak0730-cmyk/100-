@@ -166,10 +166,21 @@ internal fun NeumPalette.toColorScheme() =
 @Composable
 fun AegisVaultTheme(
     mode: ThemeMode = ThemeMode.default,
+    accentOverride: Color? = null,
     content: @Composable () -> Unit,
 ) {
     val isSystemDark = isSystemInDarkTheme()
-    val palette = mode.palette(isSystemDark)
+    val basePalette = mode.palette(isSystemDark)
+    // User accent (Profile → Personalization) re-tints the accent family
+    // only; surfaces/contrast tokens stay palette-owned. Null = untouched.
+    val palette = accentOverride?.let { override ->
+        basePalette.copy(
+            accent = override,
+            accentFill = override,
+            accentSoft = override.copy(alpha = 0.18f),
+            accentGlow = override.copy(alpha = 0.45f),
+        )
+    } ?: basePalette
     val view = LocalView.current
     var appliedBackground by remember { mutableStateOf<Color?>(null) }
 

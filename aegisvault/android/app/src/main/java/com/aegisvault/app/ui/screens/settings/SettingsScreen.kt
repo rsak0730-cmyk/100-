@@ -87,6 +87,7 @@ import com.aegisvault.app.ui.theme.NeumTheme
 import com.aegisvault.app.ui.theme.ThemeMode
 import com.aegisvault.app.ui.theme.VaultDarkPalette
 import com.aegisvault.app.ui.theme.VaultLightPalette
+import androidx.compose.material.icons.outlined.AccountCircle
 
 /**
  * Settings: connection, appearance, security and key facts.
@@ -104,6 +105,7 @@ fun SettingsScreen(
     onBack: () -> Unit,
     onLockNow: () -> Unit,
     onReplayOnboarding: () -> Unit = {},
+    onOpenProfile: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val palette = NeumTheme.colors
@@ -441,6 +443,26 @@ fun SettingsScreen(
                     onCheckedChange = viewModel::setLiquidAuthPreview,
                 )
                 if (state.showAccountSignOut) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { onOpenProfile() }
+                            .padding(vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.AccountCircle,
+                            contentDescription = null,
+                            tint = palette.accent,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(Modifier.width(12.dp))
+                        Text(
+                            text = "Profile & analytics",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = palette.textPrimary,
+                        )
+                    }
                     NeumDivider(Modifier.padding(vertical = 12.dp))
                     Row(
                         modifier = Modifier

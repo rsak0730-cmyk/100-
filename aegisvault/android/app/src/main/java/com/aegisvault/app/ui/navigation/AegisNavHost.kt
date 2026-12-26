@@ -102,8 +102,25 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import com.aegisvault.app.ui.screens.profile.ProfileScreen
+import com.aegisvault.app.ui.screens.profile.ProfileViewModel
 
 /** Route names. Kept as constants so a typo is a compile error, not a crash. */
+/** Two-letter avatar monogram from display name, else email, else "T". */
+private fun profileInitials(user: com.aegisvault.app.auth.AuthUser?): String {
+    val source = user?.displayName?.trim().takeIf { !it.isNullOrEmpty() }
+        ?: user?.email?.substringBefore('@')?.trim().takeIf { !it.isNullOrEmpty() }
+        ?: return "T"
+    val parts = source.split(Regex("[^\\p{L}]+")).filter { it.isNotEmpty() }
+    if (parts.isEmpty()) return "T"
+    val initials = if (parts.size >= 2) {
+        "${parts[0].first()}${parts[1].first()}"
+    } else {
+        parts[0].take(2)
+    }
+    return initials.uppercase()
+}
+
 object Routes {
     const val UNLOCK = "unlock"
     /** Home: the smart dashboard + library hub (route name kept for saved state). */
@@ -118,6 +135,7 @@ object Routes {
     const val TRASH = "trash"
     const val TIMELINE = "timeline"
     const val DOWNLOAD = "download"
+    const val PROFILE = "profile"
 
     const val ARG_ITEM_ID = "itemId"
     const val ARG_PLAYLIST_ID = "playlistId"
@@ -476,6 +494,9 @@ fun AegisNavHost(
                     onOpenMusic = { navController.navigate(Routes.MUSIC) },
                     container = container,
                     onAddToPlaylists = { item -> playlistTarget = item },
+                    onOpenProfile = { navController.navigate(Routes.PROFILE) },
+                    profileInitials = profileInitials(authState.user),
+                    profilePhotoUrl = authState.user?.photoUrl,
                 )
             }
 
@@ -581,6 +602,20 @@ fun AegisNavHost(
                         unlockViewModel.lock()
                         navController.popBackStack()
                     },
+                    onReplayOnboarding = { replayIntro = true },
+                    onOpenProfile = { navController.navigate(Routes.PROFILE) },
+                )
+            }
+
+            composable(Routes.PROFILE) {
+                val profileViewModel: ProfileViewModel = viewModel(
+                    factory = containerFactory(container) { ProfileViewModel(it) },
+                )
+                ProfileScreen(
+                    viewModel = profileViewModel,
+                    themeMode = themeMode,
+                    onSelectTheme = onSelectTheme,
+                    onBack = { navController.popBackStack() },
                     onReplayOnboarding = { replayIntro = true },
                 )
             }
